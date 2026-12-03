@@ -134,8 +134,10 @@ def populate(v: Volume, scenario: str, cluster: int) -> None:
         v.interleave("/x.bin", "/y.bin", "xy", cluster, 10)
     elif scenario == "overwritten":
         v.write("/conservado.txt", b"se queda\n")
-        v.write("/sobrescrito.bin", data("sobre", 64 * 1024))
-        v.delete("/sobrescrito.bin", "contiguous", "overwritten")
+        # En un subdirectorio: el relleno se crea en la raíz y no reutiliza las entradas borradas.
+        mk("/sub")
+        v.write("/sub/sobrescrito.bin", data("sobre", 64 * 1024))
+        v.delete("/sub/sobrescrito.bin", "contiguous", "overwritten")
         # Llenar el volumen (sin búfer): los clústeres liberados se reutilizan.
         with open(v.p("/relleno.bin"), "wb", buffering=0) as f:
             i = 0
