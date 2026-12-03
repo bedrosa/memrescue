@@ -298,6 +298,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mr-raw"
+version = "0.2.0"
+dependencies = [
+ "crc32fast",
+ "hex",
+ "mr-io",
+ "sha2",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "mr-recover"
 version = "0.2.0"
 dependencies = [

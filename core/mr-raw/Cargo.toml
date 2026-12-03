@@ -1,0 +1,20 @@
+[package]
+name = "mr-raw"
+description = "Búsqueda RAW por firmas de MemRescue: biblioteca de firmas propia, emparejador, barrido con granularidad y calculadores de tamaño por formato"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+crc32fast.workspace = true
+mr-io.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true
+hex.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

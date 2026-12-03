@@ -1,0 +1,151 @@
+# Biblioteca de firmas integrada de MemRescue (ADR-009, ADR-033).
+#
+# Esquema y sintaxis: docs/formatos/raw.md. Cada tipo cita la especificación pública de la que
+# salen su firma y su tamaño (campo «fuente»). No procede de ninguna otra herramienta.
+#
+# Los calculadores («calculador») son código de mr-raw (src/calc): el fichero solo los nombra.
+
+version = 1
+
+[[tipo]]
+id = "jpeg"
+extensiones = ["jpg", "jpeg"]
+categoria = "imagen"
+fuente = "ITU-T T.81 anexo B (SOI, segmentos con longitud, SOS, datos con relleno FF00, RSTn, EOI); JFIF 1.02 (APP0); CIPA DC-008 (APP1 Exif)"
+tamano_min = 100
+tamano_max = "256 MiB"
+calculador = "jpeg"
+  # SOI seguido del primer marcador de segmento: APPn, DQT, DHT, SOF0-SOF3, COM o DRI.
+  [[tipo.cabecera]]
+  patron = "FF D8 FF E0/F0"
+  [[tipo.cabecera]]
+  patron = "FF D8 FF DB"
+  [[tipo.cabecera]]
+  patron = "FF D8 FF C4"
+  [[tipo.cabecera]]
+  patron = "FF D8 FF C0/FC"
+  [[tipo.cabecera]]
+  patron = "FF D8 FF FE"
+  [[tipo.cabecera]]
+  patron = "FF D8 FF DD"
+
+[[tipo]]
+id = "png"
+extensiones = ["png"]
+categoria = "imagen"
+fuente = "PNG (W3C, tercera edición) §5.2 firma, §5.3 trozos con CRC-32, §11.2 IHDR e IEND"
+tamano_min = 57
+tamano_max = "256 MiB"
+calculador = "png"
+  [[tipo.cabecera]]
+  patron = '89 "PNG" 0D 0A 1A 0A'
+
+[[tipo]]
+id = "gif"
+extensiones = ["gif"]
+categoria = "imagen"
+fuente = "GIF89a §17 a §27: cabecera, descriptor de pantalla, paletas, bloques y trailer 3B"
+tamano_min = 26
+tamano_max = "256 MiB"
+calculador = "gif"
+  [[tipo.cabecera]]
+  patron = '"GIF87a"'
+  [[tipo.cabecera]]
+  patron = '"GIF89a"'
+
+[[tipo]]
+id = "pdf"
+extensiones = ["pdf"]
+categoria = "documento"
+fuente = "ISO 32000-1 §7.5.2 (cabecera %PDF-n.m, hasta 1024 bytes de basura previa), §7.5.5 (%%EOF), §7.5.6 (actualizaciones incrementales: último %%EOF)"
+tamano_min = 16
+tamano_max = "1 GiB"
+calculador = "pdf"
+  [[tipo.cabecera]]
+  patron = '"%PDF-"'
+  desplazamiento = [0, 1024]
+
+[[tipo]]
+id = "zip"
+extensiones = ["zip"]
+categoria = "archivo_comprimido"
+fuente = "APPNOTE.TXT 6.3.10 §4.3.7 cabecera local, §4.3.9 descriptor, §4.3.12 directorio central, §4.3.16 EOCD, §4.3.14 y §4.3.15 ZIP64; ECMA-376 parte 2 ([Content_Types].xml); ODF 1.2 parte 3 §3.3 (mimetype)"
+tamano_min = 98
+tamano_max = "64 GiB"
+calculador = "zip"
+  [[tipo.cabecera]]
+  patron = '"PK" 03 04'
+
+[[tipo]]
+id = "ole"
+extensiones = ["ole"]
+categoria = "documento"
+fuente = "[MS-CFB] §2.2 cabecera, §2.3 FAT, §2.5 DIFAT, §2.6 directorio"
+tamano_min = 1536
+tamano_max = "4 GiB"
+calculador = "ole"
+  [[tipo.cabecera]]
+  patron = "D0 CF 11 E0 A1 B1 1A E1"
+
+[[tipo]]
+id = "mp4"
+extensiones = ["mp4"]
+categoria = "video"
+fuente = "ISO/IEC 14496-12 §4.2 cajas (tamaño, largesize, tamaño 0) y §4.3 ftyp"
+tamano_min = 16
+tamano_max = "64 GiB"
+calculador = "bmff"
+  [[tipo.cabecera]]
+  patron = '"ftyp"'
+  desplazamiento = 4
+
+[[tipo]]
+id = "mov"
+extensiones = ["mov"]
+categoria = "video"
+fuente = "Apple QuickTime File Format: átomos de nivel superior moov, mdat y wide (misma estructura de caja que ISO/IEC 14496-12 §4.2)"
+tamano_min = 16
+tamano_max = "64 GiB"
+calculador = "bmff"
+  [[tipo.cabecera]]
+  patron = '"moov"'
+  desplazamiento = 4
+  [[tipo.cabecera]]
+  patron = '"mdat"'
+  desplazamiento = 4
+  [[tipo.cabecera]]
+  patron = '"wide"'
+  desplazamiento = 4
+
+[[tipo]]
+id = "avi"
+extensiones = ["avi"]
+categoria = "video"
+fuente = "Microsoft AVI RIFF File Reference: RIFF con tamaño (LE), forma AVI y segmentos RIFF AVIX (OpenDML)"
+tamano_min = 12
+tamano_max = "64 GiB"
+calculador = "riff"
+  [[tipo.cabecera]]
+  patron = '"RIFF" ?? ?? ?? ?? "AVI "'
+
+[[tipo]]
+id = "wav"
+extensiones = ["wav"]
+categoria = "audio"
+fuente = "Microsoft RIFF y WAVE (Multimedia Programming Interface and Data Specifications 1.0): RIFF con tamaño (LE), forma WAVE"
+tamano_min = 12
+tamano_max = "4 GiB"
+calculador = "riff"
+  [[tipo.cabecera]]
+  patron = '"RIFF" ?? ?? ?? ?? "WAVE"'
+
+[[tipo]]
+id = "webp"
+extensiones = ["webp"]
+categoria = "imagen"
+fuente = "RIFF con forma WEBP (especificación pública del contenedor WebP de Google, RFC 9649 §2)"
+tamano_min = 12
+tamano_max = "256 MiB"
+calculador = "riff"
+  [[tipo.cabecera]]
+  patron = '"RIFF" ?? ?? ?? ?? "WEBP"'
