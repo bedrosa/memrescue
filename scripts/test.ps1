@@ -65,6 +65,8 @@ if (-not $SkipNtfsCorpus) {
         cargo test -p mr-recover --test corpus -- --ignored
         if ($LASTEXITCODE -ne 0) { return }
         cargo test -p memrescue-cli --test recover -- --ignored
+        if ($LASTEXITCODE -ne 0) { return }
+        cargo test -p memrescue-cli --test report -- --ignored
     }
 }
 if (-not $SkipQemu) {
