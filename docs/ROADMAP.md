@@ -195,6 +195,13 @@ Validación de cierre en `PROGRESO.md`, etapa 9: primera recuperación real veri
 - INV-03 → `mr-scan` (a saltos, persistencia SQLite, pausa/reanudación), escáner NTFS
   (FILE/INDX), candidatos de volumen con calidad, versiones, grupos de fragmentos.
 - Modos de reconstrucción y Más/Menos; opciones NTFS avanzadas.
+- `mr-scan` (#83, ADR-032, `formatos/escaneo.md`): **hecho** para NTFS. Planificador lineal o a saltos con
+  expansión local, clasificador de arranques, registros FILE e INDX que nunca interpreta sectores no
+  fiables, corridas por anclaje, base de escaneo persistente en `mr-store` v2 con pausa, cancelación y
+  continuación tras cierre abrupto, candidatos de volumen con enlaces, indicadores `P C M m R G`, confianza
+  por reglas y versiones; tarea en `mr-api` y CLI `scan`/`scan-results`. Pendiente: reconstrucción desde lo
+  encontrado (SC-07 a SC-09), clasificadores de otros FS (SC-06), geometría sin arranque ni registro 0,
+  fusión con la búsqueda exprés, ABI e interfaz.
 - **Paridad objetivo**: SC-01…SC-11.
 
 ## M7 · RAW por firmas  *(prioridad 2)*

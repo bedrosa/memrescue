@@ -43,11 +43,15 @@
 //! - [`recover`] / [`start_recover_task`] (#26): recuperación de ficheros y directorios del árbol
 //!   virtual a un destino seguro (`mr_recover`), con [`create_output`] por fichero, diario JSON
 //!   Lines, progreso, cancelación y peticiones de conflicto.
+//! - [`scan`] / [`start_scan_task`], [`scan_summary`] y [`scan_recompute`] (#83): escaneo completo
+//!   (`mr_scan`) con base de escaneo persistente, pausa, cancelación y continuación, y candidatos de
+//!   volumen con indicadores y confianza.
 //! - [`start_hash_task`]: hashes del fichero completo en segundo plano.
 //! - [`start_verify_task`]: lectura completa tolerante a errores con mapa de validez por sector.
 
 mod ntfs;
 mod recover;
+mod scan;
 pub mod task;
 mod vfs;
 
@@ -77,6 +81,7 @@ pub use mr_part;
 pub use mr_part::search::{SearchOptions, SearchResult};
 pub use mr_part::{Partition, PartitionTable};
 pub use mr_recover;
+pub use mr_scan;
 pub use mr_vfs;
 pub use ntfs::{
     ntfs_copy_file, ntfs_list_dir, ntfs_path_of, ntfs_resolve, ntfs_stream_source, ntfs_tree,
@@ -85,6 +90,7 @@ pub use ntfs::{
 pub use recover::{
     recover, recover_source_info, start_recover_task, ApiSink, RecoverRequest, RecoverTask,
 };
+pub use scan::{scan, scan_recompute, scan_summary, start_scan_task, ScanRequest, ScanTask};
 pub use vfs::{start_vfs_build_task, vfs_build_ntfs, vfs_query};
 
 #[derive(Debug, Error)]

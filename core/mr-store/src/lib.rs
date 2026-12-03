@@ -10,16 +10,22 @@
 //! - Máquina de estados validada y aplicada de forma atómica (`UPDATE … WHERE state = <origen>`
 //!   dentro de transacciones `IMMEDIATE`).
 //! - Conversiones `u64`↔`i64` comprobadas: un valor fuera de rango es un error, no se satura.
+//! - Versión 2 del esquema (#83, ADR-032): tablas del escaneo completo (`scan_*`), que escribe y lee
+//!   `mr-scan` con [`Store::connection`] y [`Store::immediate`]; los hallazgos de un lote y su punto
+//!   de control se confirman en la misma transacción con [`checkpoint_in`].
 
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+pub use rusqlite;
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::fmt;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use thiserror::Error;
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 const SCHEMA_V1: &str = include_str!("schema.sql");
+/// Migración de la versión 1 a la 2: tablas del escaneo completo (`docs/formatos/escaneo.md`).
+const SCHEMA_V2: &str = include_str!("schema_v2.sql");
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -213,7 +219,28 @@ impl Store {
             tx.pragma_update(None, "user_version", 1)?;
             tx.commit()?;
         }
+        if version < 2 {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(SCHEMA_V2)?;
+            tx.pragma_update(None, "user_version", 2)?;
+            tx.commit()?;
+        }
         Ok(())
+    }
+
+    /// Conexión de la base, para las tablas propias de cada módulo (`scan_*`). El propietario
+    /// sigue siendo este `Store` (ADR-016): la conexión no se puede sacar de él.
+    pub fn connection(&self) -> &Connection {
+        &self.conn
+    }
+
+    /// Transacción `IMMEDIATE` (toma el bloqueo de escritura al empezar) para confirmar de forma
+    /// atómica escrituras en varias tablas, p. ej. los hallazgos de un lote junto con su punto de
+    /// control ([`checkpoint_in`]). Si no se confirma, se deshace al soltarla.
+    pub fn immediate(&mut self) -> Result<Transaction<'_>> {
+        Ok(self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?)
     }
 
     fn mark_interrupted(&self) -> Result<usize> {
@@ -341,34 +368,8 @@ impl Store {
     /// Guarda un punto de control y el progreso en una única transacción `IMMEDIATE`.
     /// Solo se admite para trabajos en curso o en pausa.
     pub fn checkpoint(&mut self, id: i64, position: u64, state_json: &str) -> Result<i64> {
-        let pos = to_i64(position)?;
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let state: String = tx
-            .query_row("SELECT state FROM jobs WHERE id = ?1", [id], |r| r.get(0))
-            .optional()?
-            .ok_or(StoreError::NoSuchJob(id))?;
-        let state: JobState = state.parse()?;
-        if !matches!(state, JobState::Running | JobState::Paused) {
-            return Err(StoreError::InvalidTransition {
-                from: state,
-                to: state,
-            });
-        }
-        let seq: i64 = tx.query_row(
-            "SELECT COALESCE(MAX(seq), 0) + 1 FROM job_checkpoints WHERE job_id = ?1",
-            [id],
-            |r| r.get(0),
-        )?;
-        tx.execute(
-            "INSERT INTO job_checkpoints (job_id, seq, position, state_json) VALUES (?1, ?2, ?3, ?4)",
-            params![id, seq, pos, state_json],
-        )?;
-        tx.execute(
-            "UPDATE jobs SET progress_done = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1",
-            params![id, pos],
-        )?;
+        let tx = self.immediate()?;
+        let seq = checkpoint_in(&tx, id, position, position, state_json)?;
         tx.commit()?;
         Ok(seq)
     }
@@ -407,6 +408,45 @@ impl Store {
             |r| r.get(0),
         )?)
     }
+}
+
+/// Punto de control dentro de una transacción del llamador (ver [`Store::immediate`]): registra
+/// `position` y `state_json` y pone el progreso del trabajo en `done`. Solo se admite para trabajos
+/// en curso o en pausa. Devuelve el número de secuencia del punto de control.
+pub fn checkpoint_in(
+    conn: &Connection,
+    id: i64,
+    position: u64,
+    done: u64,
+    state_json: &str,
+) -> Result<i64> {
+    let pos = to_i64(position)?;
+    let done = to_i64(done)?;
+    let state: String = conn
+        .query_row("SELECT state FROM jobs WHERE id = ?1", [id], |r| r.get(0))
+        .optional()?
+        .ok_or(StoreError::NoSuchJob(id))?;
+    let state: JobState = state.parse()?;
+    if !matches!(state, JobState::Running | JobState::Paused) {
+        return Err(StoreError::InvalidTransition {
+            from: state,
+            to: state,
+        });
+    }
+    let seq: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(seq), 0) + 1 FROM job_checkpoints WHERE job_id = ?1",
+        [id],
+        |r| r.get(0),
+    )?;
+    conn.execute(
+        "INSERT INTO job_checkpoints (job_id, seq, position, state_json) VALUES (?1, ?2, ?3, ?4)",
+        params![id, seq, pos, state_json],
+    )?;
+    conn.execute(
+        "UPDATE jobs SET progress_done = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1",
+        params![id, done],
+    )?;
+    Ok(seq)
 }
 
 struct JobRaw {
@@ -451,14 +491,17 @@ fn row_to_job_raw(r: &rusqlite::Row<'_>) -> rusqlite::Result<JobRaw> {
     })
 }
 
+/// Conversión comprobada a entero de SQLite (fuera de rango es un error, nunca se satura).
+//
 // SQLite almacena enteros con signo de 64 bits. Los tamaños reales caben (< 8 EiB); cualquier valor
 // fuera de rango indica un error o una base dañada y se devuelve como tal, sin saturar.
-fn to_i64(v: u64) -> Result<i64> {
+pub fn to_i64(v: u64) -> Result<i64> {
     i64::try_from(v)
         .map_err(|_| StoreError::OutOfRange(format!("{v} no cabe en un entero de SQLite")))
 }
 
-fn from_i64(v: i64) -> Result<u64> {
+/// Conversión comprobada desde un entero de SQLite (un negativo es un error).
+pub fn from_i64(v: i64) -> Result<u64> {
     u64::try_from(v).map_err(|_| StoreError::OutOfRange(format!("valor negativo almacenado: {v}")))
 }
 
@@ -467,9 +510,77 @@ mod tests {
     use super::*;
 
     #[test]
-    fn creates_schema_v1() {
+    fn creates_current_schema() {
         let s = Store::open_in_memory().unwrap();
-        assert_eq!(s.schema_version().unwrap(), 1);
+        assert_eq!(s.schema_version().unwrap(), SCHEMA_VERSION);
+        let n: i64 = s
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name LIKE 'scan_%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 10);
+    }
+
+    /// Una base de la versión 1 con trabajos se migra a la 2 sin perder nada.
+    #[test]
+    fn migrates_v1_to_v2_keeping_jobs() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("v1.mrdb");
+        {
+            let mut c = Connection::open(&db).unwrap();
+            let tx = c.transaction().unwrap();
+            tx.execute_batch(SCHEMA_V1).unwrap();
+            tx.execute(
+                "INSERT INTO jobs (kind, state, params_json, progress_total) VALUES ('hash', 'completed', '{}', 7)",
+                [],
+            )
+            .unwrap();
+            tx.pragma_update(None, "user_version", 1).unwrap();
+            tx.commit().unwrap();
+        }
+        let s = Store::open(&db).unwrap();
+        assert_eq!(s.schema_version().unwrap(), 2);
+        let jobs = s.jobs().unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].progress_total, 7);
+        // Las tablas nuevas funcionan, con borrado en cascada.
+        let id = s.create_job("full_scan", None, "{}", 1).unwrap();
+        s.connection()
+            .execute(
+                "INSERT INTO scan_queue (job_id, chunk) VALUES (?1, 3)",
+                [id],
+            )
+            .unwrap();
+        s.connection()
+            .execute("DELETE FROM jobs WHERE id = ?1", [id])
+            .unwrap();
+        let left: i64 = s
+            .connection()
+            .query_row("SELECT COUNT(*) FROM scan_queue", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
+    }
+
+    /// Un punto de control dentro de una transacción del llamador se deshace con ella.
+    #[test]
+    fn checkpoint_in_follows_the_caller_transaction() {
+        let mut s = Store::open_in_memory().unwrap();
+        let id = s.create_job("full_scan", None, "{}", 100).unwrap();
+        s.set_state(id, JobState::Running, None).unwrap();
+        {
+            let tx = s.immediate().unwrap();
+            assert_eq!(checkpoint_in(&tx, id, 9, 4, "{}").unwrap(), 1);
+            // Sin confirmar: se deshace al soltarla.
+        }
+        assert!(s.last_checkpoint(id).unwrap().is_none());
+        let tx = s.immediate().unwrap();
+        checkpoint_in(&tx, id, 9, 4, "{}").unwrap();
+        tx.commit().unwrap();
+        assert_eq!(s.last_checkpoint(id).unwrap().unwrap().position, 9);
+        assert_eq!(s.job(id).unwrap().progress_done, 4);
     }
 
     #[test]
@@ -521,7 +632,7 @@ mod tests {
         assert_eq!(j.state, JobState::Interrupted);
         assert_eq!(s.last_checkpoint(id).unwrap().unwrap().position, 300);
         s.set_state(id, JobState::Running, None).unwrap();
-        assert_eq!(s.schema_version().unwrap(), 1);
+        assert_eq!(s.schema_version().unwrap(), SCHEMA_VERSION);
     }
 
     #[test]

@@ -1032,3 +1032,65 @@ modificación; los borrados íntegros dan su SHA-256 con estado `integro_no_veri
 sobrescritos se omiten por defecto y con la opción y los bytes reasignados reproducen
 `recovered_sha256`; los sectores ilegibles simulados quedan con relleno y su LBA en el diario. Código de
 salida de la CLI: 0 solo si todo es `integro`, 3 si algo no lo es, 1 con errores.
+
+---
+
+## ADR-032 · Escaneo completo: base de escaneo en `mr-store` v2, corridas por anclaje y candidatos por reglas (Aceptada, 2026-12-03)
+
+**Contexto.** Issue #83 (M6; SC-02 a SC-05). INV-03 §8 diseña el escaneo completo y su §11 deja
+preguntas abiertas al propietario que no tienen respuesta en este documento. Para no bloquear M6 se
+adoptan estos valores **por defecto, mientras el propietario no indique otra cosa** (cambiarlos solo
+afecta a constantes y opciones documentadas en `formatos/escaneo.md`).
+
+**Decisiones por defecto sobre INV-03 §11.**
+1. **Alcance** (pregunta 1): solo NTFS (arranques, `FILE`/`BAAD` e `INDX`); los arranques de FAT y
+   exFAT y los escáneres de otros sistemas quedan para issues posteriores (SC-06).
+2. **Modo por defecto** (pregunta 2): a saltos, con `--mode linear` visible. La elección automática
+   según el tipo de dispositivo espera al acceso a discos físicos.
+3. **Tramo** (pregunta 3): 1 MiB, lote de 32 tramos por transacción; la lectura es un tramo más 64 KiB
+   de solape (no bloques de 4 MiB), hasta medir en hardware real (INV-06).
+4. **Umbrales de confianza** (pregunta 4): los propuestos (`Valid` con ≥ 64 enlaces y coherencia
+   ≥ 95 %; no se presenta por debajo del 50 %), provisionales hasta calibrarlos con el corpus.
+5. **Guardar y cargar** (pregunta 5): la base de trabajo es el registro del escaneo; sin formato de
+   intercambio aparte (la CLI da JSON de los resultados).
+6. **Árbol en la base** (pregunta 6) y **`$LogFile`** (pregunta 8): fuera de esta issue (reconstrucción,
+   INV-03 §8.9).
+7. **Tamaño sin arranque** (pregunta 7): solo `$Bitmap` (cota superior, marcada como estimada) o lo
+   atribuido; `$BadClus:$Bad` no se usa.
+8. **Nombres** (pregunta 9): columnas e indicadores propuestos (`P C M m R G`), con códigos estables
+   en inglés en JSON y la base.
+9. **ReFS** (pregunta 11): excluido. Pregunta 12: este ADR registra el diseño.
+
+**Decisión de diseño** (`formatos/escaneo.md`):
+- Crate nuevo `mr-scan` sobre `mr-io`, `mr-store`, `mr-part` (indicadores) y `mr-fs-ntfs` (reglas sin
+  relajar: `parse_boot`, `FileRecord::parse`, `parse_block`, `decode_runs`). El clasificador NTFS vive en
+  `mr-scan` (no en `mr-fs-ntfs` con un rasgo, como sugería INV-03 §8.2) para no crear una dependencia
+  de `mr-fs-ntfs` hacia `mr-scan`; no hizo falta cambiar `mr-fs-ntfs`.
+- **Esquema v2 de `mr-store`** con tablas `scan_*` tipadas (arranques, registros 0 a 15 e `INDX` en
+  tablas propias en lugar de una tabla de singulares con JSON), `Store::connection`, `Store::immediate`
+  y `checkpoint_in` para confirmar hallazgos, cobertura, cola, contadores y punto de control en una
+  transacción. La cobertura se guarda como posición de la secuencia más los tramos de expansión (no
+  un rango por tramo), lo que mantiene pocas filas también a saltos.
+- **Orden a saltos** por inversión de bits con expansión local acotada; **corridas** por
+  `(clase, tamaño, anclaje)` con huecos de hasta 16 registros, fusión asociativa y conmutativa (el
+  resultado no depende del orden ni de las interrupciones).
+- **Candidatos** por geometría exacta `(inicio, c, rs)` desde arranques (principal, copia y variante
+  `+1`) y desde el registro 0 (`c = asignado / clústeres`); enlaces de posición, padre e índice con
+  lecturas tolerantes acotadas; confianza por reglas, puntuación que solo ordena, versiones por número
+  de serie y supresión de hipótesis de una sola referencia ya explicadas por otro candidato.
+- `mr-api` convierte `ScanError` a variantes existentes de `ApiError` (`Store`, `Io`,
+  `InvalidArgument`) para no cambiar la ABI ni `mr-ffi`; la ABI y la interfaz del escaneo quedan para
+  otra issue.
+
+**Alternativas.** Clasificador en `mr-fs-ntfs::scan` tras un rasgo de `mr-scan` (ciclo de
+dependencias o un crate de rasgos más); cobertura por rangos de tramos (en modo a saltos hasta `n/2`
+filas); una fila por registro (millones de filas por MFT); confianza por puntuación (no explicable).
+
+**Consecuencias.** Las imágenes sintéticas con volúmenes desplazados fuera de rejilla, tabla borrada,
+arranques destruidos, registro 0 perdido en las dos copias, MFT parcialmente sobrescrita y sectores
+ilegibles dan el volumen con su geometría exacta; interrumpir y continuar, o escanear en lineal o a
+saltos, da las mismas filas y los mismos candidatos. Pendiente: geometría sin registro 0 ni arranque,
+MFT fragmentada sin tamaño asignado utilizable, arranques FAT/exFAT, fusión con la búsqueda exprés,
+recálculo periódico durante el escaneo, continuar con otras opciones, medida de memoria máxima, ABI e
+interfaz, y la reconstrucción (SC-07 a SC-09). Numeración provisional: puede cambiar al integrar las
+ramas paralelas.
