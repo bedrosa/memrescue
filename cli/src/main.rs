@@ -5,6 +5,7 @@
 mod ntfs_deleted;
 mod ntfs_files;
 mod partition_backup;
+mod raid;
 mod recover;
 mod vfs;
 
@@ -60,6 +61,7 @@ USO:
   memrescue-cli verify <imagen> [--retries N] [--jump N] [--read-back]
                        [--skip-codes 23,1117] [--ignore-errors] [ORIGEN] [--json]
   memrescue-cli hash <imagen> [--algo crc32,md5,sha1,sha256] [ORIGEN] [--db trabajo.mrdb] [--json]
+  memrescue-cli raid create|info|partitions|export|verify ...  (ver memrescue-cli raid help)
   memrescue-cli db-init <trabajo.mrdb>
   memrescue-cli jobs <trabajo.mrdb>
 
@@ -1075,6 +1077,9 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
     let usage = |m: &str| (2u8, format!("{m}\n\n{USAGE}"));
     let mut it = args.into_iter();
     let cmd = it.next().ok_or_else(|| usage("falta el comando"))?;
+    if cmd == "raid" {
+        return raid::run(it.collect());
+    }
     let a = parse(it).map_err(|e| usage(&e))?;
     let one = |a: &Args| -> Result<String, (u8, String)> {
         match a.positional.as_slice() {

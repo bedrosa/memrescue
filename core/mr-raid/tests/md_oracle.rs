@@ -105,7 +105,11 @@ fn md_arrays_match_mr_raid() {
         for gone in sets {
             let d = open(&without(&cfg, &gone), dir);
             assert_eq!(sha256_of(&d).0, sha, "{name}: sin {gone:?}");
-            assert!(d.stats().reconstructed_sectors > 0 || cfg.level == Level::Raid1);
+            // En RAID-5/6 todos los miembros guardan datos: algo se ha reconstruido (en RAID-4
+            // sin el miembro de paridad y en RAID-1 no hace falta reconstruir nada).
+            if matches!(cfg.level, Level::Raid5 | Level::Raid6) {
+                assert!(d.stats().reconstructed_sectors > 0, "{name}: sin {gone:?}");
+            }
         }
 
         if !matches!(cfg.level, Level::Raid0 | Level::Jbod) {
