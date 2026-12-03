@@ -257,6 +257,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mr-fs-fat"
+version = "0.2.0"
+dependencies = [
+ "hex",
+ "mr-common",
+ "mr-io",
+ "mr-part",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "mr-fs-ntfs"
 version = "0.2.0"
 dependencies = [
