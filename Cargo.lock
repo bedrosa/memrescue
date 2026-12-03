@@ -298,6 +298,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mr-raid"
+version = "0.2.0"
+dependencies = [
+ "mr-io",
+ "sha2",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "mr-recover"
 version = "0.2.0"
 dependencies = [
