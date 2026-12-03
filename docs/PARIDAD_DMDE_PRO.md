@@ -142,16 +142,16 @@ Referencias abreviadas a documentos de investigación: `F1-05` = `investigacion/
 
 | ID | Funcionalidad | Descripción | Ref. DMDE | Evidencias | Verif. | Diseño MemRescue | Estado | Pruebas necesarias | Diferencias pendientes |
 |---|---|---|---|---|---|---|---|---|---|
-| RD-01 | RAID 0 | Stripe | Construct RAID | MAN, F1-08 | M B | `mr-raid` | No iniciado | Arrays sintéticos (mdadm o generador propio) | Lógica DMDE no verificada; fórmulas públicas de md/DDF (INV-03b §3, §6) |
-| RD-02 | RAID 1 (solo lectura) | Espejo | Construct RAID | MAN | M B | `mr-raid` | No iniciado | Idem | - |
-| RD-03 | RAID 4 | Paridad dedicada | Construct RAID | MAN | M B | `mr-raid` | No iniciado | Reconstruir con un disco NULL | - |
-| RD-04 | RAID 5 (4 rotaciones + paridad retrasada) | - | Construct RAID | MAN | M B | `mr-raid` | No iniciado | Cada rotación con mdadm/generador | Definición exacta de "delay" ? (interpretación propia y sin oráculo público: INV-03b I2, §6.1) |
-| RD-05 | RAID 6 (solo lectura, un NULL) | Doble paridad | Construct RAID | MAN | M B | `mr-raid` (P+Q, GF(2^8)) | No iniciado | Idem | Propuesta: dos ausentes y convenciones de Q de md y DDF (INV-03b §3.3, §7) |
-| RD-06 | Rotación personalizada (orden, −1 XOR, −2 sin uso) | - | Striping | MAN | M | `mr-raid` | No iniciado | Tablas de rotación | - |
-| RD-07 | JBOD/spanned (lectura/escritura) | Concatenación | Construct RAID | MAN | M B | `mr-raid` | No iniciado | - | Escritura bloqueada al principio |
-| RD-08 | Offset y tamaño por disco, disco NULL, read-ahead | - | Construct RAID | MAN | M B | `mr-raid` | No iniciado | - | - |
+| RD-01 | RAID 0 | Stripe | Construct RAID | MAN, F1-08 | M B | `mr-raid` | **Hecho (#82, ADR-031)** | Arrays sintéticos (mdadm o generador propio) | Lógica DMDE no verificada; fórmulas públicas de md/DDF (INV-03b §3, §6) |
+| RD-02 | RAID 1 (solo lectura) | Espejo | Construct RAID | MAN | M B | `mr-raid` | **Hecho (#82, ADR-031)** | Idem | - |
+| RD-03 | RAID 4 | Paridad dedicada | Construct RAID | MAN | M B | `mr-raid` | **Hecho (#82, ADR-031)** | Reconstruir con un disco NULL | - |
+| RD-04 | RAID 5 (4 rotaciones + paridad retrasada) | - | Construct RAID | MAN | M B | `mr-raid` | **Hecho (#82, ADR-031)**: cuatro rotaciones, paridad al principio o al final y delay (I2) | Cada rotación con mdadm/generador | Definición exacta de "delay" ? (interpretación propia y sin oráculo público: INV-03b I2, §6.1) |
+| RD-05 | RAID 6 (solo lectura, un NULL) | Doble paridad | Construct RAID | MAN | M B | `mr-raid` (P+Q, GF(2^8)) | **Hecho (#82, ADR-031)**: P+Q con convenciones de Q de md y DDF; recupera dos ausentes (mejora sobre DMDE) | Idem | Propuesta: dos ausentes y convenciones de Q de md y DDF (INV-03b §3.3, §7) |
+| RD-06 | Rotación personalizada (orden, −1 XOR, −2 sin uso) | - | Striping | MAN | M | `mr-raid` | **Hecho (#82)**: tablas con -1 P, -2 sin uso, -3 Q | Tablas de rotación | - |
+| RD-07 | JBOD/spanned (lectura/escritura) | Concatenación | Construct RAID | MAN | M B | `mr-raid` | **Lectura hecha (#82)**; escritura en M12 | - | Escritura bloqueada al principio |
+| RD-08 | Offset y tamaño por disco, disco NULL, read-ahead | - | Construct RAID | MAN | M B | `mr-raid` | **Offset, tamaño, NULL y truncados hechos (#82)**; read-ahead pendiente | - | - |
 | RD-09 | Cálculo automático de parámetros | Estadístico con restricciones | RAID Auto Calculate | MAN, F1-08, `FUN_00671ef0` (no usar) | M B | `mr-raid::detect` (diseño propio) | No iniciado | Arrays con parámetros ocultos | Métrica de DMDE ?; métrica propia en INV-03b §8 |
-| RD-10 | Guardar/cargar configuración | - | RAID | MAN | M B | TOML | No iniciado | Ida y vuelta | - |
+| RD-10 | Guardar/cargar configuración | - | RAID | MAN | M B | TOML | **Hecho (#82)**: TOML versionado con validación | Ida y vuelta | - |
 | RD-11 | VHD diferenciales encadenados | "DVHD" | RAID | F1-08 | B | `mr-image` | No iniciado | Cadena de VHD | ? |
 
 ## 9. Clonado e imagen
