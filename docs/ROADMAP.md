@@ -209,6 +209,12 @@ Validación de cierre en `PROGRESO.md`, etapa 9: primera recuperación real veri
 Orden propuesto por uso real y disponibilidad de especificación:
 FAT → exFAT → Ext2/3/4 → HFS+ → APFS → Btrfs → ReFS → ISO9660.
 Cada FS: lector + escáner de fragmentos + reconstrucción (INV-04 por FS, una cada vez).
+- exFAT (#86, ADR-035, INV-04, `formatos/exfat.md`): **lector hecho** (`mr-fs-exfat`). Región de arranque y
+  copia con suma (estricto por defecto, tolerante bajo petición), FAT y bitmap por páginas, tabla de
+  mayúsculas, conjuntos con SetChecksum, `ValidDataLength` como ceros del formato, borrados con estado por
+  tramo y recuperabilidad; API y CLI `exfat-info`/`exfat-ls`/`exfat-extract`; corpus con mkfs.exfat, el
+  controlador de Linux y TSK. Pendiente: escáner (SC-06), `mr-vfs`/`mr-recover`, FFI e interfaz, imágenes
+  de Windows.
 - **Paridad objetivo**: FS-07…FS-15, SC-06, SC-10.
 
 ## M9 · Dispositivos reales y clonado  *(prioridades 6 y 7)*
@@ -256,7 +262,7 @@ Cada INV: alcance cerrado, fuentes en este orden: (1) especificación pública, 
 | INV-02 | Algoritmos RAW | Área "RAID/RAW" | M7 | **Hecha** (2026-10-24, solo fuentes públicas): `investigacion/dmde-fase2/INV-02-busqueda-raw.md`, con propuesta propia de `mr-raw` (sintaxis de firmas, granularidad, tamaño por formato) y preguntas abiertas | Tabla 0x6d2167…, claves 0x6d9534 |
 | INV-03 | Puntuación de volúmenes candidatos | Pendiente NTFS | M6 | **Hecha** (2026-10-24, solo fuentes públicas): `investigacion/dmde-fase2/INV-03-escaneo-completo.md`, con propuesta propia de `mr-scan` (corridas, base de escaneo, geometría y puntuación por enlaces) y preguntas abiertas | `FUN_006a6d80`, `FUN_006a89b0`, `FUN_006a8c50` |
 | INV-03b | RAID: mapeo, delay, cálculo automático | Área "RAID/RAW" | M5 | **Hecha** (2026-10-24, solo fuentes públicas): `investigacion/dmde-fase2/INV-03b-raid.md`, con fórmulas de md y DDF, interpretación del delay, propuesta propia de `mr-raid` y de la detección, plan de corpus con md como oráculo y preguntas abiertas | Cadenas 0x6c1d64, 0x677594 (no consultadas); manual RAID |
-| INV-04 | FS no NTFS (uno por sesión) | Área "otros FS" | M8 | Validadores y escáneres de FAT, exFAT, HFS+, ReFS, Btrfs | Rangos del doc F1-03 |
+| INV-04 | FS no NTFS (uno por sesión) | Área "otros FS" | M8 | exFAT **hecha** (2026-12-03, solo fuentes públicas): `investigacion/dmde-fase2/INV-04-exfat.md`, con el diseño de `mr-fs-exfat` y preguntas abiertas. Quedan FAT, HFS+, ReFS y Btrfs (una por sesión) | Rangos del doc F1-03 |
 | INV-05 | MBR/EBR y búsqueda exprés de particiones | Área "otros FS" | M2 | **Hecha** (2026-10-17): `investigacion/dmde-fase2/INV-05-…md`. Bucle de candidatos: INV-05b (2026-10-18, `investigacion/dmde-fase2/INV-05b-…md`, propuesta propia) | 0x608b00–0x613300 |
 | INV-06 | Bucle de lectura con errores, CDB SCSI/ATA | Área "E/S" | M9 | Secuencia de reintentos/saltos/retroceso; opcodes | 0x4d6b00, 0x4d7730, 0x4d7f20, 0x4d9870 |
 | INV-07 | Script de manejo de E/S | Área "arranque/scripts" | M11 | Gramática y semántica | `deviohsc.txt`, 0x4c3e80 |
