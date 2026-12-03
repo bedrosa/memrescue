@@ -201,6 +201,7 @@ version = "0.2.0"
 dependencies = [
  "mr-api",
  "mr-common",
+ "mr-fs-fat",
  "mr-fs-ntfs",
  "mr-io",
  "mr-store",
@@ -221,6 +222,7 @@ name = "mr-api"
 version = "0.2.0"
 dependencies = [
  "mr-common",
+ "mr-fs-fat",
  "mr-fs-ntfs",
  "mr-image",
  "mr-io",

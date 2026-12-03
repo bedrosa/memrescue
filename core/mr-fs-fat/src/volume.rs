@@ -1003,8 +1003,13 @@ impl FatVolume {
     ) -> Result<Option<WalkSummary>, FatError> {
         let mut summary = WalkSummary::default();
         let mut seen: HashSet<DirRef> = HashSet::new();
-        let mut stack = vec![(start, start_path.trim_end_matches('/').to_string(), 0usize)];
-        while let Some((dir, path, depth)) = stack.pop() {
+        let mut stack: Vec<(DirRef, String, usize, Option<usize>)> = vec![(
+            start,
+            start_path.trim_end_matches('/').to_string(),
+            0usize,
+            None,
+        )];
+        while let Some((dir, path, depth, parent_index)) = stack.pop() {
             let key = match dir {
                 DirRef::Cluster { first, .. } => DirRef::Cluster {
                     first,
@@ -1038,10 +1043,13 @@ impl FatVolume {
                     summary.truncated = true;
                     return Ok(Some(summary));
                 }
+                let index = summary.entries;
                 summary.entries += 1;
                 let item = WalkItem {
                     path: format!("{path}/{}", e.name),
                     depth,
+                    index,
+                    parent_index,
                     entry: e.clone(),
                 };
                 if !visit(&item) {
@@ -1051,7 +1059,7 @@ impl FatVolume {
                     if depth + 1 >= MAX_DEPTH {
                         summary.truncated = true;
                     } else {
-                        subdirs.push((sub, item.path.clone(), depth + 1));
+                        subdirs.push((sub, item.path.clone(), depth + 1, Some(index)));
                     }
                 }
             }
@@ -1148,6 +1156,10 @@ pub struct Resolved {
 pub struct WalkItem {
     pub path: String,
     pub depth: usize,
+    /// Orden de visita (desde 0).
+    pub index: usize,
+    /// `index` del directorio que la contiene (`None` si es el directorio de partida).
+    pub parent_index: Option<usize>,
     pub entry: DirEntry,
 }
 
