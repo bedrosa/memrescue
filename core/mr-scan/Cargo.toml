@@ -1,0 +1,22 @@
+[package]
+name = "mr-scan"
+description = "Escaneo completo de MemRescue: planificador a saltos, clasificador NTFS, corridas, base de escaneo reanudable y candidatos de volumen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+mr-common.workspace = true
+mr-io.workspace = true
+mr-store.workspace = true
+mr-part.workspace = true
+mr-fs-ntfs.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+mr-fs-ntfs = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true
