@@ -6,6 +6,7 @@ mod ntfs_deleted;
 mod ntfs_files;
 mod partition_backup;
 mod recover;
+mod scan;
 mod vfs;
 
 use mr_api::mr_fs_ntfs::{
@@ -55,6 +56,9 @@ USO:
                         [--conflict rename|skip|skip-identical|overwrite [--confirm-overwrite]]
                         [--include-overwritten] [--include-reallocated-bytes] [--journal F]
                         [ORIGEN]
+  memrescue-cli scan <imagen> --db F [--resume N] [--mode jump|linear] [--chunk-kib N]
+                     [--pause-after N] [--max-links N] [ORIGEN] [--json]
+  memrescue-cli scan-results <trabajo.mrdb> [--job N] [--json]
   memrescue-cli sectors <imagen> --lba N [--count M] [--retries N] [--jump N] [--read-back]
                         [--bad-fill PATRÓN] [--skip-fill PATRÓN] [ORIGEN]
   memrescue-cli verify <imagen> [--retries N] [--jump N] [--read-back]
@@ -251,6 +255,26 @@ RECUPERACIÓN (recover):
   ámbito: «contenido» solo sin tramos no fiables, «escrito_con_relleno» si los hay.
   Código de salida 0 si todo es íntegro; 3 si algún fichero no lo es (parcial, sobrescrito,
   borrado sin procedencia verificable u omitido por su estado); 1 si hubo errores.
+
+ESCANEO COMPLETO (scan, scan-results):
+  Recorre el origen entero (o --range/--partition) en tramos y busca sectores de arranque NTFS,
+  registros FILE e índices INDX en cualquier posición; agrupa lo encontrado en candidatos de
+  volumen por geometría (inicio, clúster, tamaño de registro) con enlaces comprobados. Todo se
+  guarda en la base de trabajo F (se crea si no existe), lote a lote: un escaneo pausado o
+  interrumpido (cierre, corte) continúa con --resume N sin repetir lo confirmado. Detalle en
+  docs/formatos/escaneo.md.
+  --db F             base de trabajo (registro del escaneo)
+  --resume N         continuar el escaneo N (pausado o interrumpido) con sus opciones guardadas
+  --mode M           jump (por defecto: orden a saltos, resultados antes) o linear (discos
+                     mecánicos)
+  --chunk-kib N      tamaño de tramo en KiB (por defecto 1024)
+  --pause-after N    pausar tras N tramos (se continúa con --resume)
+  --max-links N      enlaces de padre e índice comprobados por candidato (por defecto 4096)
+  scan-results muestra lo guardado sin leer el origen (--job N; por defecto, el último).
+  Confianza: válido (al menos 64 enlaces, coherencia >= 95 % y arranque con copia o dos
+  referencias independientes) o sospechoso con sus motivos. Indicadores: P arranque principal,
+  C copia, M MFT, m $MFTMirr, R raíz, G geometría deducida sin arranque. Los sectores ilegibles
+  se registran como tales y nunca generan hallazgos (código de salida 3 si los hay).
 
 Formatos: RAW, VHD (fijo/dinámico), VHDX (fijo/dinámico), VMDK monolithicSparse,
 streamOptimized y con descriptor separado (--extent), e imágenes divididas.
@@ -1075,7 +1099,12 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
     let usage = |m: &str| (2u8, format!("{m}\n\n{USAGE}"));
     let mut it = args.into_iter();
     let cmd = it.next().ok_or_else(|| usage("falta el comando"))?;
-    let a = parse(it).map_err(|e| usage(&e))?;
+    let (rest, scan_args) = if cmd == "scan" || cmd == "scan-results" {
+        scan::take_args(&cmd, it.collect()).map_err(|e| usage(&e))?
+    } else {
+        (it.collect(), scan::ScanArgs::default())
+    };
+    let a = parse(rest.into_iter()).map_err(|e| usage(&e))?;
     let one = |a: &Args| -> Result<String, (u8, String)> {
         match a.positional.as_slice() {
             [p] => Ok(p.clone()),
@@ -1633,6 +1662,16 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
                     start.elapsed().as_secs_f64()
                 );
             }
+        }
+        "scan" => {
+            let p = one(&a)?;
+            let db = a.db.clone().ok_or_else(|| usage("scan necesita --db F"))?;
+            let src = open_src(&a, &p).map_err(|e| op(&e))?;
+            scan::run(&src, db, &scan_args, a.json)?;
+        }
+        "scan-results" => {
+            let p = one(&a)?;
+            scan::results(std::path::Path::new(&p), &scan_args, a.json)?;
         }
         "db-init" => {
             let p = one(&a)?;
