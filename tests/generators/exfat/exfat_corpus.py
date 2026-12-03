@@ -182,7 +182,9 @@ def tsk_listing(image: Path) -> tuple[set[str], set[str]]:
             continue
         head, path = line.split("\t", 1)
         name = path.rsplit("/", 1)[-1]
-        if name.startswith("$") or path.startswith("$"):
+        # Metadatos que TSK presenta como ficheros: «$ALLOC_BITMAP», «$UPCASE_TABLE»... y la
+        # etiqueta («NOMBRE (Volume Label Entry)»).
+        if name.startswith("$") or path.startswith("$") or path.endswith("(Volume Label Entry)"):
             continue
         (deleted if "*" in head else live).add("/" + path)
     return live, deleted
