@@ -1032,3 +1032,65 @@ modificación; los borrados íntegros dan su SHA-256 con estado `integro_no_veri
 sobrescritos se omiten por defecto y con la opción y los bytes reasignados reproducen
 `recovered_sha256`; los sectores ilegibles simulados quedan con relleno y su LBA en el diario. Código de
 salida de la CLI: 0 solo si todo es `integro`, 3 si algo no lo es, 1 con errores.
+
+---
+
+## ADR-031 · RAID virtual: tabla de rotación compilada, borrados que nunca son ceros y md como oráculo (Aceptada, 2026-12-03)
+
+**Contexto.** Issue #82 (M5): RAID virtual de solo lectura (RD-01 a RD-08 y RD-10 de
+`PARIDAD_DMDE_PRO.md`) con el diseño de INV-03b §6 y §7. INV-03b §11 dejó preguntas abiertas al
+propietario que afectan al comportamiento; para no bloquear M5 se adoptan estos valores **por
+defecto, mientras el propietario no indique otra cosa** (cambiarlos solo afecta a constantes y
+opciones documentadas en `formatos/raid.md`).
+
+**Decisión** (detalle en `formatos/raid.md`):
+1. **Sin estado `Reconstruido`** en el mapa de validez (pregunta 1): un sector reconstruido se
+   entrega como `Read`; `RaidDevice::stats()` (reconstruidos, irrecuperables, lecturas de miembros
+   fallidas) y la descripción del origen lo dicen. No cambia ADR-019 ni la ABI.
+2. **Delay** (pregunta 2): única variante integrada la interpretación I2 (la fila `i` usa la
+   rotación `⌊i/D⌋`, `R = n·D`); las demás se expresan como tabla personalizada.
+3. **RAID-6 con dos borrados** (pregunta 3): implementado (P y Q, Anvin §2), con las convenciones de
+   coeficientes de md (por defecto) y posicional de DDF (`q_order`).
+4. **Oráculo md** (pregunta 4): workflow propio `raid-md-oracle.yml` en un ejecutor Ubuntu desechable
+   (mdadm de Ubuntu, ficheros con dispositivos de bucle, verdad leída de `/dev/mdX` y parámetros de
+   sysfs). Las imágenes no se publican: se recrean y se comprueban en la misma ejecución, y solo se
+   guardan los parámetros y la procedencia. La VM Windows para el RAID-5 de discos dinámicos queda
+   pendiente.
+5. **Filas parciales** (pregunta 6): solo filas completas y, en el último periodo, sus filas
+   completas (INV-03b §6.2).
+6. Fuera de alcance de #82 (preguntas 5 y 7, y RD-09): detección automática, su presupuesto y la
+   lectura de metadatos de md, DDF o controladoras. **JBOD de solo lectura** (pregunta 8): la
+   escritura queda para M12.
+
+Decisiones de diseño de #82:
+- Toda disposición con bloques se compila a una tabla de rotación (≤ 2^20 celdas) con su inverso;
+  la tabla personalizada exige numeración creciente por filas para que un periodo incompleto sea un
+  prefijo contiguo del espacio lógico.
+- Un miembro ausente o la parte que falta de un miembro truncado (`size_sectors` mayor que la
+  imagen) son **borrados**: se reconstruyen si la fila tiene redundancia para todos sus borrados y,
+  si no, la lectura falla y el lector tolerante los marca `Unreadable`. Nunca se modelan con
+  `NullDevice` (sus ceros son `Sparse`) ni entra un relleno en una ecuación de paridad.
+- Errores de lectura de un miembro (`IoError::Read`/`Io`) se tratan como borrados con relectura
+  sector a sector del miembro; sin reintentos propios (los decide la política de la lectura lógica).
+- Memoria de trabajo por lectura ≤ 16 MiB (segmentos de `min(1 MiB, 16 MiB / n)`).
+- Configuración TOML versionada (`format = "memrescue-raid"`, `version = 1`) leída por un subconjunto
+  estricto de TOML 1.0 implementado en el crate (sin dependencias, como el JSON del diario de
+  `mr-recover`); todo fichero aceptado es TOML válido con el mismo significado. En el fichero la
+  disposición es obligatoria; la CLI propone `left-symmetric` (RAID-5/6), `parity-last` (RAID-4) y
+  bloques de 64 KiB.
+- `mr-raid` depende solo de `mr-io`; `mr-api` abre los miembros con la detección de formato y la
+  política de rutas del motor y protege la configuración y todos los ficheros de los miembros frente
+  a cualquier salida (`check_output_path`).
+
+**Alternativas.** Un estado de sector nuevo (cambio de ABI sin necesidad inmediata); solo P en RAID-6
+(como DMDE; se perdería lo recuperable con dos borrados); el crate `toml` con `serde` (dependencias
+nuevas para un fichero pequeño); generar los fixtures solo con un generador propio (no sería
+independiente del implementador); publicar las imágenes de md como artefacto (contienen
+identificadores y fechas y se pueden recrear en segundos).
+
+**Consecuencias.** Los 50 arrays de md (RAID-0, 1, 4, las 6 disposiciones de RAID-5 y RAID-6, linear,
+metadatos 1.2 y 1.0) se leen con el SHA-256 de md, también sin cada miembro y, en RAID-6, sin cada
+par; la paridad de md es coherente en todas las filas y el generador de las pruebas reproduce los
+miembros de md byte a byte. md no crea arrays con delay ni con Q posicional: esos casos solo los
+cubre el generador independiente. La FFI, la interfaz y la apertura de un RAID como `ORIGEN` en las
+demás órdenes de la CLI quedan para una incidencia posterior.

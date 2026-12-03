@@ -43,10 +43,15 @@
 //! - [`recover`] / [`start_recover_task`] (#26): recuperación de ficheros y directorios del árbol
 //!   virtual a un destino seguro (`mr_recover`), con [`create_output`] por fichero, diario JSON
 //!   Lines, progreso, cancelación y peticiones de conflicto.
+//! - [`raid_load_config`], [`raid_save_config`], [`raid_open`] / [`raid_open_file`] (#82): RAID
+//!   virtual de solo lectura (`mr_raid`) como origen, con reconstrucción en lectura;
+//!   [`raid_export_range`] / [`start_raid_export_task`] exportan un rango con su mapa de validez y
+//!   [`raid_verify_parity`] / [`start_raid_verify_task`] verifican la paridad (diagnóstico).
 //! - [`start_hash_task`]: hashes del fichero completo en segundo plano.
 //! - [`start_verify_task`]: lectura completa tolerante a errores con mapa de validez por sector.
 
 mod ntfs;
+mod raid;
 mod recover;
 pub mod task;
 mod vfs;
@@ -76,11 +81,17 @@ pub use mr_image::OpenOptions;
 pub use mr_part;
 pub use mr_part::search::{SearchOptions, SearchResult};
 pub use mr_part::{Partition, PartitionTable};
+pub use mr_raid;
 pub use mr_recover;
 pub use mr_vfs;
 pub use ntfs::{
     ntfs_copy_file, ntfs_list_dir, ntfs_path_of, ntfs_resolve, ntfs_stream_source, ntfs_tree,
     start_ntfs_copy_task, start_ntfs_tree_task, NtfsCopyResult, STREAM_SOURCE_SECTOR,
+};
+pub use raid::{
+    raid_export_range, raid_load_config, raid_open, raid_open_file, raid_save_config,
+    raid_verify_parity, start_raid_export_task, start_raid_verify_task, OpenedRaid,
+    RaidOpenOptions, RangeExport,
 };
 pub use recover::{
     recover, recover_source_info, start_recover_task, ApiSink, RecoverRequest, RecoverTask,

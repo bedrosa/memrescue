@@ -225,6 +225,7 @@ dependencies = [
  "mr-image",
  "mr-io",
  "mr-part",
+ "mr-raid",
  "mr-recover",
  "mr-store",
  "mr-vfs",
@@ -295,6 +296,16 @@ dependencies = [
  "mr-common",
  "mr-io",
  "tempfile",
+]
+
+[[package]]
+name = "mr-raid"
+version = "0.2.0"
+dependencies = [
+ "mr-io",
+ "sha2",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]

@@ -188,6 +188,13 @@ Validación de cierre en `PROGRESO.md`, etapa 9: primera recuperación real veri
 - INV-03b → RAID 0/1/4/5 (4 rotaciones + delay)/6, rotación personalizada, JBOD, NULL, offsets.
 - Reconstrucción de paridad XOR (RAID 4/5) y P+Q (RAID 6) en lectura.
 - Cálculo automático de parámetros (diseño propio, estadístico).
+- `mr-raid` (#82, ADR-031, `formatos/raid.md`): **hecho** en lectura. RAID 0/1/4/5/6, JBOD, rotación
+  personalizada y delay (interpretación I2) por tabla de rotación compilada, offset y tamaño por miembro,
+  miembros NULL y truncados como borrados (nunca ceros), reconstrucción en lectura (P y P+Q, hasta dos
+  borrados por fila en RAID 6), verificación de paridad como diagnóstico, configuración TOML validada,
+  tareas en `mr-api` y orden `raid` de la CLI; oráculo md con 50 arrays de mdadm en un workflow propio.
+  Pendiente: cálculo automático (RD-09), metadatos md/DDF, read-ahead, FFI e interfaz, y `--raid` como
+  origen de las demás órdenes.
 - **Paridad objetivo**: RD-01…RD-10.
 
 ## M6 · Escaneo completo y reconstrucción
