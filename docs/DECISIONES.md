@@ -1032,3 +1032,73 @@ modificación; los borrados íntegros dan su SHA-256 con estado `integro_no_veri
 sobrescritos se omiten por defecto y con la opción y los bytes reasignados reproducen
 `recovered_sha256`; los sectores ilegibles simulados quedan con relleno y su LBA en el diario. Código de
 salida de la CLI: 0 solo si todo es `integro`, 3 si algo no lo es, 1 con errores.
+
+---
+
+## ADR-033 · Búsqueda RAW: biblioteca propia en un subconjunto de TOML, aciertos resueltos en orden y valores por defecto de M7 (Aceptada, 2026-12-03)
+
+**Contexto.** Issue #84 (M7): primer crate de la búsqueda RAW (`mr-raw`) según INV-02 §7. INV-02 §10
+deja preguntas abiertas al propietario que afectan a la sintaxis, a los resultados y a las pruebas, y
+ninguna está respondida en este registro. Para no bloquear M7 se adoptan **valores por defecto
+conservadores, mientras el propietario no indique otra cosa**; cambiarlos solo afecta a constantes,
+opciones y a la biblioteca integrada documentadas en `formatos/raw.md`.
+
+**Decisión** (detalle en `formatos/raw.md`):
+1. **Ficheros de firmas en un subconjunto de TOML con lector propio** (`mr_raw::config`): tablas
+   `[[tipo]]`, `[[tipo.cabecera]]`, `[tipo.pie]`, `[tipo.campo_tamano]`, cadenas, enteros, booleanos y
+   matrices de una línea, con la línea de cada valor para los errores. No se añade ninguna dependencia
+   de terceros (ADR-008 fija TOML para la configuración, no una biblioteca). Errores tipados por línea;
+   un tipo de usuario inválido se descarta y no impide cargar los demás; la biblioteca integrada debe
+   cargar sin errores (prueba).
+2. **Sintaxis de patrones de INV-02 §7.2** (bytes, `valor/máscara`, `??`, `{n,m}` con suma ≤ 64,
+   texto con `i` sin mayúsculas, rangos) y límite de 4096 bytes para la posición de la cabecera
+   (pregunta 4: se mantiene). Fiabilidad en bits fijos (≥ 32 y no todos iguales); una cabecera no
+   fiable sin calculador se carga desactivada.
+3. **Granularidad** (pregunta 1): `sector` por defecto; `cluster` y `byte` solo a petición (sin FS
+   reconocido en esta entrega, nunca se elige `cluster` automáticamente). Un patrón de desplazamiento
+   variable se atribuye al inicio candidato más cercano por delante.
+4. **Primera entrega de calculadores** (pregunta 2): JPEG, PNG, GIF, PDF (pie `%%EOF` regla
+   `ultimo`), ZIP con reclasificación OOXML y ODF, OLE/CFB con reclasificación por el directorio, ISO
+   BMFF (MP4 y MOV) y RIFF (AVI con AVIX, WAV, WebP). Se aplazan BMP, TIFF, MP3, SQLite, 7z, RAR,
+   Matroska, Ogg, FLAC, gzip profundo, PE y texto (los tipos de usuario cubren pie y campo de tamaño
+   declarativos).
+5. **Resolución en orden con límite**: un acierto dentro de un resultado decidido no es independiente;
+   el tamaño que depende de lo que viene detrás se decide con el siguiente acierto validado que sea
+   fiable o tenga el final verificado (una firma no fiable sin confirmar nunca cierra un fichero). Una
+   estructura rota se recorta al último punto coherente. Así no hace falta una segunda pasada ni
+   guardar todos los aciertos: memoria acotada por la caché de páginas, la cola de pendientes y
+   `max_findings` (1 000 000).
+6. **Sectores ilegibles** (§7.10): nunca son firma ni datos; un sector ilegible una vez sigue siendo no
+   fiable; los formatos con cajas o trozos (ISO BMFF, RIFF) conservan el tamaño exacto saltando la zona;
+   los demás pasan a pie, siguiente firma o máximo con `ilegible_en`. Estados de los datos `integro`,
+   `integro_no_verificable`, `parcial` y `no_determinado`.
+7. **Incrustados** (pregunta 7): solo con la opción `embedded`, como hijos del resultado que los
+   contiene.
+8. **Nombres y categorías** (pregunta 8): `raw_<desplazamiento hex de 12 dígitos>.<ext>` y las
+   categorías propuestas en INV-02 §7.13; la exportación usa `<categoría>/<extensión>/`.
+9. **Búsqueda multipatrón propia** (pregunta 11): tablas por sonda y comparación completa; sin
+   bibliotecas de terceros.
+10. **Exportación** con la política común de salida: carpeta validada por
+    `mr_recover::dest::prepare_root` y `ApiSink`, cada fichero con `create_output` (y por tanto
+    `check_output_path`), nunca sustituye, relleno y `.mrbad` para los bytes no fiables y hash con
+    ámbito, como la adenda de ADR-029.
+11. **Oráculo** (preguntas 9 y 10): un generador determinista en Python con solo la biblioteca
+    estándar (`tests/generators/gen_raw_corpus.py`) cuyo manifiesto es la verdad; la prueba exige el
+    100 % de los resultados del manifiesto (posición, longitud, SHA-256, marca y estado) y ningún
+    resultado de más, en modo sector y byte. La comparación con PhotoRec y validadores externos en un
+    ejecutor desechable queda pendiente de autorización (no se ha creado ningún workflow).
+12. **Firmas de usuario** (pregunta 13): ficheros indicados en cada barrido (`--signatures`); no hay
+    perfil local ni importación/exportación todavía.
+
+**Alternativas.** La biblioteca `toml` con `serde` (varias dependencias nuevas sin autorización y
+líneas de error menos directas); guardar todos los aciertos y medir en una segunda pasada (memoria
+proporcional al disco); cortar cada fichero en el siguiente acierto de cualquier firma (los aciertos
+débiles truncarían ficheros buenos); devolver el relleno de un sector ilegible como datos del
+calculador (presentaría bytes inventados como estructura).
+
+**Consecuencias.** Las filas RW-02, RW-03, RW-04 y RW-07 tienen prueba automatizada sobre imágenes
+sintéticas (ADR-002). Sin persistencia en SQLite ni reanudación hasta que `mr-scan` integre la
+búsqueda (RW-01); `contenedor` se lee y valida pero aún no cambia el comportamiento (todo resultado ya
+contiene lo que empieza dentro de él); los calculadores leen por delante del barrido a través de la
+caché, así que un fichero mayor que la caché se lee dos veces. Numeración provisional: puede cambiar al
+integrar las ramas paralelas.
