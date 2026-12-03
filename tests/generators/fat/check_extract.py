@@ -12,6 +12,13 @@ import pathlib
 import sys
 
 
+def same_but_first_char(ours: str, theirs: str) -> bool:
+    a, b = ours.split("/"), theirs.split("/")
+    return len(a) == len(b) and all(
+        x == y or (x.startswith("_") and len(x) == len(y) and x[1:] == y[1:]) for x, y in zip(a, b)
+    )
+
+
 def main() -> int:
     intent, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
     want = {}
@@ -28,9 +35,9 @@ def main() -> int:
         if state in ("live", "deleted_clean"):
             found = got.get(path)
             if found is None and state == "deleted_clean":
-                # Sin nombre largo, el primer carácter de un borrado es desconocido («_»).
-                d, _, name = path.rpartition("/")
-                found = got.get(f"{d}/_{name[1:]}")
+                # Sin nombre largo, el primer carácter de un borrado (fichero o directorio que lo
+                # contiene) es desconocido y se presenta como «_».
+                found = next((h for p, h in got.items() if same_but_first_char(p, path)), None)
             if found != sha:
                 print(f"{path}: falta o contenido distinto ({state})")
                 problems += 1

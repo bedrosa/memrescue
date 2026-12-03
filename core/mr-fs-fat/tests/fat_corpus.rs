@@ -41,13 +41,18 @@ fn sha(vol: &FatVolume, e: &DirEntry) -> (String, Option<Recoverability>, bool) 
     )
 }
 
-/// `true` si `ours` es la ruta `theirs` salvo el primer carácter del último componente.
+/// `true` si `ours` es la ruta `theirs` salvo, en los componentes de `ours` que empiezan por `_`
+/// (borrados sin nombre largo), el primer carácter.
 fn same_but_first_char(ours: &str, theirs: &str) -> bool {
-    let (a_dir, a) = ours.rsplit_once('/').unwrap_or(("", ours));
-    let (b_dir, b) = theirs.rsplit_once('/').unwrap_or(("", theirs));
-    a_dir == b_dir
-        && a.chars().count() == b.chars().count()
-        && a.chars().skip(1).eq(b.chars().skip(1))
+    let a: Vec<&str> = ours.split('/').collect();
+    let b: Vec<&str> = theirs.split('/').collect();
+    a.len() == b.len()
+        && a.iter().zip(&b).all(|(x, y)| {
+            x == y
+                || (x.starts_with('_')
+                    && x.chars().count() == y.chars().count()
+                    && x.chars().skip(1).eq(y.chars().skip(1)))
+        })
 }
 
 #[test]
@@ -139,7 +144,7 @@ fn corpus_matches_the_sleuth_kit() {
             let found = all.iter().find(|(p, e)| {
                 e.is_deleted()
                     && e.is_dir() == (kind == "d")
-                    && (p == path || (e.first_char_unknown && same_but_first_char(p, path)))
+                    && (p == path || same_but_first_char(p, path))
             });
             match found {
                 None => err(format!("{path}: TSK lo ve borrado y el lector no")),
@@ -168,9 +173,7 @@ fn corpus_matches_the_sleuth_kit() {
             }
             let (path, orig) = (f[0], f[1]);
             let found = all.iter().find(|(p, e)| {
-                e.is_deleted()
-                    && !e.is_dir()
-                    && (p == path || (e.first_char_unknown && same_but_first_char(p, path)))
+                e.is_deleted() && !e.is_dir() && (p == path || same_but_first_char(p, path))
             });
             match found {
                 None => err(format!("{path}: borrado limpio no encontrado")),

@@ -1032,3 +1032,57 @@ modificación; los borrados íntegros dan su SHA-256 con estado `integro_no_veri
 sobrescritos se omiten por defecto y con la opción y los bytes reasignados reproducen
 `recovered_sha256`; los sectores ilegibles simulados quedan con relleno y su LBA en el diario. Código de
 salida de la CLI: 0 solo si todo es `integro`, 3 si algo no lo es, 1 con errores.
+
+---
+
+## ADR-034 · Lector FAT12/16/32: arranque estricto por defecto, tablas FAT por entrada y borrados con posición supuesta (Aceptada, 2026-12-03)
+
+**Contexto.** Issue #85 (FS-07, SC-10, M8): primer sistema de archivos después de NTFS. Hay que decidir
+cuánto se tolera en el arranque, cómo se eligen y se combinan FAT1 y FAT2, qué se hace sin cadena en los
+ficheros borrados y cómo se presentan nombres a los que les falta el primer carácter. Investigación con
+fuentes públicas en `investigacion/dmde-fase2/INV-04-fat.md`; detalle en `formatos/fat.md`.
+
+**Decisión.**
+1. **Crate `mr-fs-fat`** en la capa de sistemas de archivos, sobre `mr-io` y `mr-part` (toda lectura por
+   `read_trusted`, escala `Severity` de ADR-022), sin abstracción común con exFAT ni cambios en
+   `mr-common` mientras ambos se desarrollan en paralelo (ayudantes duplicados a propósito).
+2. **Arranque estricto por defecto y tolerante por petición** (como ADR-020): lo que hace falta para una
+   geometría interpretable se exige siempre; salto, firma, medio, número de FAT, clúster de más de 32 KiB,
+   totales en conflicto, versión FAT32 y alineación de la raíz solo en modo estricto (en tolerante son
+   anomalías sospechosas). Tipo de FAT **solo** por el número de clústeres.
+3. **Copia del arranque FAT32**: sin principal utilizable solo se prueba el sector 6 y se acepta si se
+   sitúa a sí misma (`BkBootSec` = 6, mismo tamaño de sector); corrección informada. FSInfo nunca decide
+   nada.
+4. **Tablas FAT**: `auto` elige la activa (reflejo desactivado) o FAT1 salvo cabecera dañada y, **entrada a
+   entrada**, toma otra copia solo si la elegida no es legible; dos copias legibles que difieren nunca se
+   mezclan (la diferencia se informa en la comparación). `fat N` fuerza una copia; `none` lee todo como
+   contiguo con la posición marcada como supuesta.
+5. **Cadenas vivas sin adivinar**: un enlace imposible, una entrada ilegible, un fin prematuro o un bucle
+   (detección exacta) cortan la cadena y el resto es `unmapped` (patrón).
+6. **Borrados**: contigüidad desde el clúster inicial por defecto (como `fsck.fat -u`) o saltando asignados
+   por petición. Nuevos estados de tramo `assumed` (bytes del disco en una posición supuesta: no fiables,
+   sin patrón) y `possibly_overwritten` (clúster asignado o desconocido: patrón al copiar salvo petición,
+   como ADR-029). Recuperabilidad `full` (un clúster o vacío), `likely` (todos libres), `partial`, `none`,
+   `unknown`; un borrado nunca es íntegro verificado.
+7. **Nombres**: el primer byte de un nombre corto borrado se recupera con la suma del nombre largo (es una
+   biyección); sin nombre largo se presenta como `_`, como The Sleuth Kit, y se marca. Página de código
+   850 por defecto hasta FS-15.
+8. **API sin tocar la ABI**: los errores FAT son `FatApiError` y se convierten a `ApiError` existente en las
+   tareas; la extracción escribe solo en una carpeta validada como la de la recuperación (`prepare_root`,
+   `ApiSink`) y cada fichero con `create_output`.
+9. **Corpus** generado con `mkfs.fat` y mtools en un ejecutor Ubuntu desechable (workflow propio
+   `fat-corpus.yml`) con The Sleuth Kit como lector independiente y el lector y la CLI comparados en el
+   mismo job (sin artefacto de imágenes ni manifiestos versionados: la verdad se recalcula en cada
+   ejecución).
+
+**Alternativas.** Aceptar siempre los arranques no conformes (un sector de otra cosa con dos campos
+plausibles se tomaría por FAT); elegir FAT por mayoría o mezclar copias legibles distintas (se inventaría
+una cadena que no está en ninguna); suponer contigüidad también para los vivos con la cadena rota (se
+presentarían datos ajenos como del fichero); presentar los bytes supuestos como `data` (un borrado
+fragmentado parecería íntegro); añadir una variante FAT a `ApiError` (rompe la coincidencia exhaustiva de
+`mr-ffi` sin función FAT en la ABI).
+
+**Consecuencias.** Las imágenes del corpus coinciden con TSK en rutas, tipos, tamaños y SHA-256 de los
+vivos y en las rutas de los borrados, y los borrados limpios se recuperan con su contenido original.
+Quedan para issues posteriores: `mr-vfs`/`mr-recover`, FFI e interfaz, el escáner de fragmentos (SC-06),
+la página de código configurable (FS-15) y el uso del mapa de sectores malos en la reconstrucción.
