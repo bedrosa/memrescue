@@ -225,6 +225,7 @@ dependencies = [
  "mr-image",
  "mr-io",
  "mr-part",
+ "mr-raw",
  "mr-recover",
  "mr-store",
  "mr-vfs",
