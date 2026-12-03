@@ -7,6 +7,7 @@ members = [
     "core/mr-image",
     "core/mr-part",
     "core/mr-fs-ntfs",
+    "core/mr-fs-exfat",
     "core/mr-vfs",
     "core/mr-recover",
     "core/mr-api",
@@ -29,6 +30,7 @@ mr-store = { path = "core/mr-store" }
 mr-image = { path = "core/mr-image" }
 mr-part = { path = "core/mr-part" }
 mr-fs-ntfs = { path = "core/mr-fs-ntfs" }
+mr-fs-exfat = { path = "core/mr-fs-exfat" }
 mr-vfs = { path = "core/mr-vfs" }
 mr-recover = { path = "core/mr-recover" }
 mr-api = { path = "core/mr-api" }

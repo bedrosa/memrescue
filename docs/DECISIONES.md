@@ -1032,3 +1032,61 @@ modificación; los borrados íntegros dan su SHA-256 con estado `integro_no_veri
 sobrescritos se omiten por defecto y con la opción y los bytes reasignados reproducen
 `recovered_sha256`; los sectores ilegibles simulados quedan con relleno y su LBA en el diario. Código de
 salida de la CLI: 0 solo si todo es `integro`, 3 si algo no lo es, 1 con errores.
+
+---
+
+## ADR-035 · Lector exFAT: estricto por defecto, `ValidDataLength` como ceros del formato y borrados con fiabilidad por clúster (Aceptada, 2026-12-03)
+
+**Contexto.** Issue #86 (FS-08, M8): primer sistema de archivos tras NTFS. Hay que decidir qué se
+hace con una región de arranque con la suma incorrecta, con TexFAT, con un bitmap o una tabla de
+mayúsculas ausentes, cómo se entregan los bytes entre `ValidDataLength` y `DataLength` y qué parte
+del contenido de un borrado es fiable. INV-04 (`investigacion/dmde-fase2/INV-04-exfat.md`) resume la
+especificación y lo comprobado con el corpus; el manual de DMDE no dice nada de esto.
+
+**Decisión** (detalle en `formatos/exfat.md`):
+1. **Crate `mr-fs-exfat`** sobre `mr-io` y `mr-part` (`sector::read_trusted`, `Severity`), sin
+   abstracción compartida con FAT ni con NTFS por ahora: los ayudantes pequeños (`read_span`,
+   lectura little-endian, constructor de tramos) se duplican. `mr-api` (`exfat_*`, con su propio
+   `ExfatApiError` para no añadir variantes a `ApiError`, que la ABI enumera) y la CLI
+   (`exfat-info`, `exfat-ls`, `exfat-extract`) lo exponen.
+2. **Estricto por defecto, tolerante por petición** (como ADR-020): se usa la región principal o la
+   copia con la suma correcta (la copia es una corrección informada); el modo tolerante acepta un
+   sector de arranque válido con la suma incorrecta o no comprobable y la falta del bitmap o de la
+   tabla de mayúsculas, con la confianza rebajada. TexFAT se detecta y no se admite.
+3. **Estado por tramo** (ADR-019, como ADR-026): `data`, `beyond_valid_data` (ceros por
+   especificación, nunca leídos y contados aparte: no son datos recuperados), `unverified` y
+   `possibly_overwritten` (bytes del disco sin patrón, no fiables) y con patrón `unreadable`,
+   `unmapped` y `outside_source`.
+4. **Borrados** = conjunto completo con `InUse` a 0 en todas sus entradas, suma comprobada con el
+   bit restaurado. Con `NoFatChain` la posición del contenido es exacta; con cadena FAT solo el
+   primer clúster lo es y el resto sale de entradas de la FAT de clústeres libres (`unverified`).
+   Un clúster asignado en el bitmap o de asignación desconocida es `possibly_overwritten`.
+   Recuperabilidad `full`, `probable`, `partial` o `none` sin leer datos.
+5. **Cadenas** con detección exacta de clústeres repetidos y máximo de tramos; directorios de hasta
+   256 MiB leídos por ventanas; FAT y bitmap por páginas.
+6. **Extracción** a una carpeta validada con la regla de la recuperación (`prepare_root` sobre
+   `ApiSink`, `check_contained`) y cada fichero con `create_output` (`check_output_path`), sin
+   sustituir nunca: conflictos renombrados.
+7. **Corpus** generado en un ejecutor Ubuntu desechable (workflow propio `exfat-corpus.yml`):
+   mkfs.exfat, el controlador exfat del núcleo para poblar, `fsck.exfat -n`, y como oráculos
+   independientes el núcleo montado en solo lectura y `fls` de The Sleuth Kit. La comparación se
+   hace en el mismo ejecutor y nada se versiona como binario ni se descarga al equipo del
+   desarrollador.
+
+**Alternativas.** Tolerante por defecto (presentaría como volumen sano uno con la región de
+arranque dañada); seguir la FAT de un borrado como si fuera exacta (la FAT de un clúster libre no
+tiene valor definido); suponer contigüidad para los borrados con cadena FAT (puede mezclar datos de
+otros ficheros sin avisar); leer los bytes tras `ValidDataLength` (no están definidos y podrían ser
+restos de otro fichero); una capa común FAT/exFAT desde ya (bloquearía el trabajo paralelo de FAT,
+#85).
+
+**Consecuencias.** Corpus del controlador de Linux (4 volúmenes con clústeres de 512 B, 4 KiB y
+32 KiB): 150 ficheros coinciden con el núcleo y con la intención del generador (rutas, tamaños,
+SHA-256; `ValidDataLength` menor que `DataLength` en `vdl.bin`; 26 borrados con su contenido
+original, los fragmentados `probable`; un borrado sobrescrito al llenar el volumen, `none` y
+`possibly_overwritten`). Confirma que ese controlador conserva la cadena FAT de un borrado; con
+Windows queda por comprobar. Ni marcas de tiempo ni atributos en los ficheros extraídos, ni FFI, interfaz, `mr-vfs`,
+`mr-recover` o escáner de fragmentos (SC-06): issues posteriores. **Refactorización pendiente**:
+cuando FAT (#85) y exFAT estén integrados, mover `read_span`, el constructor de tramos con estado y
+la lectura paginada de tablas a un crate común. Numeración provisional: puede cambiar al integrar
+las ramas paralelas.

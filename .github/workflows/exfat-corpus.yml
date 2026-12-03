@@ -1,0 +1,77 @@
+name: exFAT corpus
+
+# Corpus exFAT de pruebas (issue #86, ADR-035). Un ejecutor Ubuntu desechable crea las imágenes con
+# mkfs.exfat (exfatprogs), las puebla con el controlador exfat del núcleo, las comprueba con
+# fsck.exfat y obtiene la verdad de dos lectores independientes (el núcleo montado en solo lectura y
+# The Sleuth Kit). En el mismo ejecutor, el lector de MemRescue se compara con esos manifiestos.
+# Nada se instala en el equipo del desarrollador y nada se versiona como binario.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "core/mr-fs-exfat/**"
+      - "tests/generators/exfat/**"
+      - ".github/workflows/exfat-corpus.yml"
+  push:
+    branches: ["main", "feat/**", "fix/**"]
+    paths:
+      - "core/mr-fs-exfat/**"
+      - "tests/generators/exfat/**"
+      - ".github/workflows/exfat-corpus.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: exfat-corpus-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+  CARGO_TERM_COLOR: always
+
+jobs:
+  corpus:
+    name: exFAT reader against mkfs.exfat, the Linux driver and The Sleuth Kit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install exfatprogs and The Sleuth Kit (Ubuntu packages)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends exfatprogs sleuthkit
+          sudo modprobe exfat || true
+      - name: Generate the corpus and the manifests (kernel driver and TSK as oracles)
+        run: sudo python3 -I tests/generators/exfat/exfat_corpus.py out
+      - name: Provenance
+        if: always()
+        run: |
+          {
+            echo "kernel: $(uname -srm)"
+            echo "os: $(. /etc/os-release && echo "$PRETTY_NAME")"
+            dpkg-query -W -f '${Package} ${Version}\n' exfatprogs sleuthkit 2>/dev/null || true
+            echo "mkfs.exfat: $(mkfs.exfat -V 2>&1 | head -n 1)"
+            echo "fls: $(fls -V 2>&1 | head -n 1)"
+            cat out/images/SHA256SUMS 2>/dev/null || true
+          } | tee out/PROVENANCE.txt || true
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustup show active-toolchain
+      - name: exFAT reader against the manifests
+        env:
+          MR_EXFAT_CORPUS: ${{ github.workspace }}/out
+        run: cargo test -p mr-fs-exfat --locked --test exfat_corpus -- --ignored --nocapture
+      - name: Synthetic unit tests on Linux
+        run: cargo test -p mr-fs-exfat --locked
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: exfat-corpus-debug
+          path: |
+            out/manifests
+            out/PROVENANCE.txt
+          retention-days: 14
+          if-no-files-found: warn
