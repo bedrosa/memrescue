@@ -14,12 +14,14 @@ mr-image.workspace = true
 mr-store.workspace = true
 mr-part.workspace = true
 mr-fs-ntfs.workspace = true
+mr-fs-exfat.workspace = true
 mr-vfs.workspace = true
 mr-recover.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
 mr-fs-ntfs = { workspace = true, features = ["test-support"] }
+mr-fs-exfat = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

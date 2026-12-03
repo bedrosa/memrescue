@@ -2,6 +2,7 @@
 //!
 //! Todas las operaciones son de solo lectura y solo aceptan ficheros de imagen.
 
+mod exfat;
 mod ntfs_deleted;
 mod ntfs_files;
 mod partition_backup;
@@ -48,6 +49,10 @@ USO:
                          [ORIGEN]
   memrescue-cli ntfs-deleted <imagen> [ORIGEN] [--json]
   memrescue-cli ntfs-recover <imagen> --record N -o SALIDA [--stream NOMBRE] [--overwrite] [ORIGEN]
+  memrescue-cli exfat-info <imagen> [ORIGEN] [--exfat-tolerant] [--json]
+  memrescue-cli exfat-ls <imagen> [RUTA] [-r] [--deleted] [ORIGEN] [--exfat-tolerant] [--json]
+  memrescue-cli exfat-extract <imagen> [RUTA...] --to DIR [--deleted] [ORIGEN] [--exfat-tolerant]
+                              [--json]
   memrescue-cli vfs-ls <imagen> [RUTA] [-r] [--deleted] [--filter MÁSCARAS] [--category LISTA]
                        [--state LISTA] [ORIGEN] [--json]
   memrescue-cli recover <imagen> --to DIR [RUTA...] [--deleted] [--filter MÁSCARAS]
@@ -93,6 +98,20 @@ ORIGEN (opcional):
   --found N          trabajar solo con el volumen N encontrado por la búsqueda exprés
                      (numeración de «find-partitions», desde 1; la búsqueda se repite con las
                      mismas opciones); no se combina con --partition ni con --range
+
+VOLUMEN EXFAT (exfat-info, exfat-ls, exfat-extract):
+  Abre el volumen exFAT que empieza en el origen (imagen sin tabla, --partition N o --found N):
+  región de arranque principal o copia con su suma, FAT, bitmap de asignación, tabla de
+  mayúsculas, etiqueta y GUID. Modo estricto por defecto; --exfat-tolerant acepta una región con
+  la suma incorrecta y la falta del bitmap o de la tabla de mayúsculas (con aviso y confianza
+  rebajada). TexFAT (dos FAT) no se admite.
+  exfat-ls lista vivos y, con --deleted, borrados (bit InUse a 0) con su recuperabilidad
+  (full, probable, partial, none); -r recorre el subárbol.
+  exfat-extract copia las RUTAS (por defecto /) a --to DIR, carpeta validada como la de recover
+  (nunca el origen ni dentro de él, ni un dispositivo); --deleted incluye los borrados. Los tramos
+  no fiables llevan el patrón de relleno o se marcan; los bytes tras ValidDataLength se escriben
+  como ceros y se cuentan aparte (no son datos recuperados). Código 0 si todo es íntegro, 3 si
+  algo no lo es (borrados o tramos no fiables), 1 con errores.
 
 POLÍTICA DE ERRORES (verify):
   --skip-codes LISTA códigos de error del sistema que no se reintentan (p. ej. 23,1117)
@@ -1075,6 +1094,10 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
     let usage = |m: &str| (2u8, format!("{m}\n\n{USAGE}"));
     let mut it = args.into_iter();
     let cmd = it.next().ok_or_else(|| usage("falta el comando"))?;
+    // exFAT (#86): opciones propias y validación en su módulo.
+    if cmd.starts_with("exfat-") {
+        return exfat::run(&cmd, it.collect());
+    }
     let a = parse(it).map_err(|e| usage(&e))?;
     let one = |a: &Args| -> Result<String, (u8, String)> {
         match a.positional.as_slice() {

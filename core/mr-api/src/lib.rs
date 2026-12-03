@@ -43,9 +43,14 @@
 //! - [`recover`] / [`start_recover_task`] (#26): recuperación de ficheros y directorios del árbol
 //!   virtual a un destino seguro (`mr_recover`), con [`create_output`] por fichero, diario JSON
 //!   Lines, progreso, cancelación y peticiones de conflicto.
+//! - [`exfat_open`], [`exfat_list`], [`exfat_tree`] / [`start_exfat_tree_task`] y
+//!   [`exfat_extract`] / [`start_exfat_extract_task`] (#86): volumen exFAT en modo estricto o
+//!   tolerante, listados con vivos y borrados, árbol cancelable y extracción a una carpeta
+//!   validada como la de [`recover`] con el estado de cada tramo.
 //! - [`start_hash_task`]: hashes del fichero completo en segundo plano.
 //! - [`start_verify_task`]: lectura completa tolerante a errores con mapa de validez por sector.
 
+mod exfat;
 mod ntfs;
 mod recover;
 pub mod task;
@@ -61,7 +66,12 @@ use std::sync::Arc;
 use task::{Task, TaskContext};
 use thiserror::Error;
 
+pub use exfat::{
+    exfat_extract, exfat_list, exfat_open, exfat_tree, start_exfat_extract_task,
+    start_exfat_tree_task, ExfatApiError, ExfatExtractReport, ExfatExtractRequest, ExtractedFile,
+};
 pub use mr_common::ENGINE_VERSION;
+pub use mr_fs_exfat;
 pub use mr_fs_ntfs;
 pub use mr_image::vmdk::{ExtentAccess as VmdkExtentAccess, ExtentType as VmdkExtentType};
 pub use mr_image::vmdk_extents::{

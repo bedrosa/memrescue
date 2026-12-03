@@ -20,6 +20,8 @@ mr-store.workspace = true
 tempfile.workspace = true
 # Volumen NTFS sintético de las pruebas de `recover`.
 mr-fs-ntfs = { workspace = true, features = ["test-support"] }
+# Imágenes exFAT sintéticas de las pruebas de `exfat-*`.
+mr-fs-exfat = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true
