@@ -129,9 +129,11 @@ def populate(v: Volume, scenario: str, cluster: int) -> None:
         mk("/muchos")
         for i in range(120):
             v.write(f"/muchos/fichero número {i:03d}.dat", data(f"m{i}", (i * 37) % 2000))
+        # Las escrituras van antes de los borrados: después, el asignador reutilizaría los
+        # clústeres liberados y los borrados ya no estarían intactos.
+        v.interleave("/x.bin", "/y.bin", "xy", cluster, 10)
         for i in range(0, 120, 7):
             v.delete(f"/muchos/fichero número {i:03d}.dat", "contiguous")
-        v.interleave("/x.bin", "/y.bin", "xy", cluster, 10)
     elif scenario == "overwritten":
         v.write("/conservado.txt", b"se queda\n")
         # En un subdirectorio: el relleno se crea en la raíz y no reutiliza las entradas borradas.
