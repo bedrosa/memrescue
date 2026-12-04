@@ -1,0 +1,24 @@
+[package]
+name = "mr-fs-fat"
+description = "Lector FAT12/16/32 de MemRescue: arranque y copia, FAT1/FAT2, directorios, nombres largos y borrados (solo lectura, tolerante a daños)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+mr-common.workspace = true
+mr-io.workspace = true
+mr-part.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true
+hex.workspace = true
+
+[features]
+# Generador de volúmenes FAT sintéticos (`testvol`) para las pruebas de otros crates.
+test-support = []
+
+[lints]
+workspace = true

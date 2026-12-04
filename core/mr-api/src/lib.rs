@@ -43,9 +43,14 @@
 //! - [`recover`] / [`start_recover_task`] (#26): recuperación de ficheros y directorios del árbol
 //!   virtual a un destino seguro (`mr_recover`), con [`create_output`] por fichero, diario JSON
 //!   Lines, progreso, cancelación y peticiones de conflicto.
+//! - [`fat_open`], [`fat_list_dir`], [`fat_resolve`], [`fat_compare`] /
+//!   [`start_fat_compare_task`] y [`fat_extract`] / [`start_fat_extract_task`] (#85): volúmenes
+//!   FAT12/16/32 (`mr_fs_fat`) con borrados, comparación de las tablas FAT y extracción a una
+//!   carpeta validada con [`create_output`] por fichero.
 //! - [`start_hash_task`]: hashes del fichero completo en segundo plano.
 //! - [`start_verify_task`]: lectura completa tolerante a errores con mapa de validez por sector.
 
+mod fat;
 mod ntfs;
 mod recover;
 pub mod task;
@@ -61,7 +66,13 @@ use std::sync::Arc;
 use task::{Task, TaskContext};
 use thiserror::Error;
 
+pub use fat::{
+    fat_compare, fat_extract, fat_list_dir, fat_open, fat_resolve, start_fat_compare_task,
+    start_fat_extract_task, ExtractedFile, FatApiError, FatExtractRequest, FatExtractSummary,
+    FatResult,
+};
 pub use mr_common::ENGINE_VERSION;
+pub use mr_fs_fat;
 pub use mr_fs_ntfs;
 pub use mr_image::vmdk::{ExtentAccess as VmdkExtentAccess, ExtentType as VmdkExtentType};
 pub use mr_image::vmdk_extents::{

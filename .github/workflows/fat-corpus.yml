@@ -1,0 +1,98 @@
+name: FAT corpus
+
+# Corpus FAT12/16/32 de pruebas (issue #85, ADR-034). Un ejecutor Ubuntu desechable crea las imágenes
+# con mkfs.fat (dosfstools) y mtools (paquetes de Ubuntu); The Sleuth Kit hace de lector
+# independiente para los manifiestos, y el lector de MemRescue (mr-fs-fat) y la CLI (fat-extract) se
+# comparan con ellos en el mismo ejecutor. Nada se instala en el equipo del desarrollador.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main", "feat/**", "fix/**"]
+    paths:
+      - "tests/generators/fat/**"
+      - "core/mr-fs-fat/**"
+      - "core/mr-api/src/fat.rs"
+      - "cli/src/fat.rs"
+      - ".github/workflows/fat-corpus.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "tests/generators/fat/**"
+      - "core/mr-fs-fat/**"
+      - "core/mr-api/src/fat.rs"
+      - "cli/src/fat.rs"
+      - ".github/workflows/fat-corpus.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fat-corpus-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+  PACKAGES: dosfstools mtools sleuthkit
+  CARGO_TERM_COLOR: never
+
+jobs:
+  corpus:
+    name: Generate FAT images and compare with The Sleuth Kit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install dosfstools, mtools and The Sleuth Kit (Ubuntu packages)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends $PACKAGES
+      - name: Tool versions
+        run: |
+          dpkg-query -W -f '${Package} ${Version}\n' dosfstools mtools sleuthkit
+          mkfs.fat --help 2>&1 | head -n 1 || true
+          fls -V
+      - name: Generate the corpus
+        run: bash tests/generators/fat/generate.sh out
+      - name: Build manifests with The Sleuth Kit
+        run: python3 -I tests/generators/fat/build_manifests.py out out/manifests
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: rust-fat-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: rust-fat-${{ runner.os }}-
+      - name: Reader against the TSK manifests (mr-fs-fat corpus test)
+        env:
+          MR_FAT_CORPUS: ${{ github.workspace }}/out/images
+          MR_FAT_MANIFESTS: ${{ github.workspace }}/out/manifests
+        run: cargo test -p mr-fs-fat --test fat_corpus -- --ignored --nocapture
+      - name: CLI extraction against the generator intent
+        run: |
+          cargo build -p memrescue-cli
+          for img in out/images/*.img; do
+            name=$(basename "$img" .img)
+            set +e
+            ./target/debug/memrescue-cli fat-extract "$img" --to "out/extract/$name" --deleted
+            code=$?
+            set -e
+            # 3 = hay borrados (nunca íntegros verificables); cualquier otro distinto de 0 es un fallo.
+            if [ "$code" -ne 0 ] && [ "$code" -ne 3 ]; then echo "fat-extract $name: código $code"; exit 1; fi
+            python3 -I tests/generators/fat/check_extract.py "out/intent/$name.intent.tsv" "out/extract/$name"
+          done
+      - name: Upload manifests and intent (debug)
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fat-corpus-manifests
+          path: |
+            out/manifests
+            out/intent
+            out/SHA256SUMS
+          retention-days: 14
+          if-no-files-found: warn
