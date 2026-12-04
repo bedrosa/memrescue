@@ -1315,6 +1315,95 @@ mr_status mr_recover_result(uint64_t task, mr_recover_report *out);
 mr_status mr_recover_result_text(uint64_t task, uint32_t which, uint8_t *buf, size_t cap,
                                  size_t *out_len);
 
+/* ---- Informes de la recuperación (ampliación compatible de la ABI 3, issue #27, ADR-030) ----
+ * Derivados del diario JSON Lines de una recuperación sin volver a leer el origen; formatos en
+ * docs/formatos/informes.md. Llamadas síncronas (el llamador las lanza en segundo plano si quiere). */
+#define MR_REPORT_FORMAT_TXT        1u  /* informe de texto (RC-10) */
+#define MR_REPORT_FORMAT_CSV        2u  /* lista CSV RFC 4180, una fila por flujo (RC-11) */
+#define MR_REPORT_FORMAT_HTML       3u  /* informe HTML autónomo, sin scripts (RC-10, RC-12) */
+#define MR_REPORT_FORMAT_SECTORS    4u  /* lista de sectores: extensiones en disco (RC-13) */
+#define MR_REPORT_FORMAT_LBA_INDEX  5u  /* las extensiones ordenadas por LBA del origen */
+#define MR_REPORT_FORMAT_MAPFILE    6u  /* mapa de dominio de ddrescue (clonado parcial) */
+#define MR_REPORT_FORMAT_LIST       7u  /* lista de texto de ancho fijo (RC-11) */
+#define MR_REPORT_FORMAT_RANGES     8u  /* tramos no fiables con su LBA */
+
+#define MR_REPORT_OVERWRITE           1u  /* mr_report_options.flags: sustituir la salida */
+#define MR_REPORT_NO_BOM              2u  /* TXT y CSV sin marca BOM */
+#define MR_REPORT_ALLOW_INCOMPLETE    4u  /* aceptar un diario sin línea «fin» */
+#define MR_REPORT_NO_FORMULA_GUARD    8u  /* sin apóstrofo ante textos CSV que empiezan por = + - @ */
+
+#define MR_REPORT_RUN_COMPLETE    1u  /* mr_report_result.run_status */
+#define MR_REPORT_RUN_CANCELLED   2u
+#define MR_REPORT_RUN_FAILED      3u
+#define MR_REPORT_RUN_INCOMPLETE  4u  /* diario sin línea «fin» */
+
+#define MR_REPORT_INTEGRITY_VERIFIED    1u  /* número de líneas y SHA-256 de «fin» comprobados */
+#define MR_REPORT_INTEGRITY_LINES_ONLY  2u  /* diario sin resumen_sha256 (anterior a #27) */
+#define MR_REPORT_INTEGRITY_UNVERIFIED  3u  /* sin línea «fin» */
+
+#define MR_REPORT_HIT_FILLED          1u  /* mr_report_hit.flags: el tramo no fiable lleva relleno */
+#define MR_REPORT_HIT_LIST_TRUNCATED  2u  /* listas del flujo truncadas en el diario */
+#define MR_REPORT_HIT_UNTRUSTED       4u  /* algún sector consultado es de un tramo no fiable */
+
+#define MR_REPORT_HIT_TEXT_PATH         0u  /* ruta virtual */
+#define MR_REPORT_HIT_TEXT_DESTINATION  1u  /* ruta relativa escrita (vacía si no se escribió) */
+#define MR_REPORT_HIT_TEXT_STREAM       2u  /* flujo (vacío = principal) */
+#define MR_REPORT_HIT_TEXT_STATE        3u  /* estado del tramo no fiable (vacío si es fiable) */
+
+typedef struct mr_report_options {  /* 24 bytes; NULL = valores por defecto */
+    uint32_t struct_size;
+    uint32_t flags;                 /* MR_REPORT_* */
+    uint64_t generated_at;          /* fecha de generación, segundos desde 1970 UTC; 0 = ahora */
+    uint64_t reserved;              /* 0 */
+} mr_report_options;
+
+typedef struct mr_report_result {   /* 72 bytes */
+    uint32_t struct_size;
+    uint32_t run_status;            /* MR_REPORT_RUN_* */
+    uint32_t integrity;             /* MR_REPORT_INTEGRITY_* */
+    uint32_t reserved;
+    uint64_t lines;                 /* líneas del diario */
+    uint64_t files;
+    uint64_t directories;
+    uint64_t rows;                  /* filas de datos escritas (en el mapa de dominio, bloques) */
+    uint64_t untrusted_ranges;
+    uint64_t ranges_without_lba;
+    uint64_t truncated_lists;
+} mr_report_result;
+
+typedef struct mr_report_hit {      /* 56 bytes */
+    uint32_t struct_size;
+    uint32_t flags;                 /* MR_REPORT_HIT_* */
+    uint64_t line;                  /* línea del diario */
+    uint64_t offset;                /* extensión: desplazamiento y longitud en el flujo */
+    uint64_t length;
+    uint64_t lba_volume;
+    uint64_t lba_source;
+    uint64_t sectors;
+} mr_report_hit;
+
+/* Genera el informe format del diario journal en output: escritura atómica, nunca sobre el diario,
+ * el origen que cita ni un dispositivo; sin MR_REPORT_OVERWRITE una salida existente es
+ * MR_ERR_ALREADY_EXISTS. Diario truncado o retocado: MR_ERR_CORRUPT; de otra versión:
+ * MR_ERR_UNSUPPORTED_FORMAT; en ambos casos no queda ninguna salida. options y out_result pueden
+ * ser NULL. */
+mr_status mr_report_generate(const uint8_t *journal, size_t journal_len, uint32_t format,
+                             const uint8_t *output, size_t output_len,
+                             const mr_report_options *options, mr_report_result *out_result);
+/* Nombre de fichero por defecto (sin carpeta): diario sin .jsonl + sufijo del formato. */
+mr_status mr_report_default_name(const uint8_t *journal, size_t journal_len, uint32_t format,
+                                 uint8_t *buf, size_t cap, size_t *out_len);
+/* Ficheros cuyas extensiones en disco ocupan los sectores [lba, lba + count) del origen. Valida el
+ * diario entero. Más de 1 048 576 coincidencias: MR_ERR_INVALID_ARGUMENT. Handle de resultado. */
+mr_status mr_report_lba_lookup(const uint8_t *journal, size_t journal_len, uint64_t lba,
+                               uint64_t count, const mr_report_options *options,
+                               uint64_t *out_hits);
+mr_status mr_report_hits_count(uint64_t hits, uint64_t *out_count);
+mr_status mr_report_hit_get(uint64_t hits, uint64_t index, mr_report_hit *out);
+mr_status mr_report_hit_text(uint64_t hits, uint64_t index, uint32_t which,
+                             uint8_t *buf, size_t cap, size_t *out_len);
+mr_status mr_report_hits_free(uint64_t hits);
+
 mr_status mr_task_status_get(uint64_t task, mr_task_status *out);
 mr_status mr_task_cancel(uint64_t task);
 mr_status mr_task_free(uint64_t task);

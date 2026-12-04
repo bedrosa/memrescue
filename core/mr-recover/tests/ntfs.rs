@@ -141,6 +141,24 @@ fn unreadable_sectors_are_filled_and_journaled_with_their_lba() {
     assert_eq!(r[0].get("sectores").n(), 1);
     assert_eq!(st.get("bytes_por_estado").get("unreadable").n(), 512);
     assert_eq!(st.get("bytes_por_estado").get("data").n(), 2488);
+    // Extensiones en disco (#27): el fichero entero en su clúster, sector ilegible incluido.
+    let x = st.get("extensiones").arr();
+    assert_eq!(x.len(), 1);
+    assert_eq!(x[0].get("desplazamiento").n(), 0);
+    assert_eq!(x[0].get("longitud").n(), 3000);
+    assert_eq!(x[0].get("lba").n(), TREE_DATA_LCN * 8);
+    assert_eq!(x[0].get("lba_origen").n(), TREE_DATA_LCN * 8);
+    assert_eq!(x[0].get("sectores").n(), 6);
+    assert!(!st.get("extensiones_truncadas").b());
+    // Integridad (#27): «resumen_sha256» de «fin» es el SHA-256 de las líneas anteriores.
+    let raw = std::fs::read(&s.journal).unwrap();
+    let cut = raw[..raw.len() - 1]
+        .iter()
+        .rposition(|b| *b == b'\n')
+        .unwrap();
+    let body = &raw[..cut + 1];
+    assert_eq!(j.last().unwrap().get("resumen_sha256").s(), sha256(body));
+    assert_eq!(j.last().unwrap().get("lineas").n(), j.len() as u64);
 }
 
 #[test]

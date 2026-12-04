@@ -1,0 +1,23 @@
+[package]
+name = "mr-report"
+description = "Informes de la recuperación de MemRescue: lector estricto del diario JSON Lines y listas TXT, CSV, HTML, de sectores, índice por LBA y mapa de dominio de ddrescue"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+mr-common.workspace = true
+
+[dev-dependencies]
+# Las pruebas de integración generan diarios con recuperaciones reales (`mr_api::recover`) sobre
+# volúmenes sintéticos y el corpus NTFS; `mr-api` depende de este crate (ciclo solo de desarrollo,
+# admitido por Cargo, como en `mr-recover`).
+mr-api.workspace = true
+mr-io.workspace = true
+mr-fs-ntfs = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true
