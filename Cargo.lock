@@ -225,6 +225,7 @@ dependencies = [
  "mr-image",
  "mr-io",
  "mr-part",
+ "mr-raw",
  "mr-recover",
  "mr-store",
  "mr-vfs",
@@ -295,6 +296,18 @@ dependencies = [
  "mr-common",
  "mr-io",
  "tempfile",
+]
+
+[[package]]
+name = "mr-raw"
+version = "0.2.0"
+dependencies = [
+ "crc32fast",
+ "hex",
+ "mr-io",
+ "sha2",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]

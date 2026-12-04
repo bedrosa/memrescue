@@ -5,6 +5,7 @@
 mod ntfs_deleted;
 mod ntfs_files;
 mod partition_backup;
+mod raw;
 mod recover;
 mod vfs;
 
@@ -55,6 +56,9 @@ USO:
                         [--conflict rename|skip|skip-identical|overwrite [--confirm-overwrite]]
                         [--include-overwritten] [--include-reallocated-bytes] [--journal F]
                         [ORIGEN]
+  memrescue-cli raw-scan <imagen> [--mode sector|byte|cluster:TAMAÑO[:ORIGEN]] [--types LISTA]
+                         [--categories LISTA] [--signatures F]... [--embedded] [--keep-invalid]
+                         [--max-results N] [--retries N] [--export DIR] [--json] [ORIGEN]
   memrescue-cli sectors <imagen> --lba N [--count M] [--retries N] [--jump N] [--read-back]
                         [--bad-fill PATRÓN] [--skip-fill PATRÓN] [ORIGEN]
   memrescue-cli verify <imagen> [--retries N] [--jump N] [--read-back]
@@ -251,6 +255,28 @@ RECUPERACIÓN (recover):
   ámbito: «contenido» solo sin tramos no fiables, «escrito_con_relleno» si los hay.
   Código de salida 0 si todo es íntegro; 3 si algún fichero no lo es (parcial, sobrescrito,
   borrado sin procedencia verificable u omitido por su estado); 1 si hubo errores.
+
+BÚSQUEDA RAW POR FIRMAS (raw-scan):
+  Barre el origen buscando ficheros por su firma (docs/formatos/raw.md) con la biblioteca
+  integrada (JPEG, PNG, GIF, PDF, ZIP con OOXML y ODF, OLE, MP4/MOV, AVI, WAV, WebP) y las firmas
+  de usuario. Cada resultado lleva su tamaño y de dónde sale (estructura, campo, pie,
+  siguiente_firma, maximo), su marca (fin_verificado, tamano_estimado, sin_fin), el estado de sus
+  datos (integro, integro_no_verificable, parcial, no_determinado) y sus anomalías. Los sectores
+  ilegibles nunca se interpretan como firma ni como datos. Nombre: raw_<desplazamiento hex>.<ext>.
+  --mode M           sector (por defecto), byte (también ficheros no alineados; más lento) o
+                     cluster:TAMAÑO[:ORIGEN] (inicios de clúster, en bytes)
+  --types LISTA      solo estos tipos (jpeg,png,gif,pdf,zip,ole,mp4,mov,avi,wav,webp o de usuario)
+  --categories LISTA solo estas categorías (imagen,video,audio,documento,archivo_comprimido...)
+  --signatures F     fichero de firmas de usuario (repetible); los tipos inválidos se descartan
+                     con su línea y el resto se carga
+  --embedded         con --mode byte: listar como hijos los ficheros incrustados (miniaturas Exif)
+  --keep-invalid     conservar también los aciertos que el validador rechaza (marcados invalido)
+  --max-results N    máximo de resultados (por defecto 1000000)
+  --export DIR       exportar lo encontrado a DIR/<categoría>/<extensión>/ con la misma política
+                     que recover (nunca el origen ni algo dentro de él; nunca sustituye un fichero
+                     existente); los bytes no fiables se escriben con el relleno BAD! y se listan
+                     en «nombre.mrbad»
+  Código de salida 3 si hay sectores no fiables o algún resultado no es íntegro.
 
 Formatos: RAW, VHD (fijo/dinámico), VHDX (fijo/dinámico), VMDK monolithicSparse,
 streamOptimized y con descriptor separado (--extent), e imágenes divididas.
@@ -1075,6 +1101,9 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
     let usage = |m: &str| (2u8, format!("{m}\n\n{USAGE}"));
     let mut it = args.into_iter();
     let cmd = it.next().ok_or_else(|| usage("falta el comando"))?;
+    if cmd == "raw-scan" {
+        return raw::run(it.collect());
+    }
     let a = parse(it).map_err(|e| usage(&e))?;
     let one = |a: &Args| -> Result<String, (u8, String)> {
         match a.positional.as_slice() {

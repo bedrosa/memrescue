@@ -202,6 +202,13 @@ Validación de cierre en `PROGRESO.md`, etapa 9: primera recuperación real veri
 - INV-02 → biblioteca de firmas propia, matcher (comodines, máscaras, offsets), EOF, límites,
   calculadores de tamaño por formato, filtrado con mapa de clusters, asistente de firmas.
 - Investigación propia sobre recuperación de fragmentados (RW-08, mejora opcional).
+- Primera entrega (#84, ADR-033, `formatos/raw.md`): **hecha** (`mr-raw`). Sintaxis de firmas con errores
+  por línea y columna, matcher con comodines, máscaras y offset variable, firmas de fin y límites de tamaño,
+  calculadores para JPEG, PNG, GIF, PDF, ZIP/OOXML/ODF, OLE2, MP4/MOV y RIFF con fin verificado, tamaño
+  estimado o sin fin; barrido por byte, sector o clúster que respeta el mapa de validez, con progreso y
+  cancelación; tarea `mr-api` y CLI `raw-scan` con exportación segura; corpus sintético con el manifiesto del
+  generador como oráculo. Pendiente: integración en el escaneo completo y persistencia (RW-01), filtrado con
+  mapa de clústeres (RW-05), asistente de firmas (RW-06), contenedores, más calculadores, FFI e interfaz.
 - **Paridad objetivo**: RW-01…RW-07, SC-12.
 
 ## M8 · Otros sistemas de archivos  *(prioridad 4)*

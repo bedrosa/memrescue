@@ -111,12 +111,12 @@ Referencias abreviadas a documentos de investigación: `F1-05` = `investigacion/
 | ID | Funcionalidad | Descripción | Ref. DMDE | Evidencias | Verif. | Diseño MemRescue | Estado | Pruebas necesarias | Diferencias pendientes |
 |---|---|---|---|---|---|---|---|---|---|
 | RW-01 | Búsqueda RAW integrada en Full Scan | Resultados en carpeta RAW | Full Scan | MAN, F1-08 | M B | `mr-raw` | No iniciado | Imagen con ficheros conocidos sin FS | Lógica interna de DMDE desconocida; diseño propio en INV-02 §7 |
-| RW-02 | Firmas con comodín, máscara de bits, offset variable ≤ 4096 | Definición | Full Scan | MAN | M B | ADR-009 | No iniciado | Pruebas unitarias del matcher | - |
-| RW-03 | Firma EOF, límites de tamaño, contenedores, "fiable" | Fin de fichero | Full Scan | MAN, F1-08 | M B | `mr-raw` | No iniciado | Ficheros truncados/concatenados | - |
-| RW-04 | Calculadores de tamaño por formato | JPEG, ZIP, OLE, MP4, PDF… | Implícito | F1-08 (tabla de tipos) | B | `mr-raw::formats` | No iniciado | Corpus por formato | DMDE no publica qué formatos calcula (INV-02 §6); propuesta en INV-02 §4 y §7.5 |
+| RW-02 | Firmas con comodín, máscara de bits, offset variable ≤ 4096 | Definición | Full Scan | MAN | M B | ADR-009 | **Hecho (#84, ADR-033)**: sintaxis de firmas propia con errores tipados, comodines, máscaras de bits y offset variable dentro de una ventana de 4096 bytes; firmas de usuario por escaneo | Pruebas unitarias del matcher | - |
+| RW-03 | Firma EOF, límites de tamaño, contenedores, "fiable" | Fin de fichero | Full Scan | MAN, F1-08 | M B | `mr-raw` | Parcial (#84): firma de fin (primera o última), límites mínimo y máximo, rechazo de firmas débiles; la opción de contenedores se lee pero aún no cambia el resultado | Ficheros truncados/concatenados | - |
+| RW-04 | Calculadores de tamaño por formato | JPEG, ZIP, OLE, MP4, PDF… | Implícito | F1-08 (tabla de tipos) | B | `mr-raw::formats` | **Primer conjunto hecho (#84)**: JPEG, PNG, GIF, PDF, ZIP/OOXML/ODF, OLE2, MP4/MOV y RIFF, comprobados contra el corpus sintético; faltan BMP, TIFF, MP3, SQLite, 7z, RAR, Matroska, Ogg, FLAC, gzip, PE y texto | Corpus por formato | DMDE no publica qué formatos calcula (INV-02 §6); propuesta en INV-02 §4 y §7.5 |
 | RW-05 | Filtrado RAW con mapa de clusters | Ocultar lo ya hallado por FS | Full Scan | MAN | M B | `mr-raw` + `mr-vfs` | No iniciado | Imagen mixta | - |
 | RW-06 | Generar firma desde muestras + probar | Asistente | Full Scan | MAN, F1-04 | M B | `mr-raw` | No iniciado | Muestras sintéticas | - |
-| RW-07 | Marcadores de estado RAW (+EOF, sin EOF, tamaño estimado) | Panel | File panel | MAN | M | UI | No iniciado | - | - |
+| RW-07 | Marcadores de estado RAW (+EOF, sin EOF, tamaño estimado) | Panel | File panel | MAN | M | UI | Parcial (#84): el núcleo marca cada hallazgo como fin verificado, tamaño estimado o sin fin, y los sectores ilegibles no se usan como datos; falta el panel | - | - |
 | RW-08 | Recuperación de fragmentados | Más allá del primer fragmento | - | MAN (DMDE solo recupera el 1.er fragmento en RAW) | M | Investigación propia | No iniciado | Ficheros fragmentados | **Mejora posible** sobre DMDE, no requisito de paridad |
 
 ## 7. Recuperación y exportación
