@@ -179,7 +179,12 @@ Validación de cierre en `PROGRESO.md`, etapa 9: primera recuperación real veri
     (`formatos/diario-recuperacion.md`); tarea en `mr-api`, ABI (`mr_recover_*`), C# (`RecoverTask`),
     CLI `recover` y pestaña «Recuperación» de la interfaz. Pendiente: exportación EFS en bruto (FS-05)
     y el mismo disco físico (M9).
-- `mr-report` (#27): listas TXT/CSV/HTML, informe con hashes, lista de sectores, derivados del diario.
+- `mr-report` (#27, ADR-030, `formatos/informes.md`): **hecho**. Informes derivados del diario (leído como
+  entrada no confiable): informe TXT, lista de texto, CSV, HTML autónomo, lista de sectores por extensiones
+  en disco, tramos no fiables, índice por LBA, mapa de ddrescue y búsqueda inversa por LBA; hashes
+  CRC-32/MD5/SHA-1/SHA-256 siempre separados por ámbito (el hash sobre relleno nunca figura como de
+  contenido); `mr-api`, ABI (`mr_report_*`) y CLI (`report`, `recover --report-dir`). Pendiente: envoltorio
+  C# y pestaña de la interfaz, filtro de la lista de sectores por rango de LBA.
 - CLI: `recover` de extremo a extremo sobre imágenes NTFS (**hecho**, #26).
 - **Paridad objetivo**: RC-01…RC-13, FS-05 (lectura raw EFS).
 
