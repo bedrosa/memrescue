@@ -1,0 +1,120 @@
+name: EWF corpus
+
+# Corpus EWF (E01) de pruebas (issue #97, ADR-041). Un ejecutor Ubuntu desechable crea las imágenes
+# con ewfacquire (paquete ewf-tools de Ubuntu, libewf) a partir de volcados RAW deterministas, y
+# ewfverify y ewfexport hacen de oráculo independiente. Después, un ejecutor Windows nuevo descarga el
+# artefacto y compara el lector EWF de MemRescue (mr-image) byte a byte con las entradas, con los
+# hashes almacenados y con las variantes dañadas. Nada de libewf llega al equipo del desarrollador ni
+# se distribuye con MemRescue. Ver docs/formatos/ewf.md.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "core/mr-image/**"
+      - "tests/generators/ewf/**"
+      - ".github/workflows/ewf-corpus.yml"
+  push:
+    branches: ["main", "feat/**", "fix/**"]
+    paths:
+      - "core/mr-image/**"
+      - "tests/generators/ewf/**"
+      - ".github/workflows/ewf-corpus.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ewf-corpus-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+
+jobs:
+  generate:
+    name: Generate E01 images with ewfacquire and check them with ewfverify/ewfexport
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install ewf-tools (Ubuntu package, libewf)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends ewf-tools
+      - name: Tool versions and options
+        run: |
+          ewfacquire -V 2>&1 | head -n 3 || true
+          ewfacquire -h 2>&1 || true
+          dpkg-query -W -f '${Package} ${Version}\n' ewf-tools 'libewf*' 2>/dev/null || true
+      - name: Generate the corpus with ewfacquire
+        run: bash tests/generators/ewf/generate.sh out
+      - name: Oracle (ewfverify and ewfexport against the inputs)
+        run: bash tests/generators/ewf/check_oracle.sh out
+      - name: Section layout (independent Python reader)
+        run: |
+          for d in out/images/*/; do
+            python3 -I tests/generators/ewf/ewf_layout.py $(ls "$d"* | sort)
+          done
+      - name: Damaged variants (independent Python reader) and oracle reaction
+        run: python3 -I -X utf8 tests/generators/ewf/make_damaged.py out
+      - name: Manifest
+        run: python3 -I -X utf8 tests/generators/ewf/build_manifest.py out
+      - name: Provenance
+        run: |
+          {
+            echo "MemRescue EWF corpus"
+            echo "repository: $GITHUB_REPOSITORY"
+            echo "commit: $GITHUB_SHA"
+            echo "workflow: $GITHUB_WORKFLOW (run $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT)"
+            echo "runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            echo "os: $(. /etc/os-release && echo "$PRETTY_NAME")"
+            echo "packages:"
+            dpkg-query -W -f '  ${Package} ${Version} ${Architecture}\n' ewf-tools 'libewf*' 2>/dev/null || true
+            echo "ewfacquire: $(ewfacquire -V 2>&1 | head -n 1)"
+          } > out/PROVENANCE.txt
+          cat out/PROVENANCE.txt
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ewf-corpus
+          path: |
+            out/images
+            out/inputs
+            out/damaged
+            out/oracle
+            out/manifest.txt
+            out/cases.txt
+            out/PROVENANCE.txt
+          retention-days: 30
+          if-no-files-found: error
+
+  reader:
+    name: mr-image EWF reader against the corpus (Windows)
+    needs: generate
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: rust-ewf-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: rust-ewf-${{ runner.os }}-
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ewf-corpus
+          path: ewf-corpus
+      - name: EWF reader compared byte by byte with the inputs, stored hashes and damaged variants
+        shell: pwsh
+        run: |
+          $env:MR_EWF_CORPUS = (Resolve-Path ewf-corpus).Path
+          cargo test --release --locked -p mr-image --test ewf_corpus -- --ignored --nocapture
