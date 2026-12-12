@@ -516,7 +516,21 @@ pub fn build_ntfs(
         }
     }
     obs.progress(3 * PHASE, 3 * PHASE);
+    cx.b.set_case_table(std::sync::Arc::new(case_table(vol)));
     Ok(Some(cx.b.finish()))
+}
+
+/// Reglas de mayúsculas del volumen para la búsqueda por nombre ([`crate::search`]): la tabla
+/// `$UpCase` si es válida o el plegado simple documentado de `mr-fs-ntfs` (con el motivo).
+pub fn case_table(vol: &NtfsVolume) -> crate::search::CaseTable {
+    let up = vol.upcase();
+    let source = match up.source() {
+        mr_fs_ntfs::upcase::UpcaseSource::Volume => "$UpCase del volumen".to_string(),
+        mr_fs_ntfs::upcase::UpcaseSource::SimpleFold(why) => {
+            format!("plegado simple ({why})")
+        }
+    };
+    crate::search::CaseTable::from_fn(source, |u| up.up(u))
 }
 
 /// Añade una entrada del árbol vivo (no residual).

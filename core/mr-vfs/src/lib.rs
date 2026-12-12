@@ -11,6 +11,12 @@
 //!   ambigüedad y comparación sin distinguir mayúsculas.
 //! - [`filter`]: filtros puros (categoría, estado de los datos, máscaras de nombre con `;` y
 //!   exclusión `!`, tamaño y fecha) y consultas sobre el árbol.
+//! - [`search`] (#100): búsqueda por nombre con comodines, mayúsculas del sistema de archivos
+//!   de origen (`$UpCase` en NTFS), ámbito, filtros, resultados acotados y orden determinista.
+//! - [`clusters`] (#100): mapa de clústeres independiente del sistema de archivos (dueños vivos,
+//!   metadatos, borrados, libres, conflictos tipados y desconocidos) con memoria acotada por
+//!   ventanas, consultas por clúster y por nodo e informe en texto y CSV; [`clusters_ntfs`] lo
+//!   alimenta desde la MFT y `$Bitmap` de un volumen NTFS.
 //! - [`ntfs`]: construcción desde un volumen NTFS (árbol vivo de `mr-fs-ntfs`, borrados de la MFT,
 //!   huérfanos y ficheros de metadatos), cancelable y con progreso.
 //!
@@ -19,9 +25,12 @@
 //! vuelve a abrirlo. Solo [`ntfs`] traduce las estructuras de `mr-fs-ntfs`.
 
 pub mod arena;
+pub mod clusters;
+pub mod clusters_ntfs;
 pub mod filter;
 pub mod name;
 pub mod ntfs;
+pub mod search;
 
 #[cfg(test)]
 mod tests;
@@ -29,6 +38,7 @@ mod tests;
 pub use arena::{Limits, NewNode, NodeInfo, Note, Stats, Vfs, VfsBuilder};
 pub use filter::{query, Filter, NameRules, TimeField};
 pub use ntfs::{build_ntfs, BuildObserver, NoBuildObserver, NtfsBuildOptions};
+pub use search::{search, CaseMode, CaseTable, NamePattern, SearchQuery, SearchResult};
 
 use thiserror::Error;
 

@@ -19,8 +19,10 @@
 //! error tipado ([`VfsError::LimitExceeded`]), nunca un árbol truncado en silencio.
 
 use std::cmp::Ordering;
+use std::sync::Arc;
 
 use crate::name::{self, escape_component};
+use crate::search::CaseTable;
 use crate::{
     flags, Category, DataState, FsRef, NameReliability, NodeId, NodeKind, Result, Times, VfsError,
 };
@@ -197,6 +199,7 @@ pub struct VfsBuilder {
     notes: Vec<Note>,
     notes_dropped: u64,
     partial: bool,
+    case: Option<Arc<CaseTable>>,
 }
 
 fn pack(n: &NewNode<'_>, parent: u32, depth: u16, name_start: u32) -> Node {
@@ -245,6 +248,7 @@ impl VfsBuilder {
             notes: Vec::new(),
             notes_dropped: 0,
             partial: false,
+            case: None,
         };
         if limits.max_nodes == 0 {
             return Err(VfsError::LimitExceeded {
@@ -377,6 +381,12 @@ impl VfsBuilder {
         self.partial = true;
     }
 
+    /// Reglas de mayúsculas del sistema de archivos de origen (NTFS: `$UpCase` del volumen) que
+    /// usará la búsqueda por nombre ([`crate::search`]). Sin ellas, el plegado simple.
+    pub fn set_case_table(&mut self, t: Arc<CaseTable>) {
+        self.case = Some(t);
+    }
+
     fn name_of(&self, n: &Node) -> &[u16] {
         &self.names[n.name_start as usize..n.name_start as usize + n.name_len as usize]
     }
@@ -476,6 +486,7 @@ impl VfsBuilder {
             stats,
             notes: self.notes,
             partial: self.partial,
+            case: self.case,
         }
     }
 }
@@ -498,6 +509,7 @@ pub struct Vfs {
     stats: Stats,
     notes: Vec<Note>,
     partial: bool,
+    case: Option<Arc<CaseTable>>,
 }
 
 impl Vfs {
@@ -528,6 +540,11 @@ impl Vfs {
     /// `true` si la construcción no fue completa (límite de un lector o cancelación).
     pub fn is_partial(&self) -> bool {
         self.partial
+    }
+
+    /// Reglas de mayúsculas del origen (ver [`VfsBuilder::set_case_table`]).
+    pub fn case_table(&self) -> Option<&Arc<CaseTable>> {
+        self.case.as_ref()
     }
 
     /// Memoria ocupada por la arena (capacidad reservada de nodos, nombres e hijos).
