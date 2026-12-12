@@ -12,7 +12,86 @@ public sealed record UserSettings
     /// <summary>Relleno de los sectores saltados.</summary>
     public FillPattern SkipFill { get; init; } = FillPattern.DefaultSkip;
 
+    /// <summary>Idioma de la interfaz (por defecto, el del sistema si es español o inglés).</summary>
+    public UiLanguage Language { get; init; } = UiLanguage.System;
+
+    /// <summary>Tema de la interfaz (por defecto, el claro u oscuro del sistema).</summary>
+    public UiTheme Theme { get; init; } = UiTheme.System;
+
+    /// <summary>Muestra las pistas breves para usuarios noveles en cada pestaña.</summary>
+    public bool ShowHints { get; init; } = true;
+
     public static UserSettings Defaults { get; } = new();
+}
+
+/// <summary>Idioma elegido para la interfaz.</summary>
+public enum UiLanguage
+{
+    /// <summary>El de la interfaz del sistema si es español o inglés; si no, español.</summary>
+    System = 0,
+    Spanish = 1,
+    English = 2,
+}
+
+/// <summary>Tema elegido para la interfaz.</summary>
+public enum UiTheme
+{
+    /// <summary>El modo de aplicaciones del sistema (claro u oscuro).</summary>
+    System = 0,
+    Light = 1,
+    Dark = 2,
+}
+
+/// <summary>Códigos persistentes de <see cref="UiLanguage"/> y <see cref="UiTheme"/> (estables, no traducibles).</summary>
+public static class UiPreferenceCodes
+{
+    public static string Code(this UiLanguage l) => l switch
+    {
+        UiLanguage.Spanish => "es",
+        UiLanguage.English => "en",
+        _ => "system",
+    };
+
+    public static string Code(this UiTheme t) => t switch
+    {
+        UiTheme.Light => "light",
+        UiTheme.Dark => "dark",
+        _ => "system",
+    };
+
+    public static bool TryParseLanguage(string? code, out UiLanguage language)
+    {
+        language = code?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "system" => UiLanguage.System,
+            "es" => UiLanguage.Spanish,
+            "en" => UiLanguage.English,
+            _ => (UiLanguage)(-1),
+        };
+        if (Enum.IsDefined(language))
+        {
+            return true;
+        }
+        language = UiLanguage.System;
+        return false;
+    }
+
+    public static bool TryParseTheme(string? code, out UiTheme theme)
+    {
+        theme = code?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "system" => UiTheme.System,
+            "light" => UiTheme.Light,
+            "dark" => UiTheme.Dark,
+            _ => (UiTheme)(-1),
+        };
+        if (Enum.IsDefined(theme))
+        {
+            return true;
+        }
+        theme = UiTheme.System;
+        return false;
+    }
 }
 
 /// <summary>
@@ -64,34 +143,60 @@ public sealed class SettingsStore(string path)
             var info = new FileInfo(Path);
             if (info.Length > MaxFileBytes)
             {
-                warning = $"El fichero de preferencias es demasiado grande ({info.Length:N0} bytes); se usan los valores por defecto.";
+                warning = InteropText.Format("Settings_TooLarge", info.Length);
                 return UserSettings.Defaults;
             }
             var dto = JsonSerializer.Deserialize(File.ReadAllText(Path), SettingsJsonContext.Default.SettingsDto);
             if (dto is null)
             {
-                warning = "El fichero de preferencias está vacío; se usan los valores por defecto.";
+                warning = InteropText.Get("Settings_Empty");
                 return UserSettings.Defaults;
+            }
+            // Idioma, tema y pistas no dependen de los patrones: un valor desconocido usa el del sistema.
+            var ui = UserSettings.Defaults;
+            var uiIssues = new List<string>();
+            if (UiPreferenceCodes.TryParseLanguage(dto.Language, out var language))
+            {
+                ui = ui with { Language = language };
+            }
+            else
+            {
+                uiIssues.Add(InteropText.Format("Settings_UnknownLanguage", dto.Language));
+            }
+            if (UiPreferenceCodes.TryParseTheme(dto.Theme, out var theme))
+            {
+                ui = ui with { Theme = theme };
+            }
+            else
+            {
+                uiIssues.Add(InteropText.Format("Settings_UnknownTheme", dto.Theme));
+            }
+            ui = ui with { ShowHints = dto.ShowHints ?? true };
+            if (uiIssues.Count > 0)
+            {
+                warning = string.Join(" ", uiIssues);
             }
             if (!FillPattern.TryParse(dto.BadFill ?? FillPattern.DefaultBad.ToHex(), out var bad, out var parseError)
                 || !FillPattern.TryParse(dto.SkipFill ?? FillPattern.DefaultSkip.ToHex(), out var skip, out parseError))
             {
-                warning = $"Patrón de relleno no válido en las preferencias; se usan los valores por defecto. {parseError}";
-                return UserSettings.Defaults;
+                warning = Join(warning, InteropText.Format("Settings_InvalidPattern", parseError));
+                return ui;
             }
             if (FillPattern.Validate(bad, skip) is { } invalid)
             {
-                warning = $"Patrones de relleno no admitidos en las preferencias; se usan los valores por defecto. {invalid}";
-                return UserSettings.Defaults;
+                warning = Join(warning, InteropText.Format("Settings_RejectedPatterns", invalid));
+                return ui;
             }
-            return new UserSettings { BadFill = bad, SkipFill = skip };
+            return ui with { BadFill = bad, SkipFill = skip };
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            warning = $"No se pudo leer el fichero de preferencias ({ex.Message}); se usan los valores por defecto.";
+            warning = InteropText.Format("Settings_Unreadable", ex.Message);
             return UserSettings.Defaults;
         }
     }
+
+    private static string Join(string? first, string second) => first is null ? second : first + " " + second;
 
     /// <summary>
     /// Guarda las preferencias (escritura atómica: fichero temporal y sustitución). Lanza
@@ -111,6 +216,9 @@ public sealed class SettingsStore(string path)
             Version = FormatVersion,
             BadFill = settings.BadFill.ToHex(),
             SkipFill = settings.SkipFill.ToHex(),
+            Language = settings.Language.Code(),
+            Theme = settings.Theme.Code(),
+            ShowHints = settings.ShowHints,
         };
         var tmp = Path + ".tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(dto, SettingsJsonContext.Default.SettingsDto));
@@ -129,6 +237,15 @@ internal sealed class SettingsDto
 
     [JsonPropertyName("skip_fill")]
     public string? SkipFill { get; set; }
+
+    [JsonPropertyName("language")]
+    public string? Language { get; set; }
+
+    [JsonPropertyName("theme")]
+    public string? Theme { get; set; }
+
+    [JsonPropertyName("show_hints")]
+    public bool? ShowHints { get; set; }
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true)]

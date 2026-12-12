@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using MemRescue.Core.Interop;
@@ -212,6 +213,43 @@ public sealed class FillPatternTests : IDisposable
     }
 
     [Fact]
+    public void InterfacePreferencesRoundTripAndTolerateUnknownValues()
+    {
+        var store = new SettingsStore(Path.Combine(_dir, "ui", SettingsStore.FileName));
+        Assert.Equal((UiLanguage.System, UiTheme.System, true), (UserSettings.Defaults.Language, UserSettings.Defaults.Theme, UserSettings.Defaults.ShowHints));
+        var chosen = new UserSettings { BadFill = DeadBeef, SkipFill = Sk1p, Language = UiLanguage.English, Theme = UiTheme.Dark, ShowHints = false };
+        store.Save(chosen);
+        Assert.Equal(chosen, store.Load(out var warning));
+        Assert.Null(warning);
+        var json = File.ReadAllText(store.Path);
+        Assert.Contains("\"language\": \"en\"", json);
+        Assert.Contains("\"theme\": \"dark\"", json);
+        Assert.Contains("\"show_hints\": false", json);
+        // Un idioma o un tema desconocidos usan el del sistema sin perder el resto de las preferencias.
+        File.WriteAllText(store.Path, "{\"version\":1,\"bad_fill\":\"DEADBEEF\",\"language\":\"fr\",\"theme\":\"sepia\"}");
+        var loaded = store.Load(out warning);
+        Assert.Equal((UiLanguage.System, UiTheme.System, DeadBeef), (loaded.Language, loaded.Theme, loaded.BadFill));
+        Assert.Contains("fr", warning);
+        Assert.Contains("sepia", warning);
+        // Patrones no admitidos: se ignoran los patrones, pero se conservan idioma y tema.
+        File.WriteAllText(store.Path, "{\"version\":1,\"bad_fill\":\"00000000\",\"language\":\"es\",\"theme\":\"light\"}");
+        loaded = store.Load(out warning);
+        Assert.Equal((UiLanguage.Spanish, UiTheme.Light, FillPattern.DefaultBad), (loaded.Language, loaded.Theme, loaded.BadFill));
+        Assert.False(string.IsNullOrEmpty(warning));
+    }
+
+    [Fact]
+    public void InteropTextsFollowTheChosenCultureAndDefaultToSpanish()
+    {
+        Assert.Equal(CultureInfo.InvariantCulture, InteropText.Culture);
+        Assert.Equal("LEÍDO", SectorStatePalette.For(SectorState.Read).Tag);
+        // Comprobado sin cambiar el idioma global (las demás pruebas esperan el español).
+        var en = new System.Resources.ResourceManager("MemRescue.Core.Interop.Resources.InteropStrings", typeof(InteropText).Assembly);
+        Assert.Equal("READ", en.GetString("Palette_Read", CultureInfo.GetCultureInfo("en")));
+        Assert.Equal("LEÍDO", en.GetString("Palette_Read", CultureInfo.GetCultureInfo("es-ES")));
+    }
+
+    [Fact]
     public void SettingsLocationHonoursTheOverride()
     {
         var appData = Path.Combine(_dir, "AppData");
@@ -220,10 +258,12 @@ public sealed class FillPatternTests : IDisposable
         Assert.Equal(Path.Combine(_dir, "x", "settings.json"), SettingsStore.ResolvePath(Path.Combine(_dir, "x"), appData));
     }
 
-    [Fact]
-    public void PaletteIsDistinctAndReadable()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PaletteIsDistinctAndReadable(bool dark)
     {
-        var styles = SectorStatePalette.AllStates.Select(SectorStatePalette.For).ToList();
+        var styles = SectorStatePalette.AllStates.Select(s => SectorStatePalette.For(s, dark)).ToList();
         Assert.Equal(5, styles.Select(s => s.Background).Distinct().Count());
         Assert.Equal(5, styles.Select(s => s.Tag).Distinct().Count());
         foreach (var s in styles)
@@ -231,8 +271,8 @@ public sealed class FillPatternTests : IDisposable
             Assert.True(SectorStatePalette.ContrastRatio(s.Foreground, s.Background) >= 7.0, s.Tag);
         }
         // Los no fiables se marcan como relleno también en el texto.
-        Assert.Contains("RELLENO", SectorStatePalette.For(SectorState.Unreadable).Tag);
-        Assert.Contains("RELLENO", SectorStatePalette.For(SectorState.Skipped).Tag);
+        Assert.Contains("RELLENO", SectorStatePalette.For(SectorState.Unreadable, dark).Tag);
+        Assert.Contains("RELLENO", SectorStatePalette.For(SectorState.Skipped, dark).Tag);
         Assert.Equal(21.0, SectorStatePalette.ContrastRatio(0x000000, 0xFFFFFF), 3);
     }
 }

@@ -67,7 +67,7 @@ public readonly record struct FillPattern(byte B0, byte B1, byte B2, byte B3)
             pattern = new(b[0], b[1], b[2], b[3]);
             return true;
         }
-        error = $"Patrón no válido: «{text}». Escriba 4 caracteres ASCII (p. ej. BAD!) u 8 dígitos hexadecimales (p. ej. DEADBEEF).";
+        error = InteropText.Format("Fill_InvalidPattern", text);
         return false;
     }
 
@@ -76,21 +76,21 @@ public readonly record struct FillPattern(byte B0, byte B1, byte B2, byte B3)
     /// <c>mr_source_read_mapped_ex</c>): ninguno puede tener sus cuatro bytes iguales
     /// (<c>00 00 00 00</c> se confundiría con sectores dispersos o datos a cero; <c>FF FF FF FF</c> y
     /// similares, con rellenos habituales en datos reales) y ilegibles y saltados deben ser distintos.
-    /// Devuelve <c>null</c> si el par es válido o el motivo en español.
+    /// Devuelve <c>null</c> si el par es válido o el motivo (en el idioma de <see cref="InteropText.Culture"/>).
     /// </summary>
     public static string? Validate(FillPattern bad, FillPattern skip)
     {
-        foreach (var (p, name) in new[] { (bad, "ilegibles"), (skip, "saltados") })
+        foreach (var (p, name) in new[] { (bad, InteropText.Get("Fill_NameUnreadable")), (skip, InteropText.Get("Fill_NameSkipped")) })
         {
             if (p.IsZero)
             {
-                return $"El patrón de los sectores {name} no puede ser 00 00 00 00: se confundiría con sectores dispersos o datos a cero.";
+                return InteropText.Format("Fill_Zero", name);
             }
             if (p.IsUniform)
             {
-                return $"El patrón de los sectores {name} no puede tener los cuatro bytes iguales: se confundiría con rellenos habituales en datos reales.";
+                return InteropText.Format("Fill_Uniform", name);
             }
         }
-        return bad == skip ? "Los patrones de ilegibles y saltados deben ser distintos para poder distinguirlos." : null;
+        return bad == skip ? InteropText.Get("Fill_Same") : null;
     }
 }

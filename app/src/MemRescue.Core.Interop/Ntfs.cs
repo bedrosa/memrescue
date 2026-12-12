@@ -56,16 +56,16 @@ public static class NtfsLabels
 {
     public static string Label(this NtfsEntryState s) => s switch
     {
-        NtfsEntryState.Live => "vivo",
-        NtfsEntryState.StaleNotInUse => "RESIDUAL: registro libre",
-        NtfsEntryState.StaleReused => "RESIDUAL: registro reutilizado",
-        NtfsEntryState.RecordUnusable => "REGISTRO NO UTILIZABLE",
-        NtfsEntryState.InvalidReference => "REFERENCIA NO VÁLIDA",
-        NtfsEntryState.Deleted => "BORRADO",
-        NtfsEntryState.ResidualReused => "RESIDUAL: registro reutilizado (contenido de otro fichero)",
-        NtfsEntryState.ResidualUnusable => "RESIDUAL: registro no utilizable",
-        NtfsEntryState.ResidualFree => "RESIDUAL: registro libre",
-        _ => "desconocido",
+        NtfsEntryState.Live => InteropText.Get("Ntfs_EntryState_Live"),
+        NtfsEntryState.StaleNotInUse => InteropText.Get("Ntfs_EntryState_StaleNotInUse"),
+        NtfsEntryState.StaleReused => InteropText.Get("Ntfs_EntryState_StaleReused"),
+        NtfsEntryState.RecordUnusable => InteropText.Get("Ntfs_EntryState_RecordUnusable"),
+        NtfsEntryState.InvalidReference => InteropText.Get("Ntfs_EntryState_InvalidReference"),
+        NtfsEntryState.Deleted => InteropText.Get("Ntfs_EntryState_Deleted"),
+        NtfsEntryState.ResidualReused => InteropText.Get("Ntfs_EntryState_ResidualReused"),
+        NtfsEntryState.ResidualUnusable => InteropText.Get("Ntfs_EntryState_ResidualUnusable"),
+        NtfsEntryState.ResidualFree => InteropText.Get("Ntfs_EntryState_ResidualFree"),
+        _ => InteropText.Get("Common_Unknown"),
     };
 
     /// <summary>FILETIME (UTC) como fecha, o <c>null</c> si no es representable.</summary>

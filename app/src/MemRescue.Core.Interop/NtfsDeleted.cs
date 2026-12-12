@@ -53,9 +53,9 @@ public static class NtfsDeletedLabels
 {
     public static string Label(this NtfsRecoverability r) => r switch
     {
-        NtfsRecoverability.Full => "íntegro",
-        NtfsRecoverability.Partial => "PARCIAL",
-        NtfsRecoverability.None => "NINGUNO",
+        NtfsRecoverability.Full => InteropText.Get("Recoverability_Full"),
+        NtfsRecoverability.Partial => InteropText.Get("Recoverability_Partial"),
+        NtfsRecoverability.None => InteropText.Get("Recoverability_None"),
         _ => "-",
     };
 }

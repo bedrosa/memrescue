@@ -111,6 +111,31 @@ public static class VfsLabels
         VfsCategory.Raw => "raw",
         _ => "",
     };
+
+    /// <summary>Nombre visible de un estado (en el idioma de <see cref="InteropText.Culture"/>).</summary>
+    public static string Label(this VfsDataState s) => s switch
+    {
+        VfsDataState.Integro => InteropText.Get("Vfs_State_Integro"),
+        VfsDataState.IntegroNoVerificable => InteropText.Get("Vfs_State_IntegroNoVerificable"),
+        VfsDataState.Parcial => InteropText.Get("Vfs_State_Parcial"),
+        VfsDataState.Sobrescrito => InteropText.Get("Vfs_State_Sobrescrito"),
+        VfsDataState.SinDatos => InteropText.Get("Vfs_State_SinDatos"),
+        VfsDataState.NoDisponible => InteropText.Get("Vfs_State_NoDisponible"),
+        VfsDataState.Cifrado => InteropText.Get("Vfs_State_Cifrado"),
+        _ => InteropText.Get("Common_Unknown"),
+    };
+
+    /// <summary>Nombre visible de una categoría.</summary>
+    public static string Label(this VfsCategory c) => c switch
+    {
+        VfsCategory.Live => InteropText.Get("Vfs_Category_Live"),
+        VfsCategory.Deleted => InteropText.Get("Vfs_Category_Deleted"),
+        VfsCategory.Orphan => InteropText.Get("Vfs_Category_Orphan"),
+        VfsCategory.Metadata => InteropText.Get("Vfs_Category_Metadata"),
+        VfsCategory.Found => InteropText.Get("Vfs_Category_Found"),
+        VfsCategory.Raw => InteropText.Get("Vfs_Category_Raw"),
+        _ => InteropText.Get("Common_Unknown"),
+    };
 }
 
 /// <summary>Nodo del árbol virtual. <see cref="Name"/> son las unidades UTF-16 originales (sin pérdida).</summary>

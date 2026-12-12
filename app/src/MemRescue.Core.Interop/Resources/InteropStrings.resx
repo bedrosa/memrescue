@@ -1,0 +1,285 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:import namespace="http://www.w3.org/XML/1998/namespace" />
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" msdata:Ordinal="1" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="resheader">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="SectorState_Read" xml:space="preserve">
+    <value>leído</value>
+  </data>
+  <data name="SectorState_Recovered" xml:space="preserve">
+    <value>recuperado tras reintentos</value>
+  </data>
+  <data name="SectorState_Unreadable" xml:space="preserve">
+    <value>ILEGIBLE: bytes de relleno, no datos</value>
+  </data>
+  <data name="SectorState_Skipped" xml:space="preserve">
+    <value>SALTADO (no leído): bytes de relleno, no datos</value>
+  </data>
+  <data name="SectorState_Sparse" xml:space="preserve">
+    <value>disperso (ceros del formato)</value>
+  </data>
+  <data name="Ntfs_EntryState_Live" xml:space="preserve">
+    <value>vivo</value>
+  </data>
+  <data name="Ntfs_EntryState_StaleNotInUse" xml:space="preserve">
+    <value>RESIDUAL: registro libre</value>
+  </data>
+  <data name="Ntfs_EntryState_StaleReused" xml:space="preserve">
+    <value>RESIDUAL: registro reutilizado</value>
+  </data>
+  <data name="Ntfs_EntryState_RecordUnusable" xml:space="preserve">
+    <value>REGISTRO NO UTILIZABLE</value>
+  </data>
+  <data name="Ntfs_EntryState_InvalidReference" xml:space="preserve">
+    <value>REFERENCIA NO VÁLIDA</value>
+  </data>
+  <data name="Ntfs_EntryState_Deleted" xml:space="preserve">
+    <value>BORRADO</value>
+  </data>
+  <data name="Ntfs_EntryState_ResidualReused" xml:space="preserve">
+    <value>RESIDUAL: registro reutilizado (contenido de otro fichero)</value>
+  </data>
+  <data name="Ntfs_EntryState_ResidualUnusable" xml:space="preserve">
+    <value>RESIDUAL: registro no utilizable</value>
+  </data>
+  <data name="Ntfs_EntryState_ResidualFree" xml:space="preserve">
+    <value>RESIDUAL: registro libre</value>
+  </data>
+  <data name="Recoverability_Full" xml:space="preserve">
+    <value>íntegro</value>
+  </data>
+  <data name="Recoverability_Partial" xml:space="preserve">
+    <value>PARCIAL</value>
+  </data>
+  <data name="Recoverability_None" xml:space="preserve">
+    <value>NINGUNO</value>
+  </data>
+  <data name="Evidence_Yes" xml:space="preserve">
+    <value>sí</value>
+  </data>
+  <data name="Evidence_No" xml:space="preserve">
+    <value>no o dañada</value>
+  </data>
+  <data name="Evidence_Unverifiable" xml:space="preserve">
+    <value>NO VERIFICABLE (sector ilegible)</value>
+  </data>
+  <data name="Evidence_Outside" xml:space="preserve">
+    <value>fuera de la imagen</value>
+  </data>
+  <data name="Evidence_NotApplicable" xml:space="preserve">
+    <value>no aplica</value>
+  </data>
+  <data name="Search_Status_Complete" xml:space="preserve">
+    <value>completa</value>
+  </data>
+  <data name="Search_Status_BudgetExhausted" xml:space="preserve">
+    <value>presupuesto agotado (resultado parcial)</value>
+  </data>
+  <data name="Search_Status_Cancelled" xml:space="preserve">
+    <value>cancelada (resultado parcial)</value>
+  </data>
+  <data name="Confidence_Valid" xml:space="preserve">
+    <value>válida</value>
+  </data>
+  <data name="Confidence_ValidWithFixes" xml:space="preserve">
+    <value>válida con correcciones</value>
+  </data>
+  <data name="Confidence_Suspicious" xml:space="preserve">
+    <value>SOSPECHOSA</value>
+  </data>
+  <data name="Confidence_Invalid" xml:space="preserve">
+    <value>INVÁLIDA</value>
+  </data>
+  <data name="Severity_Notice" xml:space="preserve">
+    <value>aviso</value>
+  </data>
+  <data name="Severity_Suspicious" xml:space="preserve">
+    <value>sospechosa</value>
+  </data>
+  <data name="Severity_Invalid" xml:space="preserve">
+    <value>INVÁLIDA</value>
+  </data>
+  <data name="Severity_Compensated" xml:space="preserve">
+    <value>compensada</value>
+  </data>
+  <data name="Scheme_None" xml:space="preserve">
+    <value>sin tabla de particiones reconocible</value>
+  </data>
+  <data name="Scheme_Hybrid" xml:space="preserve">
+    <value>híbrido MBR + GPT</value>
+  </data>
+  <data name="Common_Unknown" xml:space="preserve">
+    <value>desconocido</value>
+  </data>
+  <data name="Common_UnknownFeminine" xml:space="preserve">
+    <value>desconocida</value>
+  </data>
+  <data name="Engine_AbiMismatch" xml:space="preserve">
+    <value>memrescue_core.dll expone la ABI {0}; se esperaba la {1}.</value>
+  </data>
+  <data name="Engine_LastErrorUnreadable" xml:space="preserve">
+    <value>(no se pudo leer el error del motor: {0})</value>
+  </data>
+  <data name="Engine_StringLengthChanged" xml:space="preserve">
+    <value>La longitud de la cadena del motor cambió entre llamadas.</value>
+  </data>
+  <data name="Engine_ShortRead" xml:space="preserve">
+    <value>Lectura incompleta: {0} de {1} bytes.</value>
+  </data>
+  <data name="ErrorCodes_Invalid" xml:space="preserve">
+    <value>Código de error no válido: «{0}» (debe ser un número positivo).</value>
+  </data>
+  <data name="ErrorCodes_TooMany" xml:space="preserve">
+    <value>Demasiados códigos de error ({0}); el máximo es {1}.</value>
+  </data>
+  <data name="Fill_InvalidPattern" xml:space="preserve">
+    <value>Patrón no válido: «{0}». Escriba 4 caracteres ASCII (p. ej. BAD!) u 8 dígitos hexadecimales (p. ej. DEADBEEF).</value>
+  </data>
+  <data name="Fill_NameUnreadable" xml:space="preserve">
+    <value>ilegibles</value>
+  </data>
+  <data name="Fill_NameSkipped" xml:space="preserve">
+    <value>saltados</value>
+  </data>
+  <data name="Fill_Zero" xml:space="preserve">
+    <value>El patrón de los sectores {0} no puede ser 00 00 00 00: se confundiría con sectores dispersos o datos a cero.</value>
+  </data>
+  <data name="Fill_Uniform" xml:space="preserve">
+    <value>El patrón de los sectores {0} no puede tener los cuatro bytes iguales: se confundiría con rellenos habituales en datos reales.</value>
+  </data>
+  <data name="Fill_Same" xml:space="preserve">
+    <value>Los patrones de ilegibles y saltados deben ser distintos para poder distinguirlos.</value>
+  </data>
+  <data name="Search_State_Table" xml:space="preserve">
+    <value>tabla #{0}</value>
+  </data>
+  <data name="Search_State_Partial" xml:space="preserve">
+    <value>parcial</value>
+  </data>
+  <data name="Search_State_Found" xml:space="preserve">
+    <value>encontrada</value>
+  </data>
+  <data name="Partition_Origin_Primary" xml:space="preserve">
+    <value>primaria {0}</value>
+  </data>
+  <data name="Partition_Origin_Logical" xml:space="preserve">
+    <value>lógica (EBR {0})</value>
+  </data>
+  <data name="Partition_Type_UnknownGpt" xml:space="preserve">
+    <value>desconocido ({0})</value>
+  </data>
+  <data name="Vfs_State_Integro" xml:space="preserve">
+    <value>íntegro</value>
+  </data>
+  <data name="Vfs_State_IntegroNoVerificable" xml:space="preserve">
+    <value>íntegro (no verificable)</value>
+  </data>
+  <data name="Vfs_State_Parcial" xml:space="preserve">
+    <value>parcial</value>
+  </data>
+  <data name="Vfs_State_Sobrescrito" xml:space="preserve">
+    <value>sobrescrito</value>
+  </data>
+  <data name="Vfs_State_SinDatos" xml:space="preserve">
+    <value>sin datos</value>
+  </data>
+  <data name="Vfs_State_NoDisponible" xml:space="preserve">
+    <value>no disponible</value>
+  </data>
+  <data name="Vfs_State_Cifrado" xml:space="preserve">
+    <value>cifrado</value>
+  </data>
+  <data name="Vfs_Category_Live" xml:space="preserve">
+    <value>vivo</value>
+  </data>
+  <data name="Vfs_Category_Deleted" xml:space="preserve">
+    <value>borrado</value>
+  </data>
+  <data name="Vfs_Category_Orphan" xml:space="preserve">
+    <value>huérfano</value>
+  </data>
+  <data name="Vfs_Category_Metadata" xml:space="preserve">
+    <value>metadatos</value>
+  </data>
+  <data name="Vfs_Category_Found" xml:space="preserve">
+    <value>encontrado</value>
+  </data>
+  <data name="Vfs_Category_Raw" xml:space="preserve">
+    <value>RAW</value>
+  </data>
+  <data name="Palette_Read" xml:space="preserve">
+    <value>LEÍDO</value>
+  </data>
+  <data name="Palette_Recovered" xml:space="preserve">
+    <value>RECUPERADO</value>
+  </data>
+  <data name="Palette_Unreadable" xml:space="preserve">
+    <value>ILEGIBLE · RELLENO</value>
+  </data>
+  <data name="Palette_Skipped" xml:space="preserve">
+    <value>SALTADO · RELLENO</value>
+  </data>
+  <data name="Palette_Sparse" xml:space="preserve">
+    <value>DISPERSO · CEROS</value>
+  </data>
+  <data name="Palette_Unknown" xml:space="preserve">
+    <value>DESCONOCIDO</value>
+  </data>
+  <data name="Settings_TooLarge" xml:space="preserve">
+    <value>El fichero de preferencias es demasiado grande ({0:N0} bytes); se usan los valores por defecto.</value>
+  </data>
+  <data name="Settings_Empty" xml:space="preserve">
+    <value>El fichero de preferencias está vacío; se usan los valores por defecto.</value>
+  </data>
+  <data name="Settings_InvalidPattern" xml:space="preserve">
+    <value>Patrón de relleno no válido en las preferencias; se usan los valores por defecto. {0}</value>
+  </data>
+  <data name="Settings_RejectedPatterns" xml:space="preserve">
+    <value>Patrones de relleno no admitidos en las preferencias; se usan los valores por defecto. {0}</value>
+  </data>
+  <data name="Settings_Unreadable" xml:space="preserve">
+    <value>No se pudo leer el fichero de preferencias ({0}); se usan los valores por defecto.</value>
+  </data>
+  <data name="Settings_UnknownLanguage" xml:space="preserve">
+    <value>Idioma desconocido en las preferencias («{0}»); se usa el del sistema.</value>
+  </data>
+  <data name="Settings_UnknownTheme" xml:space="preserve">
+    <value>Tema desconocido en las preferencias («{0}»); se usa el del sistema.</value>
+  </data>
+</root>
