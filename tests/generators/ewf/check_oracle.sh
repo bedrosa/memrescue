@@ -20,7 +20,9 @@ while read -r name input _rest; do
   rm -rf "$WORK"/*
   ewfexport -u -q -f raw -t "$WORK/export" "$first" > "$OUT/oracle/$name.export.txt" 2>&1 || {
     cat "$OUT/oracle/$name.export.txt"; echo "ewfexport falló en $name" >&2; exit 1; }
-  exported=$(ls "$WORK"/export* | sort)
+  ls -l "$WORK"
+  # ewfexport escribe el RAW (dividido o no) y, aparte, un fichero .info con los metadatos.
+  exported=$(ls "$WORK"/export* | grep -v '\.info$' | sort)
   got=$(cat $exported | sha256sum | cut -d' ' -f1)
   want=$(sha256sum "$OUT/inputs/$input.raw" | cut -d' ' -f1)
   echo "$name ewfexport=$got entrada=$want"
