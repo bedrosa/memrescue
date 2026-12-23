@@ -175,6 +175,12 @@ fn corpus_matches_the_sleuth_kit_and_debugfs() {
                 checked += 1;
                 continue;
             }
+            if kind == "o" {
+                // TSK propone entradas borradas de tipo desconocido a partir de restos del hueco
+                // (p. ej. en los nodos de un htree); el lector exige un tipo válido con `filetype`.
+                eprintln!("{stem}: {path}: borrado de tipo desconocido según TSK (no se exige)");
+                continue;
+            }
             let found = all
                 .iter()
                 .any(|(p, e)| e.is_deleted() && p == path && kind_of(e) == kind);

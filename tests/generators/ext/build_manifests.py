@@ -63,6 +63,9 @@ def entries(img: pathlib.Path):
             continue
         t = mode[0] if mode[0] != "-" else mode[2:3]
         kind = {"r": "r", "d": "d", "l": "l"}.get(t, "o")
+        if kind == "l" and " -> " in name:
+            # fls -m añade el destino del enlace al nombre.
+            name = name.split(" -> ", 1)[0]
         yield kind, deleted, size, inode.split("-")[0], name
 
 
