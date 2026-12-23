@@ -50,6 +50,7 @@ mod ntfs;
 mod recover;
 pub mod task;
 mod vfs;
+mod vfs_search;
 
 use mr_common::{HashAlgorithm, MultiHasher};
 use mr_image::OpenedImage;
@@ -86,6 +87,10 @@ pub use recover::{
     recover, recover_source_info, start_recover_task, ApiSink, RecoverRequest, RecoverTask,
 };
 pub use vfs::{start_vfs_build_task, vfs_build_ntfs, vfs_query};
+pub use vfs_search::{
+    cluster_map_ntfs, cluster_map_ntfs_scan, cluster_query_ntfs, start_cluster_map_task,
+    start_cluster_query_task, start_vfs_find_task, vfs_find, ClusterTarget,
+};
 
 #[derive(Debug, Error)]
 pub enum ApiError {
