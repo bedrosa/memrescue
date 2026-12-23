@@ -1,0 +1,40 @@
+# Sector de arranque principal de exFAT según la especificación pública de Microsoft (§3.1, «Main
+# Boot Sector»): los tamaños de sector y de clúster se guardan como potencias de 2.
+length 512
+
+flags exfat_volume_flags {
+    0x1 = "FAT activa: segunda"
+    0x2 = "volumen sucio"
+    0x4 = "fallo del soporte"
+    0x8 = "borrar a cero"
+}
+
+root struct exfat_boot "Sector de arranque exFAT" {
+    jump: bytes[3] "Salto x86 (EB 76 90)"
+    fs_name: ascii[8] "Nombre del sistema de archivos" expect "EXFAT   "
+    must_be_zero: bytes[53] "Debe ser cero (BPB de FAT)"
+    partition_offset: u64 "Desplazamiento de la partición (sectores)"
+    volume_length: u64 "Longitud del volumen (sectores)"
+    fat_offset: u32 "Inicio de la FAT (sectores)"
+    fat_length: u32 "Longitud de la FAT (sectores)"
+    cluster_heap_offset: u32 "Inicio del área de clústeres (sectores)"
+    cluster_count: u32 "Número de clústeres"
+    root_directory_cluster: u32 "Primer clúster del directorio raíz"
+    volume_serial: u32 "Número de serie" hex
+    fs_revision: u16 "Revisión del sistema de archivos" hex
+    volume_flags: u16 "Indicadores del volumen" flags exfat_volume_flags
+    bytes_per_sector_shift: u8 "Bytes por sector (potencia de 2)"
+    sectors_per_cluster_shift: u8 "Sectores por clúster (potencia de 2)"
+    number_of_fats: u8 "Número de FAT"
+    drive_select: u8 "Unidad BIOS" hex
+    percent_in_use: u8 "Porcentaje en uso"
+    reserved: bytes[7] "Reservado"
+    boot_code: bytes[390] "Código de arranque"
+    signature: u16 "Firma del sector" hex expect 0xAA55
+    check bytes_per_sector_shift >= 9 && bytes_per_sector_shift <= 12 "bytes por sector fuera de 512 a 4096"
+    check sectors_per_cluster_shift <= 25 - bytes_per_sector_shift "clúster mayor de 32 MiB"
+    if bytes_per_sector_shift <= 12 && sectors_per_cluster_shift <= 25 {
+        let bytes_per_sector = 1 << bytes_per_sector_shift "Bytes por sector"
+        let sectors_per_cluster = 1 << sectors_per_cluster_shift "Sectores por clúster"
+    }
+}

@@ -1,0 +1,58 @@
+# Entradas de directorio FAT de 32 bytes (fatgen103, «FAT Directory Structure» y «FAT Long Directory
+# Entries»). Una entrada con atributos 0x0F es parte de un nombre largo (UTF-16, 13 caracteres por
+# entrada, en orden inverso). Primer byte 0x00: libre y fin del directorio; 0xE5: borrada.
+length 512
+
+flags fat_attributes {
+    0x01 = "solo lectura"
+    0x02 = "oculto"
+    0x04 = "sistema"
+    0x08 = "etiqueta de volumen"
+    0x10 = "directorio"
+    0x20 = "archivo"
+}
+
+flags lfn_order {
+    0x40 = "última del nombre"
+}
+
+struct dir_entry "Entrada de directorio" {
+    if u8(0) == 0 {
+        let free = 1 "Libre (fin del directorio)"
+    } else if (u8(11) & 0x3F) == 0x0F {
+        order: u8 "Orden (1-20) y marca de última" flags lfn_order
+        name1: utf16[5] "Caracteres 1-5"
+        attributes: u8 "Atributos (0x0F)" hex
+        type: u8 "Tipo (0)"
+        checksum: u8 "Suma del nombre corto" hex
+        name2: utf16[6] "Caracteres 6-11"
+        first_cluster: u16 "Clúster (0)"
+        name3: utf16[2] "Caracteres 12-13"
+        if u8(0) == 0xE5 {
+            let deleted = 1 "Borrada (primer byte E5)"
+        }
+    } else {
+        name: ascii[8] "Nombre"
+        extension: ascii[3] "Extensión"
+        attributes: u8 "Atributos" flags fat_attributes
+        nt_reserved: u8 "Minúsculas en nombre (0x08) o extensión (0x10)" hex
+        created_tenths: u8 "Creación (centésimas de 2 s)"
+        created_time: fattime "Hora de creación"
+        created_date: fatdate "Fecha de creación"
+        accessed_date: fatdate "Fecha de último acceso"
+        first_cluster_high: u16 "Clúster inicial (16 bits altos)"
+        modified_time: fattime "Hora de modificación"
+        modified_date: fatdate "Fecha de modificación"
+        first_cluster_low: u16 "Clúster inicial (16 bits bajos)"
+        file_size: u32 "Tamaño (bytes)"
+        let first_cluster = (first_cluster_high << 16) | first_cluster_low "Clúster inicial"
+        if u8(0) == 0xE5 {
+            let deleted = 1 "Borrada (primer byte E5)"
+        }
+    }
+    size 32
+}
+
+root struct fat_dir "Entradas de directorio FAT" {
+    entries: dir_entry[*] "Entradas"
+}

@@ -1,0 +1,69 @@
+# Sector de arranque FAT12/16/32 según la especificación pública de Microsoft (fatgen103, «Boot
+# Sector and BPB»). El BPB común ocupa hasta 0x24; FAT32 se reconoce por sectores por FAT de 16 bits
+# a cero y continúa con su BPB ampliado. El tipo de FAT se calcula por el número de clústeres.
+length 512
+
+flags fat32_ext_flags {
+    0x80 = "solo una FAT activa (sin espejo)"
+}
+
+root struct fat_boot "Sector de arranque FAT" {
+    jump: bytes[3] "Salto x86"
+    oem_name: ascii[8] "Nombre OEM"
+    bytes_per_sector: u16 "Bytes por sector"
+    sectors_per_cluster: u8 "Sectores por clúster"
+    reserved_sectors: u16 "Sectores reservados"
+    fat_count: u8 "Número de FAT"
+    root_entries: u16 "Entradas del directorio raíz (0 en FAT32)"
+    total_sectors16: u16 "Total de sectores (16 bits)"
+    media: u8 "Descriptor de medio" hex
+    sectors_per_fat16: u16 "Sectores por FAT (16 bits, 0 en FAT32)"
+    sectors_per_track: u16 "Sectores por pista"
+    heads: u16 "Cabezas"
+    hidden_sectors: u32 "Sectores ocultos (inicio declarado del volumen)"
+    total_sectors32: u32 "Total de sectores (32 bits)"
+    if sectors_per_fat16 == 0 {
+        sectors_per_fat32: u32 "Sectores por FAT (32 bits)"
+        ext_flags: u16 "Indicadores" flags fat32_ext_flags
+        fs_version: u16 "Versión" hex
+        root_cluster: u32 "Primer clúster del directorio raíz"
+        fsinfo_sector: u16 "Sector de FSInfo"
+        backup_boot_sector: u16 "Sector de la copia del arranque"
+        reserved: bytes[12] "Reservado"
+    }
+    drive_number: u8 "Unidad BIOS" hex
+    reserved1: u8 "Reservado" hex
+    boot_signature: u8 "Firma del BPB extendido (0x29)" hex
+    if boot_signature == 0x29 {
+        volume_id: u32 "Número de serie" hex
+        volume_label: ascii[11] "Etiqueta"
+        fs_type: ascii[8] "Tipo (informativo)"
+    }
+    at 0x1FE
+    signature: u16 "Firma del sector" hex expect 0xAA55
+
+    if total_sectors16 != 0 {
+        let total_sectors = total_sectors16 "Total de sectores"
+    } else {
+        let total_sectors = total_sectors32 "Total de sectores"
+    }
+    if sectors_per_fat16 != 0 {
+        let fat_size = sectors_per_fat16 "Sectores por FAT"
+    } else {
+        let fat_size = sectors_per_fat32 "Sectores por FAT"
+    }
+    if bytes_per_sector != 0 && sectors_per_cluster != 0 {
+        let root_dir_sectors = (root_entries * 32 + bytes_per_sector - 1) / bytes_per_sector "Sectores del directorio raíz"
+        let first_data_sector = reserved_sectors + fat_count * fat_size + root_dir_sectors "Primer sector de datos"
+        if total_sectors >= first_data_sector {
+            let cluster_count = (total_sectors - first_data_sector) / sectors_per_cluster "Número de clústeres"
+            if cluster_count < 4085 {
+                let fat_bits = 12 "Tipo de FAT (bits por entrada)"
+            } else if cluster_count < 65525 {
+                let fat_bits = 16 "Tipo de FAT (bits por entrada)"
+            } else {
+                let fat_bits = 32 "Tipo de FAT (bits por entrada)"
+            }
+        }
+    }
+}

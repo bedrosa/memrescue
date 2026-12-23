@@ -267,6 +267,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mr-hex"
+version = "0.2.0"
+dependencies = [
+ "crc32fast",
+ "mr-fs-ntfs",
+ "mr-io",
+ "mr-part",
+ "thiserror",
+]
+
+[[package]]
 name = "mr-image"
 version = "0.2.0"
 dependencies = [

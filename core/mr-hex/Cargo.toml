@@ -1,0 +1,20 @@
+[package]
+name = "mr-hex"
+description = "Núcleo de solo lectura del editor hexadecimal de MemRescue: plantillas de estructura con lenguaje propio y búsqueda de cadenas y sectores especiales"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+crc32fast.workspace = true
+mr-io.workspace = true
+
+[dev-dependencies]
+# Las pruebas comparan las plantillas integradas con los analizadores reales del motor.
+mr-part.workspace = true
+mr-fs-ntfs = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

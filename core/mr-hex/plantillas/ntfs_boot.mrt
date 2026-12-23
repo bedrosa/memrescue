@@ -1,0 +1,55 @@
+# Sector de arranque NTFS (BPB extendido), disposición pública: salto x86, identificador OEM
+# «NTFS    », campos heredados de FAT que NTFS exige a cero, total de sectores en 0x28 (sin el
+# sector de la copia), LCN de $MFT y $MFTMirr, tamaños de registro codificados (positivo =
+# clústeres; negativo -n = 2^n bytes) y firma 55 AA.
+length 512
+
+root struct ntfs_boot "Sector de arranque NTFS" {
+    jump: bytes[3] "Salto x86"
+    oem_id: ascii[8] "Identificador OEM" expect "NTFS    "
+    bytes_per_sector: u16 "Bytes por sector"
+    sectors_per_cluster_raw: u8 "Sectores por clúster (codificado)" hex
+    reserved_sectors: u16 "Sectores reservados (0 en NTFS)" expect 0
+    fat_count: u8 "Número de FAT (0 en NTFS)" expect 0
+    root_entries: u16 "Entradas del directorio raíz (0 en NTFS)" expect 0
+    sectors16: u16 "Sectores en 16 bits (0 en NTFS)" expect 0
+    media: u8 "Descriptor de medio" hex
+    sectors_per_fat16: u16 "Sectores por FAT (0 en NTFS)" expect 0
+    sectors_per_track: u16 "Sectores por pista"
+    heads: u16 "Cabezas"
+    hidden_sectors: u32 "Sectores ocultos (inicio declarado del volumen)"
+    sectors32: u32 "Sectores en 32 bits (0 en NTFS)" expect 0
+    drive_number: u8 "Unidad BIOS" hex
+    flags: u8 "Indicadores" hex
+    extended_signature: u8 "Firma del BPB extendido" hex
+    reserved: u8 "Reservado" hex
+    total_sectors: u64 "Total de sectores (sin la copia del arranque)"
+    mft_lcn: u64 "LCN de $MFT"
+    mftmirr_lcn: u64 "LCN de $MFTMirr"
+    mft_record_raw: i8 "Tamaño de registro MFT (codificado)"
+    padding1: bytes[3] "Relleno"
+    index_record_raw: i8 "Tamaño de registro de índice (codificado)"
+    padding2: bytes[3] "Relleno"
+    serial: u64 "Número de serie" hex
+    checksum: u32 "Suma de comprobación" hex
+    boot_code: bytes[426] "Código de arranque"
+    signature: u16 "Firma del sector" hex expect 0xAA55
+
+    if sectors_per_cluster_raw > 0x80 {
+        let sectors_per_cluster = 1 << (256 - sectors_per_cluster_raw) "Sectores por clúster"
+    } else {
+        let sectors_per_cluster = sectors_per_cluster_raw "Sectores por clúster"
+    }
+    let cluster_size = sectors_per_cluster * bytes_per_sector "Bytes por clúster"
+    if mft_record_raw < 0 {
+        let mft_record_size = 1 << -mft_record_raw "Bytes por registro MFT"
+    } else {
+        let mft_record_size = mft_record_raw * cluster_size "Bytes por registro MFT"
+    }
+    if index_record_raw < 0 {
+        let index_record_size = 1 << -index_record_raw "Bytes por registro de índice"
+    } else {
+        let index_record_size = index_record_raw * cluster_size "Bytes por registro de índice"
+    }
+    let mft_offset = mft_lcn * cluster_size "Desplazamiento de $MFT en el volumen (bytes)"
+}

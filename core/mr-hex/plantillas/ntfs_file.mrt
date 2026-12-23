@@ -1,0 +1,176 @@
+# Registro FILE de la MFT (estructura pública de NTFS). Se aplica la secuencia de actualización
+# (tramos de 512 bytes): si no es coherente, los valores se muestran sin corregir y se avisa. Los
+# atributos se recorren hasta el marcador 0xFFFFFFFF; $STANDARD_INFORMATION y $FILE_NAME
+# residentes se decodifican, el resto de valores se muestran en bruto y los no residentes con su
+# lista de tramos (runs) sin interpretar. length es el tamaño de registro habitual (1024 bytes).
+length 1024
+fixups ntfs
+
+flags record_flags {
+    0x1 = "en uso"
+    0x2 = "directorio"
+    0x4 = "extensión"
+    0x8 = "índice de vista"
+}
+
+enum attribute_type {
+    0x10 = "$STANDARD_INFORMATION"
+    0x20 = "$ATTRIBUTE_LIST"
+    0x30 = "$FILE_NAME"
+    0x40 = "$OBJECT_ID"
+    0x50 = "$SECURITY_DESCRIPTOR"
+    0x60 = "$VOLUME_NAME"
+    0x70 = "$VOLUME_INFORMATION"
+    0x80 = "$DATA"
+    0x90 = "$INDEX_ROOT"
+    0xA0 = "$INDEX_ALLOCATION"
+    0xB0 = "$BITMAP"
+    0xC0 = "$REPARSE_POINT"
+    0xD0 = "$EA_INFORMATION"
+    0xE0 = "$EA"
+    0x100 = "$LOGGED_UTILITY_STREAM"
+    0xFFFFFFFF = "fin de los atributos"
+}
+
+flags attribute_flags {
+    0x0001 = "comprimido"
+    0x4000 = "cifrado"
+    0x8000 = "disperso"
+}
+
+flags dos_attributes {
+    0x1 = "solo lectura"
+    0x2 = "oculto"
+    0x4 = "sistema"
+    0x20 = "archivo"
+    0x40 = "dispositivo"
+    0x80 = "normal"
+    0x100 = "temporal"
+    0x200 = "disperso"
+    0x400 = "punto de reanálisis"
+    0x800 = "comprimido"
+    0x1000 = "sin conexión"
+    0x2000 = "sin indexar"
+    0x4000 = "cifrado"
+    0x10000000 = "directorio (índice $I30)"
+    0x20000000 = "vista de índice"
+}
+
+enum name_namespace {
+    0 = "POSIX"
+    1 = "Win32"
+    2 = "DOS"
+    3 = "Win32 y DOS"
+}
+
+struct file_reference "Referencia a un registro MFT" {
+    record: u48 "Número de registro"
+    sequence: u16 "Número de secuencia"
+}
+
+struct file_name "$FILE_NAME" {
+    parent: file_reference "Directorio padre"
+    created: filetime "Creación"
+    modified: filetime "Modificación"
+    mft_changed: filetime "Cambio del registro"
+    accessed: filetime "Último acceso"
+    allocated_size: u64 "Tamaño asignado"
+    real_size: u64 "Tamaño real"
+    file_attributes: u32 "Atributos" flags dos_attributes
+    reparse: u32 "Etiqueta de reanálisis o tamaño de EA" hex
+    name_length: u8 "Longitud del nombre (caracteres)"
+    namespace: u8 "Espacio de nombres" enum name_namespace
+    name: utf16[name_length] "Nombre"
+}
+
+struct standard_information "$STANDARD_INFORMATION" {
+    created: filetime "Creación"
+    modified: filetime "Modificación"
+    mft_changed: filetime "Cambio del registro"
+    accessed: filetime "Último acceso"
+    file_attributes: u32 "Atributos" flags dos_attributes
+    if value_length >= 72 {
+        max_versions: u32 "Máximo de versiones"
+        version: u32 "Versión"
+        class_id: u32 "Identificador de clase"
+        owner_id: u32 "Propietario"
+        security_id: u32 "Identificador de seguridad"
+        quota_charged: u64 "Cuota cargada"
+        usn: u64 "USN"
+    }
+}
+
+struct attribute "Atributo" {
+    type: u32 "Tipo" enum attribute_type
+    if type != 0xFFFFFFFF {
+        length: u32 "Longitud del atributo"
+        non_resident: u8 "No residente"
+        name_length: u8 "Longitud del nombre (caracteres)"
+        name_offset: u16 "Desplazamiento del nombre"
+        flags: u16 "Indicadores" flags attribute_flags
+        attribute_id: u16 "Identificador"
+        if non_resident == 0 {
+            value_length: u32 "Longitud del valor"
+            value_offset: u16 "Desplazamiento del valor"
+            indexed: u8 "Indexado"
+            padding: u8 "Relleno"
+        } else {
+            first_vcn: u64 "Primer VCN"
+            last_vcn: u64 "Último VCN"
+            runs_offset: u16 "Desplazamiento de la lista de tramos"
+            compression_unit: u16 "Unidad de compresión (potencia de 2 de clústeres)"
+            padding: u32 "Relleno"
+            allocated_size: u64 "Tamaño asignado"
+            real_size: u64 "Tamaño real"
+            initialized_size: u64 "Tamaño inicializado"
+            if compression_unit != 0 && runs_offset >= 0x48 {
+                compressed_size: u64 "Tamaño comprimido"
+            }
+        }
+        if name_length > 0 {
+            at name_offset
+            name: utf16[name_length] "Nombre del atributo"
+        }
+        if non_resident == 0 && value_length > 0 {
+            at value_offset
+            if type == 0x10 {
+                value: standard_information "Valor"
+            } else if type == 0x30 {
+                value: file_name "Valor"
+            } else {
+                value: bytes[value_length] "Valor"
+            }
+        }
+        if non_resident != 0 && runs_offset < length {
+            at runs_offset
+            runs: bytes[length - runs_offset] "Lista de tramos (runs)"
+        }
+        check length >= 16 && length % 8 == 0 "la longitud del atributo debe ser múltiplo de 8 y de al menos 16"
+        size length
+    }
+}
+
+root struct file_record "Registro FILE de la MFT" {
+    signature: ascii[4] "Firma" expect "FILE"
+    usa_offset: u16 "Desplazamiento de la secuencia de actualización"
+    usa_count: u16 "Valores de la secuencia (tramos + 1)"
+    lsn: u64 "LSN de $LogFile"
+    sequence: u16 "Número de secuencia"
+    link_count: u16 "Enlaces"
+    attrs_offset: u16 "Desplazamiento del primer atributo"
+    flags: u16 "Indicadores" flags record_flags
+    bytes_in_use: u32 "Bytes en uso"
+    bytes_allocated: u32 "Bytes asignados"
+    base_record: file_reference "Registro base (0 si este es el base)"
+    next_attr_id: u16 "Siguiente identificador de atributo"
+    if usa_offset >= 0x30 {
+        padding: u16 "Relleno"
+        record_number: u32 "Número de este registro"
+    }
+    at usa_offset
+    update_sequence: u16[usa_count] "Secuencia de actualización (número y valores originales)" hex
+    check bytes_in_use <= bytes_allocated "los bytes en uso superan a los asignados"
+    size bytes_allocated
+    at attrs_offset
+    attributes: attribute[until type == 0xFFFFFFFF] "Atributos"
+}

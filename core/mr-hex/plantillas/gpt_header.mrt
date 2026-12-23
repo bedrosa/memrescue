@@ -1,0 +1,26 @@
+# Cabecera GPT según la especificación UEFI (tabla «GPT Header»): todos los enteros en little-endian.
+# Está en la LBA 1 (copia primaria) y en la última LBA del disco (copia de respaldo). La CRC-32 se
+# calcula sobre header_size bytes con el campo header_crc32 a cero: la plantilla muestra el valor
+# guardado, no la comprueba (la comprueba la lectura de particiones).
+length 512
+
+root struct gpt_header "Cabecera GPT" {
+    signature: ascii[8] "Firma" expect "EFI PART"
+    revision: u32 "Revisión" hex expect 0x00010000
+    header_size: u32 "Tamaño de la cabecera (bytes)"
+    header_crc32: u32 "CRC-32 de la cabecera" hex
+    reserved: u32 "Reservado" hex expect 0
+    my_lba: u64 "LBA de esta cabecera"
+    alternate_lba: u64 "LBA de la otra copia"
+    first_usable_lba: u64 "Primera LBA utilizable"
+    last_usable_lba: u64 "Última LBA utilizable"
+    disk_guid: guid "GUID del disco"
+    entries_lba: u64 "LBA de la tabla de entradas"
+    entry_count: u32 "Número de entradas"
+    entry_size: u32 "Tamaño de cada entrada (bytes)"
+    entries_crc32: u32 "CRC-32 de la tabla de entradas" hex
+    check header_size >= 92 "el tamaño de la cabecera debe ser de al menos 92 bytes"
+    check entry_size >= 128 && (entry_size & (entry_size - 1)) == 0 "el tamaño de entrada debe ser una potencia de 2 de al menos 128"
+    check first_usable_lba <= last_usable_lba "la primera LBA utilizable supera a la última"
+    let entries_bytes = entry_count * entry_size "Bytes de la tabla de entradas"
+}

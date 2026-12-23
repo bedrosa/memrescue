@@ -1,0 +1,91 @@
+# EBR (registro de arranque extendido): misma disposición que un MBR. La primera entrada describe la
+# partición lógica (inicio relativo a este EBR) y la segunda enlaza con el EBR siguiente (inicio
+# relativo al principio de la partición extendida); las dos últimas deben estar vacías.
+length 512
+
+enum boot_flag {
+    0x00 = "inactiva"
+    0x80 = "activa"
+}
+
+enum mbr_type {
+    0x00 = "vacía"
+    0x01 = "FAT12"
+    0x04 = "FAT16 (< 32 MiB)"
+    0x05 = "Extendida (CHS)"
+    0x06 = "FAT16"
+    0x07 = "NTFS / exFAT / HPFS"
+    0x0A = "Gestor de arranque de OS/2"
+    0x0B = "FAT32 (CHS)"
+    0x0C = "FAT32 (LBA)"
+    0x0E = "FAT16 (LBA)"
+    0x0F = "Extendida (LBA)"
+    0x11 = "FAT12 oculta"
+    0x12 = "Utilidades o recuperación del fabricante"
+    0x14 = "FAT16 oculta (< 32 MiB)"
+    0x16 = "FAT16 oculta"
+    0x17 = "NTFS / exFAT oculta"
+    0x1B = "FAT32 oculta (CHS)"
+    0x1C = "FAT32 oculta (LBA)"
+    0x1E = "FAT16 oculta (LBA)"
+    0x27 = "Entorno de recuperación de Windows"
+    0x39 = "Plan 9"
+    0x42 = "Disco dinámico de Windows (LDM)"
+    0x82 = "Intercambio de Linux / Solaris"
+    0x83 = "Linux"
+    0x84 = "Hibernación"
+    0x85 = "Extendida de Linux"
+    0x86 = "Conjunto de volúmenes FAT16"
+    0x87 = "Conjunto de volúmenes NTFS"
+    0x88 = "Tabla de particiones en texto de Linux"
+    0x8E = "Linux LVM"
+    0x9F = "BSD/OS"
+    0xA0 = "Hibernación (portátiles)"
+    0xA5 = "FreeBSD"
+    0xA6 = "OpenBSD"
+    0xA8 = "UFS de macOS"
+    0xA9 = "NetBSD"
+    0xAB = "Arranque de macOS"
+    0xAF = "HFS / HFS+"
+    0xB7 = "BSDI"
+    0xB8 = "Intercambio de BSDI"
+    0xBE = "Arranque de Solaris"
+    0xBF = "Solaris"
+    0xC1 = "FAT12 protegida (DR-DOS)"
+    0xC4 = "FAT16 protegida (DR-DOS)"
+    0xC6 = "FAT16 protegida (DR-DOS)"
+    0xDA = "Datos sin sistema de archivos"
+    0xDE = "Utilidades de Dell"
+    0xEB = "BeOS BFS"
+    0xEE = "GPT (MBR protector)"
+    0xEF = "Sistema EFI (FAT)"
+    0xFB = "VMware VMFS"
+    0xFC = "Intercambio de VMware"
+    0xFD = "RAID de Linux"
+}
+
+struct chs "Dirección CHS" {
+    head: u8 "Cabeza"
+    sector: u8 "Sector (bits 0-5) y bits altos del cilindro (6-7)" hex
+    cylinder: u8 "Cilindro (8 bits bajos)"
+    let cylinder_full = ((sector & 0xC0) << 2) | cylinder "Cilindro"
+    let sector_number = sector & 0x3F "Sector"
+}
+
+struct mbr_entry "Entrada de partición" {
+    status: u8 "Indicador de arranque" enum boot_flag
+    chs_first: chs "Primer sector (CHS)"
+    type: u8 "Tipo" enum mbr_type
+    chs_last: chs "Último sector (CHS)"
+    lba_start: u32 "Primer sector (LBA)"
+    sectors: u32 "Número de sectores"
+    check status == 0x00 || status == 0x80 "el indicador de arranque debe ser 0x00 o 0x80"
+}
+
+root struct ebr "EBR (registro de arranque extendido)" {
+    boot_code: bytes[446] "Sin uso (código o ceros)"
+    logical: mbr_entry "Partición lógica (LBA relativa a este EBR)"
+    next: mbr_entry "Enlace al EBR siguiente (LBA relativa a la extendida)"
+    unused: mbr_entry[2] "Entradas sin uso"
+    signature: u16 "Firma del sector" hex expect 0xAA55
+}

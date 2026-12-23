@@ -1,0 +1,101 @@
+# Nodo de índice INDX de NTFS (estructura pública): cabecera con la secuencia de actualización y el
+# VCN, cabecera de nodo en 0x18 (desplazamientos relativos a ella) y entradas hasta la que lleva la
+# marca de última. Las claves se decodifican como $FILE_NAME (índices de directorio $I30); en otros
+# índices se muestran en bruto. length es el tamaño de nodo habitual (4096 bytes).
+length 4096
+fixups ntfs
+
+flags node_flags {
+    0x1 = "tiene subnodos"
+}
+
+flags entry_flags {
+    0x1 = "con subnodo"
+    0x2 = "última entrada"
+}
+
+flags dos_attributes {
+    0x1 = "solo lectura"
+    0x2 = "oculto"
+    0x4 = "sistema"
+    0x20 = "archivo"
+    0x40 = "dispositivo"
+    0x80 = "normal"
+    0x100 = "temporal"
+    0x200 = "disperso"
+    0x400 = "punto de reanálisis"
+    0x800 = "comprimido"
+    0x1000 = "sin conexión"
+    0x2000 = "sin indexar"
+    0x4000 = "cifrado"
+    0x10000000 = "directorio (índice $I30)"
+    0x20000000 = "vista de índice"
+}
+
+enum name_namespace {
+    0 = "POSIX"
+    1 = "Win32"
+    2 = "DOS"
+    3 = "Win32 y DOS"
+}
+
+struct file_reference "Referencia a un registro MFT" {
+    record: u48 "Número de registro"
+    sequence: u16 "Número de secuencia"
+}
+
+struct file_name "$FILE_NAME" {
+    parent: file_reference "Directorio padre"
+    created: filetime "Creación"
+    modified: filetime "Modificación"
+    mft_changed: filetime "Cambio del registro"
+    accessed: filetime "Último acceso"
+    allocated_size: u64 "Tamaño asignado"
+    real_size: u64 "Tamaño real"
+    file_attributes: u32 "Atributos" flags dos_attributes
+    reparse: u32 "Etiqueta de reanálisis o tamaño de EA" hex
+    name_length: u8 "Longitud del nombre (caracteres)"
+    namespace: u8 "Espacio de nombres" enum name_namespace
+    name: utf16[name_length] "Nombre"
+}
+
+struct index_entry "Entrada de índice" {
+    file: file_reference "Registro del fichero"
+    length: u16 "Longitud de la entrada"
+    key_length: u16 "Longitud de la clave"
+    flags: u16 "Indicadores" flags entry_flags
+    padding: u16 "Relleno"
+    if key_length >= 0x42 && (flags & 2) == 0 {
+        key: file_name "Clave ($FILE_NAME)"
+    } else if key_length > 0 {
+        key_raw: bytes[key_length] "Clave"
+    }
+    if (flags & 1) != 0 && length >= 24 {
+        at length - 8
+        subnode_vcn: u64 "VCN del subnodo"
+    }
+    size length
+}
+
+struct node_header "Cabecera de nodo" {
+    entries_offset: u32 "Desplazamiento de las entradas (desde esta cabecera)"
+    index_length: u32 "Bytes en uso (desde esta cabecera)"
+    allocated: u32 "Bytes asignados (desde esta cabecera)"
+    flags: u8 "Indicadores" flags node_flags
+    padding: bytes[3] "Relleno"
+    size index_length
+    at entries_offset
+    entries: index_entry[until (flags & 2) != 0] "Entradas"
+}
+
+root struct indx "Nodo de índice INDX" {
+    signature: ascii[4] "Firma" expect "INDX"
+    usa_offset: u16 "Desplazamiento de la secuencia de actualización"
+    usa_count: u16 "Valores de la secuencia (tramos + 1)"
+    lsn: u64 "LSN de $LogFile"
+    vcn: u64 "VCN de este nodo"
+    at usa_offset
+    update_sequence: u16[usa_count] "Secuencia de actualización (número y valores originales)" hex
+    at 0x18
+    node: node_header "Nodo"
+}

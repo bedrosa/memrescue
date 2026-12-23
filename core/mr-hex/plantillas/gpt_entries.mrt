@@ -1,0 +1,25 @@
+# Tabla de entradas GPT (UEFI, tabla «GPT Partition Entry»): entradas de 128 bytes, el tamaño de
+# entrada habitual. Con otro tamaño, cada entrada muestra sus primeros 128 bytes. Una entrada con
+# el GUID de tipo a cero está libre.
+length 16384
+
+flags gpt_attributes {
+    0x1 = "necesaria para la plataforma"
+    0x2 = "sin protocolo de bloques EFI"
+    0x4 = "arranque BIOS heredado"
+}
+
+struct gpt_entry "Entrada GPT" {
+    type_guid: guid "GUID de tipo"
+    unique_guid: guid "GUID único"
+    first_lba: u64 "Primera LBA"
+    last_lba: u64 "Última LBA (incluida)"
+    attributes: u64 "Atributos" flags gpt_attributes
+    name: utf16[36] "Nombre"
+    size 128
+    let used = u64(0) != 0 || u64(8) != 0 "En uso (GUID de tipo distinto de cero)"
+}
+
+root struct gpt_entries "Tabla de entradas GPT" {
+    entries: gpt_entry[*] "Entradas"
+}
