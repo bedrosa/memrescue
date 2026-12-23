@@ -226,6 +226,12 @@ Cada FS: lector + escáner de fragmentos + reconstrucción (INV-04 por FS, una c
 - Ventanas: selector, particiones, principal (árbol/panel/editor), escaneo, reconstrucción,
   recuperación, RAID, clonado, informes, ajustes; tema oscuro; ES/EN.
 - INV-12 → revisión de la organización de menús y paneles de DMDE con el manual completo.
+- Idiomas y temas (#99, ADR-043, `formatos/interfaz-idiomas-temas.md`): **hecho**. Interfaz en español
+  (idioma neutro) e inglés con recursos `.resx` y cambio en caliente; temas claro y oscuro propios que siguen
+  a Windows por defecto y respetan el contraste alto; preferencias `language`, `theme` y `show_hints`; pistas
+  breves en cada pestaña. Pruebas de claves iguales en ambos idiomas, sin textos escritos a mano, contraste
+  WCAG de los colores de estado y carga de todas las ventanas en 2 idiomas × 2 temas. Pendiente: los textos
+  que devuelve el motor siguen en español.
 - **Paridad objetivo**: UX-01…UX-09.
 
 ## M11 · Editor hex y herramientas profesionales  *(prioridad 8)*
