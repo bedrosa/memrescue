@@ -197,7 +197,9 @@ intentar; **1** error o cancelación; **2** uso incorrecto.
 
 ## Oráculo (workflow `clone-ddrescue.yml`)
 
-En un ejecutor Ubuntu desechable con el paquete `gddrescue`:
+En un ejecutor Ubuntu 24.04 desechable con el paquete `gddrescue` (GNU ddrescue y ddrescuelog 1.27);
+la lectura de device-mapper es directa (`-d`, `O_DIRECT`) para que la caché de páginas no extienda
+los errores a sectores vecinos:
 
 1. `make_source.py` crea un origen determinista de 16 MiB y 360 sectores ilegibles en grupos de 8
    alineados (también al principio y al final), y la tabla de device-mapper equivalente.

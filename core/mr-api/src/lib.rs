@@ -104,9 +104,6 @@ pub enum ApiError {
     /// Árbol virtual (#25): límite de la arena, filtro no válido o nodo inexistente.
     #[error(transparent)]
     Vfs(#[from] mr_vfs::VfsError),
-    /// Copia de sectores (#96): opciones, registro, mapa o destino.
-    #[error(transparent)]
-    Clone(#[from] mr_clone::CloneError),
     #[error("operación cancelada")]
     Cancelled,
     #[error("argumento no válido: {0}")]

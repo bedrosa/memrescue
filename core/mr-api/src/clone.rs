@@ -114,6 +114,16 @@ pub fn clone_part_paths(dest: &Path, size: u64, part_size: u64) -> Vec<PathBuf> 
         .collect()
 }
 
+/// Errores del clonado en la API: los de E/S del destino o del registro como [`ApiError::Io`];
+/// los demás (opciones, registro que no corresponde, mapa) como [`ApiError::InvalidArgument`] con
+/// el mensaje del error tipado de `mr_clone`.
+pub fn clone_error(e: mr_clone::CloneError) -> ApiError {
+    match e {
+        mr_clone::CloneError::Target(io) | mr_clone::CloneError::LogSave(io) => io_err(io),
+        other => ApiError::InvalidArgument(other.to_string()),
+    }
+}
+
 fn io_err(e: std::io::Error) -> ApiError {
     ApiError::Io(mr_io::IoError::Io(e))
 }
@@ -157,14 +167,13 @@ fn read_bounded(path: &Path) -> Result<String> {
 /// nada (CL-06).
 pub fn read_mapfile(path: impl AsRef<Path>) -> Result<Mapfile> {
     let text = read_bounded(path.as_ref())?;
-    mr_clone::mapfile::parse(&text)
-        .map_err(|e| ApiError::Clone(mr_clone::CloneError::Log(mr_clone::LogError::Mapfile(e))))
+    mr_clone::mapfile::parse(&text).map_err(|e| ApiError::InvalidArgument(e.to_string()))
 }
 
 /// Lee un registro de clonado de MemRescue.
 pub fn read_clone_log(path: impl AsRef<Path>) -> Result<CloneLog> {
     let text = read_bounded(path.as_ref())?;
-    Ok(CloneLog::parse(&text).map_err(mr_clone::CloneError::Log)?)
+    CloneLog::parse(&text).map_err(|e| ApiError::InvalidArgument(e.to_string()))
 }
 
 /// Registro guardado con [`create_output`]: el primer guardado de un clonado nuevo no sustituye
@@ -315,7 +324,8 @@ fn prepare_new(
             parts: parts.len() as u32,
         },
         req.options.clone(),
-    )?;
+    )
+    .map_err(clone_error)?;
     let all: Vec<PathBuf> = parts
         .iter()
         .chain(std::iter::once(&log_path))
@@ -361,9 +371,9 @@ fn prepare_resume(
     log_path: PathBuf,
     exports: Vec<PathBuf>,
 ) -> Result<Prepared> {
-    let mismatch = |m: String| ApiError::Clone(mr_clone::CloneError::Mismatch(m));
+    let mismatch = |m: String| clone_error(mr_clone::CloneError::Mismatch(m));
     let text = read_bounded(&log_path)?;
-    let mut job = CloneJob::parse(&text)?;
+    let mut job = CloneJob::parse(&text).map_err(clone_error)?;
     let log = job.log().clone();
     // El registro debe describir este origen.
     let info = src.info();
@@ -436,7 +446,7 @@ fn prepare_resume(
     }
     lock(&files[0], &parts[0])?;
     if let Some(n) = req.retry_passes {
-        job.set_retry_passes(n)?;
+        job.set_retry_passes(n).map_err(clone_error)?;
     }
     Ok(Prepared {
         job,
@@ -489,7 +499,8 @@ fn execute(
         &mut store,
         &obs,
         &req.run,
-    )?;
+    )
+    .map_err(clone_error)?;
     // Libera el bloqueo antes de exportar.
     drop(target);
     let now = now_secs();
@@ -712,7 +723,7 @@ mod tests {
         // Otro origen con el mismo contenido, otro destino o un registro ajeno: no.
         assert!(matches!(
             clone_source(&other, &resume, &TaskContext::detached()),
-            Err(ApiError::Clone(mr_clone::CloneError::Mismatch(_)))
+            Err(ApiError::InvalidArgument(m)) if m.contains("no corresponde")
         ));
         let mut wrong_dest = resume.clone();
         wrong_dest.dest = dir.path().join("otra.img");
