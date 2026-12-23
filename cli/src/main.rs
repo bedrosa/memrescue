@@ -23,7 +23,7 @@ use mr_common::HashAlgorithm;
 use mr_io::resilient::{OnError, ReadPolicy};
 use mr_io::SectorState;
 use mr_store::Store;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -59,6 +59,7 @@ USO:
                         [--bad-fill PATRÓN] [--skip-fill PATRÓN] [ORIGEN]
   memrescue-cli verify <imagen> [--retries N] [--jump N] [--read-back]
                        [--skip-codes 23,1117] [--ignore-errors] [ORIGEN] [--json]
+  memrescue-cli verify <imagen.E01> --stored-hashes [--split] [--tolerant] [--json]
   memrescue-cli hash <imagen> [--algo crc32,md5,sha1,sha256] [ORIGEN] [--db trabajo.mrdb] [--json]
   memrescue-cli db-init <trabajo.mrdb>
   memrescue-cli jobs <trabajo.mrdb>
@@ -290,6 +291,8 @@ struct Args {
     /// Política de omisión de errores (`verify`).
     skip_codes: Vec<i32>,
     ignore_errors: bool,
+    /// `verify`: comprobar los hashes almacenados en una imagen EWF.
+    stored_hashes: bool,
     /// Patrones de relleno (`sectors`); `None` = por defecto.
     bad_fill: Option<[u8; 4]>,
     skip_fill: Option<[u8; 4]>,
@@ -388,6 +391,7 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         read_back: false,
         skip_codes: Vec::new(),
         ignore_errors: false,
+        stored_hashes: false,
         bad_fill: None,
         skip_fill: None,
         record: None,
@@ -421,6 +425,7 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
                 a.skip_codes = parse_skip_codes(&v)?;
             }
             "--ignore-errors" => a.ignore_errors = true,
+            "--stored-hashes" => a.stored_hashes = true,
             "--bad-fill" | "--skip-fill" => {
                 let v = it.next().ok_or(format!("falta el valor de {s}"))?;
                 let p =
@@ -543,6 +548,103 @@ fn json_str(s: &str) -> String {
 }
 
 /// Abre el origen indicado por los argumentos (formato automático, dividida, forzada, rango).
+/// `verify --stored-hashes`: recalcula MD5/SHA-1 sobre el contenido de una imagen EWF y los
+/// compara con los almacenados. Un trozo ilegible deja el hash sin verificar (nunca se calcula
+/// sobre relleno). Código 3 si no queda verificado.
+fn verify_stored_hashes(a: &Args, p: &str) -> Result<(), (u8, String)> {
+    if a.force_raw || !a.extents.is_empty() || !a.parents.is_empty() {
+        return Err((
+            2,
+            "--stored-hashes solo admite --split, --tolerant y --json".into(),
+        ));
+    }
+    let opts = OpenOptions {
+        sector_size: a.sector_size,
+        force_raw: false,
+        tolerant: a.tolerant,
+    };
+    let img = mr_api::ewf::open_ewf(Path::new(p), opts, a.split).map_err(|e| (1, e.to_string()))?;
+    let mut last = Instant::now();
+    let json = a.json;
+    let r = img
+        .verify_stored_hashes(&mut |d, t| {
+            if !json && t > 0 && last.elapsed() >= Duration::from_millis(200) {
+                last = Instant::now();
+                eprint!("\r{:5.1}%  {d}/{t} bytes", d as f64 * 100.0 / t as f64);
+            }
+            true
+        })
+        .map_err(|e| (1, e.to_string()))?;
+    let value = |h: &mr_api::ewf::HashOutcome| -> (String, String) {
+        use mr_api::ewf::HashOutcome as H;
+        match h {
+            H::NotStored => (String::new(), String::new()),
+            H::Match { value } => (value.clone(), value.clone()),
+            H::Mismatch { stored, computed } => (stored.clone(), computed.clone()),
+            H::Unverifiable { stored } => (stored.clone(), String::new()),
+        }
+    };
+    if json {
+        let one = |h: &mr_api::ewf::HashOutcome| {
+            let (s, c) = value(h);
+            format!(
+                "{{\"result\":\"{}\",\"stored\":{},\"computed\":{}}}",
+                h.code(),
+                json_str(&s),
+                json_str(&c)
+            )
+        };
+        let first: Vec<String> = r
+            .first_unreadable_chunks
+            .iter()
+            .map(u64::to_string)
+            .collect();
+        println!(
+            "{{\"verified\":{},\"md5\":{},\"sha1\":{},\"bytes\":{},\"unreadable_chunks\":{},\"first_unreadable_chunks\":[{}]}}",
+            r.verified(),
+            one(&r.md5),
+            one(&r.sha1),
+            r.bytes,
+            r.unreadable_chunks,
+            first.join(",")
+        );
+    } else {
+        eprintln!();
+        println!("{}", img.describe());
+        for (name, h) in [("MD5", &r.md5), ("SHA-1", &r.sha1)] {
+            let (s, c) = value(h);
+            match h {
+                mr_api::ewf::HashOutcome::NotStored => println!("{name}: no almacenado"),
+                mr_api::ewf::HashOutcome::Match { .. } => println!("{name}: coincide ({s})"),
+                mr_api::ewf::HashOutcome::Mismatch { .. } => {
+                    println!("{name}: NO coincide (almacenado {s}, calculado {c})")
+                }
+                mr_api::ewf::HashOutcome::Unverifiable { .. } => {
+                    println!("{name}: sin verificar (almacenado {s}); hay trozos ilegibles")
+                }
+            }
+        }
+        if r.unreadable_chunks > 0 {
+            let first: Vec<String> = r
+                .first_unreadable_chunks
+                .iter()
+                .map(u64::to_string)
+                .collect();
+            println!(
+                "Trozos ilegibles: {} (primeros: {})",
+                r.unreadable_chunks,
+                first.join(", ")
+            );
+        }
+        println!("Bytes recorridos: {}", r.bytes);
+    }
+    if r.verified() {
+        Ok(())
+    } else {
+        Err((3, "los hashes almacenados no quedan verificados".into()))
+    }
+}
+
 fn open_src(a: &Args, p: &str) -> Result<Source, mr_api::ApiError> {
     let opts = OpenOptions {
         sector_size: a.sector_size,
@@ -1177,12 +1279,21 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
         "probe" => {
             let p = one(&a)?;
             let f = mr_api::probe_format(&p).map_err(|e| op(&e))?;
-            let soporte = if f.is_supported() {
+            let (name, supported) = if f == mr_io::ImageFormat::Ewf {
+                // La firma distingue E01 (soportado) de L01 y EWF2 (#97).
+                match mr_api::ewf::probe_variant(Path::new(&p)).map_err(|e| op(&e))? {
+                    Some(v) => (v.name(), v.is_supported()),
+                    None => (f.name(), false),
+                }
+            } else {
+                (f.name(), f.is_supported())
+            };
+            let soporte = if supported {
                 "soportado"
             } else {
                 "todavía no soportado"
             };
-            println!("{} ({soporte})", f.name());
+            println!("{name} ({soporte})");
         }
         "vmdk-extents" => {
             let p = one(&a)?;
@@ -1244,6 +1355,10 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
             if untrusted > 0 {
                 return Err((3, format!("{untrusted} sectores no fiables")));
             }
+        }
+        "verify" if a.stored_hashes => {
+            let p = one(&a)?;
+            verify_stored_hashes(&a, &p)?;
         }
         "verify" => {
             let p = one(&a)?;

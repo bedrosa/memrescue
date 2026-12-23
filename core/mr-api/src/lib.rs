@@ -71,6 +71,8 @@ pub use mr_image::vmdk_extents::{
 use mr_image::ApprovedFiles;
 /// Máximo de ficheros aprobados en [`open_vmdk_with_extents`].
 pub const MAX_VMDK_APPROVED_FILES: usize = mr_image::external::MAX_APPROVED_FILES;
+/// Lector EWF-E01: variante, hashes almacenados y metadatos del caso (#97).
+pub use mr_image::ewf;
 pub use mr_image::ExternalHint;
 pub use mr_image::OpenOptions;
 pub use mr_part;
