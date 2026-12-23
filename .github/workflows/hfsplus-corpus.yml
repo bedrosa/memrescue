@@ -1,0 +1,113 @@
+name: HFS+ corpus
+
+# Corpus HFS+/HFSX de pruebas (issue #93, ADR-037). Un ejecutor Ubuntu desechable crea las imágenes
+# con mkfs.hfsplus (hfsprogs) y las rellena montándolas con el controlador hfsplus de Linux; The
+# Sleuth Kit hace de lector independiente para los manifiestos, y el lector de MemRescue
+# (mr-fs-hfsplus) y la CLI (hfsplus-extract) se comparan con ellos en el mismo ejecutor. También
+# regenera la tabla de descomposición Unicode y comprueba que coincide con la del repositorio.
+# Nada se instala en el equipo del desarrollador.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main", "feat/**", "fix/**"]
+    paths:
+      - "tests/generators/hfsplus/**"
+      - "core/mr-fs-hfsplus/**"
+      - "core/mr-api/src/hfsplus.rs"
+      - "cli/src/hfsplus.rs"
+      - ".github/workflows/hfsplus-corpus.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "tests/generators/hfsplus/**"
+      - "core/mr-fs-hfsplus/**"
+      - "core/mr-api/src/hfsplus.rs"
+      - "cli/src/hfsplus.rs"
+      - ".github/workflows/hfsplus-corpus.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hfsplus-corpus-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+  PACKAGES: hfsprogs sleuthkit
+  CARGO_TERM_COLOR: never
+
+jobs:
+  corpus:
+    name: Generate HFS+ images and compare with The Sleuth Kit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install hfsprogs and The Sleuth Kit (Ubuntu packages)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends $PACKAGES
+      - name: Load the hfsplus kernel module
+        run: |
+          sudo modprobe hfsplus || {
+            sudo apt-get install -y -q --no-install-recommends "linux-modules-extra-$(uname -r)"
+            sudo modprobe hfsplus
+          }
+      - name: Tool versions
+        run: |
+          dpkg-query -W -f '${Package} ${Version}\n' hfsprogs sleuthkit
+          uname -r
+          fls -V
+          python3 -c 'import unicodedata; print("unicodedata", unicodedata.unidata_version)'
+      - name: Unicode decomposition table is reproducible
+        run: |
+          mkdir -p out
+          python3 -I tests/generators/hfsplus/gen_decomposition.py out/decomp_table.rs
+          diff -u core/mr-fs-hfsplus/src/decomp_table.rs out/decomp_table.rs
+      - name: Generate the corpus
+        run: bash tests/generators/hfsplus/generate.sh out
+      - name: Build manifests with The Sleuth Kit
+        run: python3 -I tests/generators/hfsplus/build_manifests.py out out/manifests
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: rust-hfsplus-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: rust-hfsplus-${{ runner.os }}-
+      - name: Reader against the TSK manifests (mr-fs-hfsplus corpus test)
+        env:
+          MR_HFSPLUS_CORPUS: ${{ github.workspace }}/out/images
+          MR_HFSPLUS_MANIFESTS: ${{ github.workspace }}/out/manifests
+        run: cargo test -p mr-fs-hfsplus --test hfsplus_corpus -- --ignored --nocapture
+      - name: CLI extraction against the generator intent
+        run: |
+          cargo build -p memrescue-cli
+          for img in out/images/*.img; do
+            name=$(basename "$img" .img)
+            ./target/debug/memrescue-cli hfsplus-info "$img" --deleted
+            set +e
+            ./target/debug/memrescue-cli hfsplus-extract "$img" --to "out/extract/$name" --deleted
+            code=$?
+            set -e
+            # 3 = hay borrados o tramos no fiables; cualquier otro distinto de 0 es un fallo.
+            if [ "$code" -ne 0 ] && [ "$code" -ne 3 ]; then echo "hfsplus-extract $name: código $code"; exit 1; fi
+            python3 -I tests/generators/hfsplus/check_extract.py "out/intent/$name.intent.tsv" "out/extract/$name"
+          done
+      - name: Upload manifests and intent (debug)
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: hfsplus-corpus-manifests
+          path: |
+            out/manifests
+            out/intent
+            out/SHA256SUMS
+          retention-days: 14
+          if-no-files-found: warn
