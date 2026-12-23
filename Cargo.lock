@@ -257,6 +257,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "mr-fs-btrfs"
+version = "0.2.0"
+dependencies = [
+ "hex",
+ "miniz_oxide",
+ "mr-common",
+ "mr-image",
+ "mr-io",
+ "mr-part",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "mr-fs-ntfs"
 version = "0.2.0"
 dependencies = [

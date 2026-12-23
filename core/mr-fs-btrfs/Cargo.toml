@@ -1,0 +1,29 @@
+[package]
+name = "mr-fs-btrfs"
+description = "Lector Btrfs de un solo dispositivo de MemRescue: superbloque y copias, chunks single/DUP, árboles con checksum, subvolúmenes, instantáneas, ficheros y raíces de respaldo (solo lectura, tolerante a daños)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+mr-common.workspace = true
+mr-io.workspace = true
+mr-part.workspace = true
+# CRC-32C (Castagnoli) propio del repositorio, el mismo de VHDX.
+mr-image.workspace = true
+# Extents comprimidos con zlib (ADR-039): el mismo inflado ya fijado para VMDK (ADR-017).
+miniz_oxide.workspace = true
+# Tipo de checksum SHA-256 de Btrfs.
+sha2.workspace = true
+
+[dev-dependencies]
+hex.workspace = true
+
+[features]
+# Generador de volúmenes Btrfs sintéticos (`testvol`) para las pruebas de otros crates.
+test-support = []
+
+[lints]
+workspace = true
