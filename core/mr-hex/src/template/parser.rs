@@ -72,7 +72,10 @@ pub(crate) fn parse(toks: Vec<Token>) -> Result<Ast, TemplateError> {
                 structs[idx] = Some(StructDef { name, label, body });
                 if is_root {
                     if root.is_some() {
-                        return Err(err(t.pos, ErrorKind::Root("solo puede haber una estructura root")));
+                        return Err(err(
+                            t.pos,
+                            ErrorKind::Root("solo puede haber una estructura root"),
+                        ));
                     }
                     root = Some(idx);
                 }
@@ -98,7 +101,10 @@ pub(crate) fn parse(toks: Vec<Token>) -> Result<Ast, TemplateError> {
                                 return Err(p.unexpected("una cadena"));
                             };
                             if items.len() >= MAX_ENUM_ITEMS {
-                                return Err(err(at, ErrorKind::TooMany("valores de la enumeración")));
+                                return Err(err(
+                                    at,
+                                    ErrorKind::TooMany("valores de la enumeración"),
+                                ));
                             }
                             if items.iter().any(|(x, _)| *x == v) {
                                 return Err(err(at, ErrorKind::Duplicate(format!("el valor {v}"))));
@@ -138,11 +144,7 @@ pub(crate) fn parse(toks: Vec<Token>) -> Result<Ast, TemplateError> {
                 p.expect_word("ntfs")?;
                 fixups = Some(Fixups::Ntfs);
             }
-            _ => {
-                return Err(p.unexpected(
-                    "«struct», «root», «enum», «flags», «length» o «fixups»",
-                ))
-            }
+            _ => return Err(p.unexpected("«struct», «root», «enum», «flags», «length» o «fixups»")),
         }
     }
     let root = root.ok_or_else(|| {
@@ -482,7 +484,9 @@ impl Parser {
                                     _ => s.into_bytes(),
                                 })
                             }
-                            (TypeRef::Prim(Prim::Uint(..) | Prim::Int(..)), _) => {
+                            (TypeRef::Prim(Prim::Uint(..) | Prim::Int(..)), t)
+                                if !matches!(t, Tok::Str(_)) =>
+                            {
                                 Expect::Value(self.expr(0)?)
                             }
                             _ => {
@@ -592,8 +596,7 @@ impl Parser {
                 .map(Expr::Var)
                 .ok_or_else(|| err(t.pos, ErrorKind::UnknownVariable(v))),
             Tok::Ident(name)
-                if self.is_punct("(")
-                    && matches!(name.as_str(), "u8" | "u16" | "u32" | "u64") =>
+                if self.is_punct("(") && matches!(name.as_str(), "u8" | "u16" | "u32" | "u64") =>
             {
                 self.i += 1;
                 let e = self.expr(depth + 1)?;

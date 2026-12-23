@@ -35,7 +35,10 @@ pub const MAX_FILL_LEN: usize = 64;
 pub enum SearchTarget {
     Pattern(Pattern),
     /// Sectores especiales; `fill` es el patrón de la clase `fill` (1 a 64 bytes).
-    Special { kinds: SpecialSet, fill: Vec<u8> },
+    Special {
+        kinds: SpecialSet,
+        fill: Vec<u8>,
+    },
 }
 
 /// Opciones de la búsqueda (desplazamientos en bytes desde el inicio del origen).
@@ -194,7 +197,8 @@ impl State<'_> {
             SearchTarget::Pattern(p) => self.pattern(p, at, data, states),
             SearchTarget::Special { kinds, fill } => self.special(*kinds, fill, at, data, states),
         };
-        self.report.bytes_scanned = (at + data.len() as u64).min(self.end) - self.start.min(self.end);
+        self.report.bytes_scanned =
+            (at + data.len() as u64).min(self.end) - self.start.min(self.end);
         ok
     }
 
@@ -227,7 +231,7 @@ impl State<'_> {
         let room = self.opts.max_matches - self.report.matches.len();
         p.for_each_match(&window, |pos| {
             let abs = win_at + pos as u64;
-            if abs < start || abs + m as u64 > end || abs % align != 0 {
+            if abs < start || abs + m as u64 > end || !abs.is_multiple_of(align) {
                 return true;
             }
             if !validity.is_trusted(pos as u64, m as u64) {
@@ -275,7 +279,8 @@ impl State<'_> {
     ) -> bool {
         let ss = self.ss as usize;
         let align = self.opts.align.max(1);
-        let inside = |abs: u64, s: &State<'_>| abs >= s.start && abs < s.end && abs % align == 0;
+        let inside =
+            |abs: u64, s: &State<'_>| abs >= s.start && abs < s.end && abs.is_multiple_of(align);
         for (i, sector) in data.chunks_exact(ss).enumerate() {
             let abs = at + (i * ss) as u64;
             if !states[i].is_trustworthy() {
@@ -358,7 +363,9 @@ pub fn search(
 ) -> Result<SearchReport, SearchError> {
     let bad = |m: String| Err(SearchError::InvalidArgument(m));
     if opts.max_matches == 0 || opts.max_matches > MAX_MATCHES {
-        return bad(format!("el máximo de resultados debe estar entre 1 y {MAX_MATCHES}"));
+        return bad(format!(
+            "el máximo de resultados debe estar entre 1 y {MAX_MATCHES}"
+        ));
     }
     if opts.align == 0 {
         return bad("la alineación debe ser al menos 1".into());
@@ -368,7 +375,9 @@ pub fn search(
             return bad("no se indicó ninguna clase de sector".into());
         }
         if kinds.contains(SpecialKind::Fill) && !(1..=MAX_FILL_LEN).contains(&fill.len()) {
-            return bad(format!("el patrón de relleno debe medir de 1 a {MAX_FILL_LEN} bytes"));
+            return bad(format!(
+                "el patrón de relleno debe medir de 1 a {MAX_FILL_LEN} bytes"
+            ));
         }
     }
     let ss = u64::from(dev.sector_size());

@@ -120,7 +120,9 @@ impl SpecialSet {
     }
 
     pub fn kinds(self) -> impl Iterator<Item = SpecialKind> {
-        SpecialKind::ALL.into_iter().filter(move |k| self.contains(*k))
+        SpecialKind::ALL
+            .into_iter()
+            .filter(move |k| self.contains(*k))
     }
 
     /// Lista separada por comas: códigos de [`SpecialKind::code`], `boot` (los cuatro arranques)
@@ -129,19 +131,23 @@ impl SpecialSet {
         let mut set = 0u16;
         for part in s.split(',').map(str::trim).filter(|p| !p.is_empty()) {
             set |= match part {
-                "boot" => SpecialSet::new([
-                    SpecialKind::NtfsBoot,
-                    SpecialKind::FatBoot,
-                    SpecialKind::Fat32Boot,
-                    SpecialKind::ExfatBoot,
-                ])
-                .0,
-                "all" => SpecialSet::new(
-                    SpecialKind::ALL
-                        .into_iter()
-                        .filter(|k| *k != SpecialKind::Fill),
-                )
-                .0,
+                "boot" => {
+                    SpecialSet::new([
+                        SpecialKind::NtfsBoot,
+                        SpecialKind::FatBoot,
+                        SpecialKind::Fat32Boot,
+                        SpecialKind::ExfatBoot,
+                    ])
+                    .0
+                }
+                "all" => {
+                    SpecialSet::new(
+                        SpecialKind::ALL
+                            .into_iter()
+                            .filter(|k| *k != SpecialKind::Fill),
+                    )
+                    .0
+                }
                 p => match SpecialKind::ALL.into_iter().find(|k| k.code() == p) {
                     Some(k) => k.bit(),
                     None => {
@@ -284,7 +290,8 @@ pub fn classify_record(s: &[u8]) -> Option<(SpecialKind, u32)> {
     };
     let off = le16(s, 4) as usize;
     let count = le16(s, 6) as usize;
-    if !(2..=129).contains(&count) || off < 0x28 || off % 2 != 0 || off + 2 * count > 510 {
+    if !(2..=129).contains(&count) || off < 0x28 || !off.is_multiple_of(2) || off + 2 * count > 510
+    {
         return None;
     }
     let size = (count - 1) * 512;
@@ -298,7 +305,7 @@ pub fn classify_record(s: &[u8]) -> Option<(SpecialKind, u32)> {
             let in_use = le32(s, 0x18) as usize;
             let alloc = le32(s, 0x1C) as usize;
             alloc == size
-                && attrs % 8 == 0
+                && attrs.is_multiple_of(8)
                 && attrs >= off + 2 * count
                 && attrs + 4 <= size
                 && in_use <= alloc
@@ -308,7 +315,7 @@ pub fn classify_record(s: &[u8]) -> Option<(SpecialKind, u32)> {
             let eo = le32(s, 0x18) as usize;
             let il = le32(s, 0x1C) as usize;
             let al = le32(s, 0x20) as usize;
-            eo >= 0x10 && eo % 8 == 0 && il >= eo && al >= il && al + 0x18 == size
+            eo >= 0x10 && eo.is_multiple_of(8) && il >= eo && al >= il && al + 0x18 == size
         }
     };
     ok.then_some((kind, size as u32))
@@ -316,7 +323,10 @@ pub fn classify_record(s: &[u8]) -> Option<(SpecialKind, u32)> {
 
 /// `true` si todo `s` repite `pattern` desde su inicio (`pattern` no vacío).
 pub fn uniform(s: &[u8], pattern: &[u8]) -> bool {
-    !pattern.is_empty() && s.iter().enumerate().all(|(i, &b)| b == pattern[i % pattern.len()])
+    !pattern.is_empty()
+        && s.iter()
+            .enumerate()
+            .all(|(i, &b)| b == pattern[i % pattern.len()])
 }
 
 #[cfg(test)]
@@ -333,7 +343,13 @@ mod tests {
         assert!(SpecialSet::parse_list("nada").is_err());
         assert!(SpecialSet::parse_list(" , ").is_err());
         for k in SpecialKind::ALL {
-            assert_eq!(SpecialSet::parse_list(k.code()).unwrap().kinds().collect::<Vec<_>>(), vec![k]);
+            assert_eq!(
+                SpecialSet::parse_list(k.code())
+                    .unwrap()
+                    .kinds()
+                    .collect::<Vec<_>>(),
+                vec![k]
+            );
         }
     }
 

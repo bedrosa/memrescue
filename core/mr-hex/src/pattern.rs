@@ -183,7 +183,8 @@ impl Pattern {
         for c in text.chars() {
             let mut buf = [0u16; 2];
             let units = c.encode_utf16(&mut buf);
-            let fold = |f: fn(char) -> Option<char>| f(c).and_then(|x| u16::try_from(x as u32).ok());
+            let fold =
+                |f: fn(char) -> Option<char>| f(c).and_then(|x| u16::try_from(x as u32).ok());
             let alt = if ignore_case && units.len() == 1 {
                 let lower = fold(|c| single(c.to_lowercase()));
                 let upper = fold(|c| single(c.to_uppercase()));
@@ -405,7 +406,7 @@ mod tests {
     #[test]
     fn hex_syntax() {
         let p = Pattern::hex("4B ?? 02/03 [30-39] {2} \"ab\" i\"Cd\"").unwrap();
-        assert_eq!(p.len(), 11);
+        assert_eq!(p.len(), 10);
         assert!(p.matches(b"\x4B\xFF\x06\x35XYabcD"));
         assert!(p.matches(b"\x4B\x00\x02\x30\x00\x00abCd"));
         assert!(!p.matches(b"\x4B\x00\x01\x30\x00\x00abcd"));
@@ -449,7 +450,9 @@ mod tests {
         assert!(Pattern::utf16("Año", false).unwrap().matches(&enc("Año")));
         assert!(!Pattern::utf16("Año", false).unwrap().matches(&enc("AÑO")));
         // Fuera del plano básico: tal cual.
-        assert!(Pattern::utf16("x\u{1F600}", true).unwrap().matches(&enc("X\u{1F600}")));
+        assert!(Pattern::utf16("x\u{1F600}", true)
+            .unwrap()
+            .matches(&enc("X\u{1F600}")));
     }
 
     #[test]

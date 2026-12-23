@@ -22,7 +22,9 @@ pub mod template;
 mod validity;
 
 pub use pattern::{Pattern, PatternError};
-pub use search::{search, Match, MatchKind, SearchOptions, SearchReport, SearchStatus, SearchTarget};
+pub use search::{
+    search, Match, MatchKind, SearchOptions, SearchReport, SearchStatus, SearchTarget,
+};
 pub use special::SpecialKind;
 pub use template::{builtin, Builtin, Decoded, Template, TemplateError, BUILTINS};
 pub use validity::Validity;

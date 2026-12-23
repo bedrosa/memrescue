@@ -238,7 +238,10 @@ mod tests {
                 Tok::Eof
             ]
         );
-        assert_eq!(toks("0b101 ~"), vec![Tok::Num(5), Tok::Punct("~"), Tok::Eof]);
+        assert_eq!(
+            toks("0b101 ~"),
+            vec![Tok::Num(5), Tok::Punct("~"), Tok::Eof]
+        );
     }
 
     #[test]

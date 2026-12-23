@@ -151,4 +151,4 @@ pub fn builtin(id: &str) -> Option<Template> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

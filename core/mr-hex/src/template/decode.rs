@@ -313,8 +313,16 @@ pub(crate) fn decode(ast: &Ast, buf: &[u8], trust: &Validity, limits: Limits) ->
     let r = if buf.len() > super::MAX_DECODE_BYTES {
         Err(d.stop(IssueKind::Limit("tamaño del búfer"), 0))
     } else {
-        d.structure(ast.root, 0, root.name.clone(), String::new(), root.label.clone(), 0, 0)
-            .map(|_| ())
+        d.structure(
+            ast.root,
+            0,
+            root.name.clone(),
+            String::new(),
+            root.label.clone(),
+            0,
+            0,
+        )
+        .map(|_| ())
     };
     let complete = match r {
         Ok(()) => true,
@@ -393,7 +401,11 @@ impl Dec<'_> {
     fn issue(&self, kind: IssueKind, offset: u64, fatal: bool) -> Issue {
         Issue {
             kind,
-            path: self.stack.last().map(|f| f.path.clone()).unwrap_or_default(),
+            path: self
+                .stack
+                .last()
+                .map(|f| f.path.clone())
+                .unwrap_or_default(),
             offset,
             line: self.at.line,
             column: self.at.column,
@@ -592,7 +604,14 @@ impl Dec<'_> {
         Ok(())
     }
 
-    fn array(&mut self, f: &Field, count: &Count, at: u64, path: String, depth: usize) -> R<(u64, Sym)> {
+    fn array(
+        &mut self,
+        f: &Field,
+        count: &Count,
+        at: u64,
+        path: String,
+        depth: usize,
+    ) -> R<(u64, Sym)> {
         if depth > self.limits.max_depth {
             return Err(self.stop(IssueKind::Limit("profundidad de estructuras"), at));
         }
@@ -642,7 +661,14 @@ impl Dec<'_> {
                 }
                 _ => {}
             }
-            let r = self.one(f, cur, format!("[{i}]"), format!("{path}[{i}]"), i, depth + 1);
+            let r = self.one(
+                f,
+                cur,
+                format!("[{i}]"),
+                format!("{path}[{i}]"),
+                i,
+                depth + 1,
+            );
             let (span, sym) = match r {
                 Ok(x) => x,
                 Err(e) => break Err(e),
@@ -816,7 +842,8 @@ impl Dec<'_> {
 
     fn eval_u64(&mut self, e: &Expr) -> R<u64> {
         let v = self.eval(e)?;
-        u64::try_from(v).map_err(|_| self.eval_err(format!("valor negativo o demasiado grande: {v}")))
+        u64::try_from(v)
+            .map_err(|_| self.eval_err(format!("valor negativo o demasiado grande: {v}")))
     }
 
     fn eval(&mut self, e: &Expr) -> R<i128> {
@@ -896,7 +923,9 @@ impl Dec<'_> {
                 let start = self.frame().start;
                 let n = u64::from(*bytes);
                 let len = self.buf.len() as u64;
-                let abs = start.checked_add(o).filter(|a| a.checked_add(n).is_some_and(|e| e <= len));
+                let abs = start
+                    .checked_add(o)
+                    .filter(|a| a.checked_add(n).is_some_and(|e| e <= len));
                 let Some(abs) = abs else {
                     return Err(self.stop(
                         IssueKind::OutOfBuffer {
@@ -935,7 +964,12 @@ impl Dec<'_> {
         let first = &segs[0].name;
         let mut sym = None;
         for f in self.stack.iter().rev() {
-            if let Some((_, s)) = self.scopes[f.scope].vars.iter().rev().find(|v| v.0 == *first) {
+            if let Some((_, s)) = self.scopes[f.scope]
+                .vars
+                .iter()
+                .rev()
+                .find(|v| v.0 == *first)
+            {
                 sym = Some(s.clone());
                 break;
             }
@@ -1062,7 +1096,11 @@ fn display_value(ast: &Ast, v: &Value, disp: Display, size: u64) -> String {
             Display::Default => x.to_string(),
             _ => {
                 let bits = size * 8;
-                let mask = if bits >= 64 { u64::MAX } else { (1u64 << bits) - 1 };
+                let mask = if bits >= 64 {
+                    u64::MAX
+                } else {
+                    (1u64 << bits) - 1
+                };
                 let as_u = (x as u64) & mask;
                 display_value(ast, &Value::Unsigned(as_u), disp, size)
             }
@@ -1172,8 +1210,10 @@ fn ascii(raw: &[u8]) -> String {
 
 fn utf16(raw: &[u8]) -> String {
     let units = raw
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]));
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c));
     char::decode_utf16(units)
         .map(|r| r.unwrap_or(char::REPLACEMENT_CHARACTER))
         .collect()
