@@ -6,6 +6,9 @@
 //! los manifiestos están en `core/mr-fs-ntfs/tests/ntfs_corpus.rs`; aquí se comprueba la salida de
 //! la CLI (texto y JSON) para cada imagen, las particionadas con `--partition 1`.
 
+#[path = "corpus/ntfs_hex.rs"]
+mod ntfs_hex;
+
 use std::collections::HashMap;
 
 use mr_common::{HashAlgorithm, MultiHasher};

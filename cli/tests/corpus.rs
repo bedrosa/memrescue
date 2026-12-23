@@ -7,6 +7,8 @@
 //! se comparan con los manifiestos en el módulo `partitions` y la búsqueda de particiones perdidas
 //! en el módulo `search`.
 
+#[path = "corpus/hex.rs"]
+mod hex;
 #[path = "corpus/partitions.rs"]
 mod partitions;
 #[path = "corpus/search.rs"]

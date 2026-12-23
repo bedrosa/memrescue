@@ -2,6 +2,7 @@
 //!
 //! Todas las operaciones son de solo lectura y solo aceptan ficheros de imagen.
 
+mod hex;
 mod ntfs_deleted;
 mod ntfs_files;
 mod partition_backup;
@@ -62,6 +63,12 @@ USO:
   memrescue-cli hash <imagen> [--algo crc32,md5,sha1,sha256] [ORIGEN] [--db trabajo.mrdb] [--json]
   memrescue-cli db-init <trabajo.mrdb>
   memrescue-cli jobs <trabajo.mrdb>
+  memrescue-cli hex-template --list [--json]
+  memrescue-cli hex-template <imagen> (--template NOMBRE | --template-file F)
+                             [--offset B | --lba N] [--length B] [--retries N] [ORIGEN] [--json]
+  memrescue-cli hex-search <imagen> (--text T | --utf16 T | --hex PATRÓN | --special LISTA)
+                           [--ignore-case] [--fill PATRÓN] [--from B] [--to B] [--align N]
+                           [--max-matches N] [--retries N] [ORIGEN] [--json]
 
 ORIGEN (opcional):
   --sector-size N    tamaño de sector lógico (por defecto, el nativo del formato; 512 en RAW)
@@ -1075,7 +1082,8 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
     let usage = |m: &str| (2u8, format!("{m}\n\n{USAGE}"));
     let mut it = args.into_iter();
     let cmd = it.next().ok_or_else(|| usage("falta el comando"))?;
-    let a = parse(it).map_err(|e| usage(&e))?;
+    let (it, hx) = hex::extract_options(&cmd, it).map_err(|e| usage(&e))?;
+    let a = parse(it.into_iter()).map_err(|e| usage(&e))?;
     let one = |a: &Args| -> Result<String, (u8, String)> {
         match a.positional.as_slice() {
             [p] => Ok(p.clone()),
@@ -1472,6 +1480,8 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
             let v = std::sync::Arc::new(mr_api::ntfs_open(&src).map_err(|e| op(&e))?);
             ntfs_files::ls(&v, &path, a.recursive, a.json)?;
         }
+        "hex-template" => hex::template(&a, &hx)?,
+        "hex-search" => hex::search(&a, &hx)?,
         "vfs-ls" => {
             let (p, path) = match a.positional.as_slice() {
                 [p] => (p.clone(), "/".to_string()),
