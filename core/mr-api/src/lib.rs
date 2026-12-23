@@ -43,6 +43,9 @@
 //! - [`recover`] / [`start_recover_task`] (#26): recuperación de ficheros y directorios del árbol
 //!   virtual a un destino seguro (`mr_recover`), con [`create_output`] por fichero, diario JSON
 //!   Lines, progreso, cancelación y peticiones de conflicto.
+//! - [`scan`] / [`start_scan_task`], [`scan_summary`] y [`scan_recompute`] (#83): escaneo completo
+//!   (`mr_scan`) con base de escaneo persistente, pausa, cancelación y continuación, y candidatos de
+//!   volumen con indicadores y confianza.
 //! - [`raid_load_config`], [`raid_save_config`], [`raid_open`] / [`raid_open_file`] (#82): RAID
 //!   virtual de solo lectura (`mr_raid`) como origen, con reconstrucción en lectura;
 //!   [`raid_export_range`] / [`start_raid_export_task`] exportan un rango con su mapa de validez y
@@ -58,6 +61,7 @@ mod ntfs;
 mod raid;
 mod recover;
 mod report;
+mod scan;
 pub mod task;
 mod vfs;
 
@@ -89,6 +93,7 @@ pub use mr_part::{Partition, PartitionTable};
 pub use mr_raid;
 pub use mr_recover;
 pub use mr_report;
+pub use mr_scan;
 pub use mr_vfs;
 pub use ntfs::{
     ntfs_copy_file, ntfs_list_dir, ntfs_path_of, ntfs_resolve, ntfs_stream_source, ntfs_tree,
@@ -103,6 +108,7 @@ pub use recover::{
     recover, recover_source_info, start_recover_task, ApiSink, RecoverRequest, RecoverTask,
 };
 pub use report::{report_default_name, report_generate, report_generate_all, report_lookup_lba};
+pub use scan::{scan, scan_recompute, scan_summary, start_scan_task, ScanRequest, ScanTask};
 pub use vfs::{start_vfs_build_task, vfs_build_ntfs, vfs_query};
 
 #[derive(Debug, Error)]
