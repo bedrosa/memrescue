@@ -50,6 +50,10 @@ internal sealed partial class AppSession : IDisposable
         var owned = settingsDir is null ? NewSettingsDirectory() : null;
         var psi = new ProcessStartInfo(RepoPaths.MemRescueExe) { UseShellExecute = false };
         psi.Environment["MEMRESCUE_SETTINGS_DIR"] = settingsDir ?? owned;
+        // Las comprobaciones de texto de estas pruebas están en español: el idioma se fija para la sesión
+        // (no se guarda), sea cual sea el idioma del sistema o de las preferencias.
+        psi.ArgumentList.Add("--lang");
+        psi.ArgumentList.Add("es");
         psi.ArgumentList.Add("--open");
         psi.ArgumentList.Add(image);
         if (sectorSize is { } ss)

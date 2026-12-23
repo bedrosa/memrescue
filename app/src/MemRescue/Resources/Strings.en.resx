@@ -1793,4 +1793,7 @@ Possibly overwritten ranges:
   <data name="Dlg_Vmdk_Open" xml:space="preserve">
     <value>Open with these extents</value>
   </data>
+  <data name="Log_GoToOffset" xml:space="preserve">
+    <value>Offset {0:N0} (0x{0:X}) → LBA {1:N0}, byte {2} of the sector.</value>
+  </data>
 </root>

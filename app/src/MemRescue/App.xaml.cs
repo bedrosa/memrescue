@@ -85,6 +85,9 @@ public partial class App : Application
                 case "--screenshot" when k + 1 < args.Count:
                     shot = args[++k];
                     break;
+                case "--lang" or "--theme" when k + 1 < args.Count:
+                    k++;
+                    break;
                 default:
                     image ??= args[k];
                     break;

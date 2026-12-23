@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <Resource Include="Assets\MemRescue.ico" />
+    <InternalsVisibleTo Include="MemRescue.Core.Interop.Tests" />
   </ItemGroup>
 
   <ItemGroup>

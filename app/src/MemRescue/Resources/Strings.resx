@@ -1793,4 +1793,7 @@ Tramos posiblemente sobrescritos:
   <data name="Dlg_Vmdk_Open" xml:space="preserve">
     <value>Abrir con estas extensiones</value>
   </data>
+  <data name="Log_GoToOffset" xml:space="preserve">
+    <value>Desplazamiento {0:N0} (0x{0:X}) → LBA {1:N0}, byte {2} del sector.</value>
+  </data>
 </root>
