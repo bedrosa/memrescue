@@ -42,10 +42,13 @@ cp "$WORK/base.tsv" "$OUT/intent/xorriso_iso_only.intent.tsv"
 genisoimage -quiet -R -J -V MEMRESCUE -input-charset utf-8 \
   -o "$(img genisoimage_rr_joliet)" "$WORK/base"
 cp "$WORK/base.tsv" "$OUT/intent/genisoimage_rr_joliet.intent.tsv"
-# genisoimage solo con Joliet.
+# genisoimage solo con Joliet. Sin Rock Ridge no reubica: omite los directorios de más de 8 niveles
+# (ECMA-119 §6.8.2.1) en los dos árboles, y así lo ven también isoinfo y TSK. La intención excluye
+# los ficheros con más de 7 directorios por encima.
 genisoimage -quiet -J -V MEMRESCUE -input-charset utf-8 \
   -o "$(img genisoimage_joliet)" "$WORK/base"
-cp "$WORK/base.tsv" "$OUT/intent/genisoimage_joliet.intent.tsv"
+awk -F '\t' '{ n = split($1, c, "/"); if (n - 2 <= 7) print }' "$WORK/base.tsv" \
+  > "$OUT/intent/genisoimage_joliet.intent.tsv"
 # El Torito (imagen sin emulación).
 xorriso -no_rc -as mkisofs -R -J -V ARRANQUE -input-charset utf-8 \
   -b boot.img -no-emul-boot -boot-load-size 4 -c boot.cat \
