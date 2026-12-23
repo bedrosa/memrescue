@@ -7,6 +7,7 @@ mod ntfs_files;
 mod partition_backup;
 mod recover;
 mod vfs;
+mod vfs_tools;
 
 use mr_api::mr_fs_ntfs::{
     BackupState, BootSource, NtfsVolume, RecordOutcome, RecordSource, RecordState,
@@ -50,6 +51,11 @@ USO:
   memrescue-cli ntfs-recover <imagen> --record N -o SALIDA [--stream NOMBRE] [--overwrite] [ORIGEN]
   memrescue-cli vfs-ls <imagen> [RUTA] [-r] [--deleted] [--filter MÁSCARAS] [--category LISTA]
                        [--state LISTA] [ORIGEN] [--json]
+  memrescue-cli vfs-find <imagen> PATRÓN [RUTA] [--direct] [--files|--dirs] [--deleted]
+                         [--category LISTA] [--state LISTA] [--case origen|simple|exacta]
+                         [--max N] [--after NODO] [ORIGEN] [--json]
+  memrescue-cli cluster-map <imagen> [--list [--from LCN]] [--csv] [--cluster LCN [--count N]]
+                            [--node RUTA] [--max-extents N] [--max-claims N] [ORIGEN] [--json]
   memrescue-cli recover <imagen> --to DIR [RUTA...] [--deleted] [--filter MÁSCARAS]
                         [--category LISTA] [--state LISTA]
                         [--conflict rename|skip|skip-identical|overwrite [--confirm-overwrite]]
@@ -216,6 +222,16 @@ VMDK CON DESCRIPTOR SEPARADO (vmdk-extents, --extent):
   --category LISTA   vivo,borrado,huerfano,metadatos
   --state LISTA      estados de los datos (p. ej. integro,parcial)
   Código de salida 3 si el árbol no es completo (directorios que no se pudieron listar o límite).
+
+BÚSQUEDA Y MAPA DE CLÚSTERES (vfs-find, cluster-map):
+  vfs-find busca por nombre en el árbol virtual (en RUTA y su subárbol; --direct, solo sus
+  hijos): reglas «*.txt;!tmp*» (comodines * y ?, \\ hace literal el carácter siguiente), con las
+  mayúsculas del volumen ($UpCase) por defecto; resultados en el orden del árbol, como mucho
+  --max (10000; continúe con --after NODO). cluster-map da el resumen del mapa de clústeres
+  (libre, vivo, metadatos, defectuoso, borrado, asignado_sin_dueno, desconocido y conflictos
+  tipados); --list lista los tramos, --csv escribe el mapa completo en CSV por la salida
+  estándar, --cluster y --node dicen quién ocupa esos clústeres. Código 3 si hay conflictos o
+  avisos. Detalle en docs/formatos/vfs.md y docs/formatos/mapa-clusteres.md.
 
 RECUPERACIÓN (recover):
   Copia ficheros y directorios del árbol virtual (vfs-ls) a la carpeta DIR, que se crea si no
@@ -1072,6 +1088,12 @@ fn hexdump(base_offset: u64, data: &[u8]) {
 }
 
 fn run(args: Vec<String>) -> Result<(), (u8, String)> {
+    if matches!(
+        args.first().map(String::as_str),
+        Some("vfs-find" | "cluster-map")
+    ) {
+        return vfs_tools::run(args);
+    }
     let usage = |m: &str| (2u8, format!("{m}\n\n{USAGE}"));
     let mut it = args.into_iter();
     let cmd = it.next().ok_or_else(|| usage("falta el comando"))?;
