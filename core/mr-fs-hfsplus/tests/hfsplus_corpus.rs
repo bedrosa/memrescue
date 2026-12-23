@@ -234,6 +234,12 @@ fn corpus_matches_the_sleuth_kit() {
             found += 1;
             let (s, n, rec, _) = sha(&vol, e);
             let trusted = matches!(rec, Some(Recoverability::Full | Recoverability::Likely));
+            println!(
+                "  borrado {p}: {n} B (generador {} B), {:?}, origen {:?}",
+                want.size,
+                rec,
+                e.deleted.as_ref().map(|d| d.origin.code())
+            );
             if trusted && n == want.size {
                 if s != want.sha {
                     err(format!(

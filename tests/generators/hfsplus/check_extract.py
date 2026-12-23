@@ -3,7 +3,8 @@
 Uso: python3 -I check_extract.py <intent.tsv> <carpeta_extraída>
 
 Cada fichero vivo del intent debe estar con su SHA-256 (y su fork de recursos en `nombre.rsrc`
-si lo tiene); los enlaces simbólicos no se crean. Un borrado «deleted_clean» que aparezca debe
+si lo tiene, y con el nombre acortado `prefijo~HASH.ext` si el original es demasiado largo para el
+destino); los enlaces simbólicos no se crean. Un borrado «deleted_clean» que aparezca debe
 tener su contenido original si tiene su tamaño original (un registro viejo de una versión anterior
 del fichero da otro tamaño); los que no aparezcan se cuentan (HFS+ no conserva siempre el registro
 de un borrado).
@@ -13,6 +14,16 @@ import hashlib
 import pathlib
 import sys
 import unicodedata
+
+
+def shortened(got: dict, path: str) -> str:
+    """Nombre acortado por la política de nombres de destino (`prefijo~HASH.ext`), si lo hay."""
+    folder, name = path.rsplit("/", 1)
+    for p in got:
+        f, n = p.rsplit("/", 1)
+        if f == folder and "~" in n and len(n) < len(name) and name.startswith(n.split("~")[0]):
+            return p
+    return path
 
 
 def main() -> int:
@@ -27,6 +38,8 @@ def main() -> int:
     for line in intent.read_text(encoding="utf-8").splitlines():
         path, sha, state, rsrc, size = line.split("\t")
         if state == "live":
+            if path not in got:
+                path = shortened(got, path)
             if got.get(path, ("", 0))[0] != sha:
                 print(f"{path}: falta o contenido distinto")
                 problems += 1
