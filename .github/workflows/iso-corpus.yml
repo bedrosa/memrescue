@@ -1,0 +1,103 @@
+name: ISO9660 corpus
+
+# Corpus ISO9660 de pruebas (issue #94, ADR-038). Un ejecutor Ubuntu desechable crea las imágenes
+# con xorriso y genisoimage (paquetes de Ubuntu); isoinfo, xorriso -toc y The Sleuth Kit hacen de
+# lectores independientes para los manifiestos, y el lector de MemRescue (mr-fs-iso) y la CLI
+# (iso-extract) se comparan con ellos y con el árbol de origen en el mismo ejecutor. Nada se
+# instala en el equipo del desarrollador y nada se versiona como binario.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main", "feat/**", "fix/**"]
+    paths:
+      - "tests/generators/iso/**"
+      - "core/mr-fs-iso/**"
+      - "core/mr-api/src/iso.rs"
+      - "cli/src/iso.rs"
+      - ".github/workflows/iso-corpus.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "tests/generators/iso/**"
+      - "core/mr-fs-iso/**"
+      - "core/mr-api/src/iso.rs"
+      - "cli/src/iso.rs"
+      - ".github/workflows/iso-corpus.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iso-corpus-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+  PACKAGES: xorriso genisoimage sleuthkit
+  CARGO_TERM_COLOR: never
+
+jobs:
+  corpus:
+    name: Generate ISO9660 images and compare with isoinfo and The Sleuth Kit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install xorriso, genisoimage and The Sleuth Kit (Ubuntu packages)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends $PACKAGES
+      - name: Tool versions
+        run: |
+          dpkg-query -W -f '${Package} ${Version}\n' xorriso genisoimage sleuthkit
+          xorriso -version 2>&1 | head -n 2 || true
+          fls -V
+      - name: Generate the corpus
+        run: bash tests/generators/iso/generate.sh out
+      - name: Build manifests with isoinfo, xorriso -toc and The Sleuth Kit
+        run: python3 -I tests/generators/iso/build_manifests.py out out/manifests
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: rust-iso-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: rust-iso-${{ runner.os }}-
+      - name: Reader against the manifests (mr-fs-iso corpus test)
+        env:
+          MR_ISO_CORPUS: ${{ github.workspace }}/out/images
+          MR_ISO_MANIFESTS: ${{ github.workspace }}/out/manifests
+        run: cargo test -p mr-fs-iso --locked --test iso_corpus -- --ignored --nocapture
+      - name: CLI extraction against the source trees
+        run: |
+          cargo build -p memrescue-cli --locked
+          cli=./target/debug/memrescue-cli
+          for img in out/images/*.iso; do
+            name=$(basename "$img" .iso)
+            names=""
+            case "$name" in *rr_joliet|xorriso_eltorito|xorriso_multisession) names="--names" ;; esac
+            $cli iso-info "$img"
+            $cli iso-extract "$img" --to "out/extract/$name"
+            python3 -I tests/generators/iso/check_extract.py "out/intent/$name.intent.tsv" "out/extract/$name" $names
+          done
+          # Sesión anterior de la imagen multisesión: conserva el fichero borrado después.
+          $cli iso-extract out/images/xorriso_multisession.iso --session 1 --to out/extract/session1
+          python3 -I tests/generators/iso/check_extract.py out/intent/xorriso_multisession.session1.tsv out/extract/session1 --names
+      - name: Synthetic unit tests on Linux
+        run: cargo test -p mr-fs-iso --locked
+      - name: Upload manifests and intent (debug)
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: iso-corpus-manifests
+          path: |
+            out/manifests
+            out/intent
+            out/SHA256SUMS
+          retention-days: 14
+          if-no-files-found: warn
