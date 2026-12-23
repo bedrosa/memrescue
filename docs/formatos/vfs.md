@@ -126,6 +126,43 @@ visibles bajo el inicio (en profundidad y en el orden de los hijos, o solo los h
   al inicio. Sin reglas, todo pasa; si ninguna coincide, pasa solo cuando todas son de exclusión
   (`!*.tmp` excluye los `.tmp` y deja el resto). Como mucho 256 reglas de 1024 caracteres.
 
+## Búsqueda por nombre (`mr_vfs::search`, #100)
+
+Capa pura sobre un árbol terminado, distinta de los filtros: devuelve una lista plana de nodos (ficheros,
+directorios o ambos) cuyo **nombre** cumple un patrón, sin las carpetas que llevan hasta ellos.
+
+- **Patrón** (`NamePattern`): reglas separadas por `;`, gana la primera que coincide, `!` delante
+  excluye y, si ninguna coincide, pasa solo cuando todas son de exclusión (como las máscaras de los
+  filtros). Comodines `*` (cualquier secuencia, también vacía) y `?` (exactamente un carácter); `\`
+  hace literal el carácter siguiente (`\*`, `\?`, `\;`, `\!`, `\\`) para los nombres POSIX que los
+  contienen. Un par sustituto es un carácter y una unidad UTF-16 suelta también (solo casa con `?` o
+  con su propio valor, nunca con U+FFFD). Patrón vacío: todo. Como mucho 256 reglas de 1024 caracteres.
+- **Mayúsculas** (`CaseMode`): `origen` (por defecto) usa la tabla del sistema de archivos que guardó
+  la construcción: en NTFS, `$UpCase` del volumen si es válida y, si no, el plegado simple documentado
+  en `ntfs.md` (el motivo queda en `case_source`); `simple` es el plegado simple de Unicode unidad a
+  unidad; `exacta` distingue mayúsculas. La tabla se aplica unidad a unidad al nombre y al patrón.
+- **Ámbito**: una carpeta del árbol (no se incluye a sí misma) con todo su subárbol o solo sus hijos
+  directos.
+- **Filtros**: los de `Filter` (categorías, estados, solo borrados, tamaño, fecha); los criterios de
+  fichero dejan fuera los directorios. Tipos: ficheros, directorios (con las carpetas sintéticas) o
+  ambos.
+- **Orden y memoria**: el del recorrido en profundidad del árbol (determinista). La pila guarda
+  (nodo, hijo siguiente) por nivel: la memoria es la profundidad más los resultados, como mucho
+  `max_results` (10 000 por defecto, hasta 1 000 000). Al llegar al máximo, `truncated` y `next`
+  (el último resultado); la búsqueda siguiente con `start_after = next` continúa donde se quedó.
+- **Cancelación y progreso**: se comprueban cada 4096 nodos (`Ok(None)`; en `mr-api`,
+  `ApiError::Cancelled`); el progreso es nodos visitados sobre el total del árbol.
+
+Ejemplos: `*.jpg;*.jpeg` (fotos), `!~*;*.doc*` (documentos sin los temporales de Office),
+`informe??.xlsx`, `a\*b` (el nombre `a*b`). Con `origen` en NTFS, `ÑANDÚ*` encuentra `ñandú.bin`.
+
+## Mapa de clústeres
+
+Qué nodo ocupa cada clúster del volumen, libres, metadatos, borrados y conflictos: ver
+[`mapa-clusteres.md`](mapa-clusteres.md) (`mr_vfs::clusters`, #100). `OwnerIndex` nombra a los dueños
+con los nodos de este árbol (un dueño en uso solo con un nodo no borrado y un borrado solo con un nodo
+borrado del mismo registro).
+
 ## Límites y memoria
 
 | Límite | Por defecto | Al superarlo |
@@ -144,7 +181,9 @@ propios límites, ADR-027 y ADR-028).
 ## Interfaces
 
 - Rust: `mr_vfs::{Vfs, VfsBuilder, NewNode, NodeInfo, Filter, NameRules, query, build_ntfs}`;
-  `mr_api::{vfs_build_ntfs, start_vfs_build_task, vfs_query}`.
+  `mr_api::{vfs_build_ntfs, start_vfs_build_task, vfs_query}`. Búsqueda (#100):
+  `mr_vfs::{search, SearchQuery, NamePattern, CaseMode, CaseTable}` y
+  `mr_api::{vfs_find, start_vfs_find_task}`.
 - ABI 3 (ampliación compatible): `mr_vfs_*` (ver `API_FFI.md`).
 - C#: `NtfsVolume.StartVirtualFileSystem()` → `VfsBuildTask.GetResult()` → `VirtualFileSystem`.
 - CLI: `vfs-ls <imagen> [RUTA] [-r] [--deleted] [--filter MÁSCARAS] [--category LISTA] [--state
