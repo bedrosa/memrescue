@@ -43,9 +43,13 @@
 //! - [`recover`] / [`start_recover_task`] (#26): recuperación de ficheros y directorios del árbol
 //!   virtual a un destino seguro (`mr_recover`), con [`create_output`] por fichero, diario JSON
 //!   Lines, progreso, cancelación y peticiones de conflicto.
+//! - [`iso_open`], [`iso_list_dir`], [`iso_resolve`], [`iso_check_path_tables`] /
+//!   [`start_iso_check_task`] e [`iso_extract`] / [`start_iso_extract_task`] (#94): volúmenes
+//!   ISO9660 (`mr_fs_iso`) con Joliet, Rock Ridge, sesiones y extracción a una carpeta validada.
 //! - [`start_hash_task`]: hashes del fichero completo en segundo plano.
 //! - [`start_verify_task`]: lectura completa tolerante a errores con mapa de validez por sector.
 
+mod iso;
 mod ntfs;
 mod recover;
 pub mod task;
@@ -61,7 +65,13 @@ use std::sync::Arc;
 use task::{Task, TaskContext};
 use thiserror::Error;
 
+pub use iso::{
+    iso_check_path_tables, iso_extract, iso_list_dir, iso_open, iso_resolve, start_iso_check_task,
+    start_iso_extract_task, IsoApiError, IsoExtractRequest, IsoExtractSummary, IsoExtractedFile,
+    IsoResult,
+};
 pub use mr_common::ENGINE_VERSION;
+pub use mr_fs_iso;
 pub use mr_fs_ntfs;
 pub use mr_image::vmdk::{ExtentAccess as VmdkExtentAccess, ExtentType as VmdkExtentType};
 pub use mr_image::vmdk_extents::{
