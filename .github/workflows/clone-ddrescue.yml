@@ -92,7 +92,10 @@ jobs:
           echo "LOOP=$LOOP" >> "$GITHUB_ENV"
           sed "s|LOOP|$LOOP|" dm-table.txt | sudo dmsetup create mrclone
           sudo dmsetup table mrclone
-          sudo ddrescue -b512 -r1 /dev/mapper/mrclone ddr.img ddr.mapfile
+          # Lectura directa (-d, O_DIRECT): sin la caché de páginas del núcleo, que lee en folios de
+          # varios KiB y extendería los errores a sectores legibles vecinos.
+          sudo blockdev --getss /dev/mapper/mrclone
+          sudo ddrescue -d -b512 -r1 /dev/mapper/mrclone ddr.img ddr.mapfile
           sudo chown "$(id -u):$(id -g)" ddr.img ddr.mapfile
           cat ddr.mapfile
           ddrescuelog -b512 -l- ddr.mapfile > got.txt
@@ -109,7 +112,7 @@ jobs:
           set -euo pipefail
           mkdir -p import
           cp ours-cut.mapfile import/memrescue-cut.mapfile
-          sudo ddrescue -b512 -r1 /dev/mapper/mrclone ours-cut.img ours-cut.mapfile
+          sudo ddrescue -d -b512 -r1 /dev/mapper/mrclone ours-cut.img ours-cut.mapfile
           sudo chown "$(id -u):$(id -g)" ours-cut.img ours-cut.mapfile
           ddrescuelog -b512 -l- ours-cut.mapfile > got.txt
           diff -u bad.txt got.txt
@@ -120,9 +123,9 @@ jobs:
         run: |
           set -euo pipefail
           cp ddr.mapfile import/full.mapfile
-          sudo ddrescue -b512 --no-trim -n /dev/mapper/mrclone a.img import/notrim.mapfile
-          sudo ddrescue -b512 -n /dev/mapper/mrclone b.img import/noscrape.mapfile
-          sudo ddrescue -b512 -s 4MiB /dev/mapper/mrclone c.img import/partial.mapfile
+          sudo ddrescue -d -b512 --no-trim -n /dev/mapper/mrclone a.img import/notrim.mapfile
+          sudo ddrescue -d -b512 -n /dev/mapper/mrclone b.img import/noscrape.mapfile
+          sudo ddrescue -d -b512 -s 4MiB /dev/mapper/mrclone c.img import/partial.mapfile
           sudo chown -R "$(id -u):$(id -g)" .
           grep -q '^0x[0-9A-Fa-f]*  *0x[0-9A-Fa-f]*  *\*' import/notrim.mapfile
           grep -q '^0x[0-9A-Fa-f]*  *0x[0-9A-Fa-f]*  */' import/noscrape.mapfile
