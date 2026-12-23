@@ -1032,3 +1032,65 @@ modificación; los borrados íntegros dan su SHA-256 con estado `integro_no_veri
 sobrescritos se omiten por defecto y con la opción y los bytes reasignados reproducen
 `recovered_sha256`; los sectores ilegibles simulados quedan con relleno y su LBA en el diario. Código de
 salida de la CLI: 0 solo si todo es `integro`, 3 si algo no lo es, 1 con errores.
+
+---
+
+## ADR-040 · Copia de sectores: algoritmo determinista, registro que es un mapfile de GNU ddrescue y destino siempre propio (Aceptada, 2026-12-23)
+
+**Contexto.** Issue #96 (M9): copia de sectores (CL-01 a CL-07 y CL-09 de la matriz de paridad) a
+ficheros de imagen, con registro, reanudación, reintento de ilegibles y mapfile compatible con GNU
+ddrescue. Los dispositivos físicos (`mr-io-win`) aún no existen, así que los orígenes son imágenes
+y contenedores y el destino es siempre un fichero. Hacía falta decidir cómo garantizar una
+reanudación exacta, qué formato tiene el registro, qué se escribe en el destino donde no hay datos
+y cómo se comprueba la compatibilidad sin copiar código GPL.
+
+**Decisión** (detalle en `formatos/clonado.md`):
+1. **Crate propio `mr-clone`** sobre `mr-io`, sin abrir ficheros de destino: los recibe abiertos de
+   `mr-api`, que aplica la política de salida común (`check_output_path`, `create_output`). Tareas
+   en `mr-api` (`clone_source`, `start_clone_task`) y órdenes `clone` y `clone-map` en la CLI.
+2. **Estados del mapfile de GNU ddrescue** (no intentado, sin recortar, sin raspar, ilegible,
+   copiado) como estados del mapa, con su equivalente de validez (ADR-019): sin recortar y sin
+   raspar son saltados.
+3. **Algoritmo propio y determinista** inspirado en la descripción pública del manual de GNU
+   ddrescue: copia por bloques (pasada 1 con salto opcional; pasada 2 en sentido contrario con
+   bloques 16 veces menores), recorte de bordes, raspado y reintentos de sentido alterno. El paso
+   siguiente depende solo del mapa, la fase, la pasada y la posición, todo guardado en el registro;
+   no hay estado oculto (contadores de salto, tiempos), así que cortar y reanudar da exactamente el
+   mismo resultado. Se descartan el barrido (`%`), el salto exponencial y la detección de zonas
+   lentas: necesitarían estado no persistente o reloj.
+4. **El registro es un mapfile de GNU ddrescue** con los metadatos de MemRescue en comentarios
+   `#@ clave=valor` (origen, destino, opciones que determinan el resultado). Un solo fichero, legible
+   por ddrescuelog y por GNU ddrescue. Se sustituye de forma atómica y siempre después de sincronizar
+   el destino. La exportación (`--mapfile`) es el mismo texto sin `#@`.
+5. **Destino**: siempre nuevo (todas sus salidas se comprueban y no pueden existir; las partes se
+   crean en exclusiva) o el propio de un registro que describe el mismo origen, sin truncar y con el
+   primer fichero bloqueado. Los ilegibles llevan `BAD!` y los saltados `SKIP` (ADR-021); lo no
+   intentado no se escribe; lo disperso del origen no se lee ni se escribe.
+6. **Importación de mapfiles de GNU ddrescue solo de consulta** (`clone-map`, `read_mapfile`):
+   continuar un rescate de GNU ddrescue escribiría en una imagen que MemRescue no creó.
+7. **Oráculo independiente** (workflow `clone-ddrescue.yml`, como ADR-024): en un ejecutor Ubuntu
+   desechable, ddrescuelog valida registros y mapfiles; GNU ddrescue clona el mismo origen con los
+   mismos sectores en error por device-mapper y su mapa y sus datos deben coincidir; GNU ddrescue
+   reanuda un clonado cancelado de MemRescue con su registro; y la importación de mapfiles de GNU
+   ddrescue con los cinco tipos de bloque debe coincidir con `ddrescuelog --list-blocks`. Nada de
+   GNU ddrescue se incluye ni se distribuye; la implementación parte del manual público (ADR-001).
+8. **Valores por defecto**: bloque de 1 MiB, sin salto, un reintento, un hilo (`--threads 2` para
+   escribir en paralelo con una cola de dos bloques y barrera en cada guardado), guardado cada 5 s
+   como mucho y en cada cambio de fase, registro en `<destino>.mrclone`, mapa de como mucho
+   1 000 000 de tramos y partes de hasta 10 000.
+
+**Alternativas.** Registro JSON Lines propio como el de la recuperación más una exportación a
+mapfile (dos formatos que mantener en sincronía y ningún uso directo con ddrescuelog); escribir en
+un temporal y publicar al final como `create_output` (incompatible con reanudar tras un corte);
+dejar ceros en los ilegibles como GNU ddrescue (un visor sin el mapa los tomaría por datos);
+reproducir el algoritmo de GNU ddrescue por completo (estado no persistente: la reanudación dejaría
+de ser exacta); usar `ReadPolicy`/`read_range` de `mr-io` (solo avanza en un sentido y no conserva
+el estado entre ejecuciones).
+
+**Consecuencias.** Propiedad comprobada con `FaultyDevice` (errores permanentes e intermitentes,
+dispersos, tamaños no múltiplos del sector): 120 casos aleatorios cortados por cancelación y 120 por
+fallos del destino o del registro reanudan con el mismo destino y el mismo mapa; directo, inverso,
+con y sin salto y con uno o dos hilos dan el mismo resultado con errores permanentes. El registro no
+cambia de versión si se añaden claves. CL-08 (bloqueo del origen) y CL-11 (clonado a disco) siguen
+pendientes de `mr-io-win` y de la escritura segura (ADR-006). Numeración provisional: puede cambiar
+al integrar las ramas paralelas.
