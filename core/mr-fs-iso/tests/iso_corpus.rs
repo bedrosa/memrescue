@@ -19,6 +19,11 @@ use mr_fs_iso::{CopyPolicy, IsoVolume, Namespace, NoObserver, OpenOptions, Sever
 use mr_io::{BlockDevice, ImageFile};
 use sha2::{Digest, Sha256};
 
+/// Texto de un manifiesto (bytes no UTF-8 como U+FFFD, para que se vean en la diferencia).
+fn read_text(p: impl AsRef<Path>) -> std::io::Result<String> {
+    Ok(String::from_utf8_lossy(&std::fs::read(p)?).into_owned())
+}
+
 struct Hasher(Sha256);
 
 impl std::io::Write for Hasher {
@@ -75,13 +80,12 @@ fn corpus_matches_isoinfo_and_the_sleuth_kit() {
     for img in names {
         let stem = img.file_stem().unwrap().to_string_lossy().into_owned();
         let mut err = |e: String| errors.push(format!("{stem}: {e}"));
-        let info: HashMap<String, String> =
-            std::fs::read_to_string(manifests.join(format!("{stem}.info")))
-                .unwrap()
-                .lines()
-                .filter_map(|l| l.split_once('\t'))
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect();
+        let info: HashMap<String, String> = read_text(manifests.join(format!("{stem}.info")))
+            .unwrap()
+            .lines()
+            .filter_map(|l| l.split_once('\t'))
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
         let v = open(&img, Namespace::Auto);
         let i = v.info();
         let p = i.primary.as_ref().expect("primario");
@@ -158,7 +162,7 @@ fn corpus_matches_isoinfo_and_the_sleuth_kit() {
             if !f.exists() {
                 continue;
             }
-            let want: BTreeSet<String> = std::fs::read_to_string(&f)
+            let want: BTreeSet<String> = read_text(&f)
                 .unwrap()
                 .lines()
                 .filter(|l| !l.is_empty())
@@ -175,13 +179,12 @@ fn corpus_matches_isoinfo_and_the_sleuth_kit() {
             trees.push((ns, t));
         }
         // TSK: tamaño y contenido en el espacio de nombres que presenta.
-        let rows: Vec<Vec<String>> =
-            std::fs::read_to_string(manifests.join(format!("{stem}.tsk.tsv")))
-                .unwrap()
-                .lines()
-                .filter(|l| !l.is_empty())
-                .map(|l| l.split('\t').map(String::from).collect())
-                .collect();
+        let rows: Vec<Vec<String>> = read_text(manifests.join(format!("{stem}.tsk.tsv")))
+            .unwrap()
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|l| l.split('\t').map(String::from).collect())
+            .collect();
         let ns_tree = trees
             .iter()
             .filter(|(_, t)| rows.iter().filter(|r| t.contains_key(&r[3])).count() == rows.len())

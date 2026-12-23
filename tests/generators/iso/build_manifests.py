@@ -62,7 +62,9 @@ def info(img: pathlib.Path) -> dict:
 
 
 def paths(img: pathlib.Path, flag: str | None) -> list:
-    args = ["isoinfo", "-f", "-i", str(img)] + ([flag] if flag else [])
+    # Joliet: isoinfo convierte a ISO-8859-1 salvo que se pida UTF-8.
+    extra = ["-j", "utf-8"] if flag == "-J" else []
+    args = ["isoinfo", "-f", "-i", str(img)] + ([flag] if flag else []) + extra
     out = set()
     for line in text(*args).splitlines():
         line = line.strip()
@@ -104,9 +106,13 @@ def main() -> int:
             spaces.append(("joliet", "-J"))
         for ns, flag in spaces:
             p = paths(img, flag)
-            (dest / f"{img.stem}.{ns}.paths").write_text("\n".join(p) + "\n", encoding="utf-8")
+            (dest / f"{img.stem}.{ns}.paths").write_text(
+                "\n".join(p) + "\n", encoding="utf-8", errors="surrogateescape"
+            )
         rows = tsk(img)
-        (dest / f"{img.stem}.tsk.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+        (dest / f"{img.stem}.tsk.tsv").write_text(
+            "\n".join(rows) + "\n", encoding="utf-8", errors="surrogateescape"
+        )
         print(f"{img.name}: {d}, {len(rows)} entradas de TSK")
     return 0
 
