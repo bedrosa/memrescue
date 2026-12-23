@@ -219,6 +219,13 @@ Cada FS: lector + escáner de fragmentos + reconstrucción (INV-04 por FS, una c
 - `mr-clone`: copia de sectores, inversa, doble hilo, log/reanudar, reintentos, mapfile ddrescue,
   división, exportación de rangos. Destino: solo ficheros de imagen.
 - E01 (IM-06).
+- `mr-clone` (#96, ADR-040, `formatos/clonado.md`): **clonado a imagen hecho en el núcleo**. Copia de
+  imágenes y contenedores a ficheros nuevos en una carpeta validada, con algoritmo propio y determinista
+  (copia, recorte, raspado y reintentos, dirección inversa y salto, escritor opcional en un segundo
+  hilo), log en formato de mapfile de GNU ddrescue con metadatos propios y guardado atómico tras
+  sincronizar la imagen (reanudación exacta), importación y exportación de mapfiles, partes, relleno
+  BAD!/SKIP y mapa de validez; `mr-api` y CLI `clone`/`clone-map`; ddrescue y ddrescuelog como oráculo
+  en CI. Pendiente: ABI e interfaz, dispositivos físicos (`mr-io-win`) y bloqueo del origen (CL-08).
 - **Paridad objetivo**: IO-01…IO-14, CL-01…CL-09.
 
 ## M10 · Interfaz completa

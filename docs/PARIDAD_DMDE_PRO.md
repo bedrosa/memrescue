@@ -158,15 +158,15 @@ Referencias abreviadas a documentos de investigación: `F1-05` = `investigacion/
 
 | ID | Funcionalidad | Descripción | Ref. DMDE | Evidencias | Verif. | Diseño MemRescue | Estado | Pruebas necesarias | Diferencias pendientes |
 |---|---|---|---|---|---|---|---|---|---|
-| CL-01 | Copiar sectores (dispositivo/partición/fichero/selección) | - | Copy Sectors | MAN, F1-08 | M B | `mr-clone` | No iniciado | Imagen → imagen bit a bit | - |
-| CL-02 | Copia inversa | - | Copy Sectors | MAN | M B | `mr-clone` | No iniciado | - | - |
-| CL-03 | Doble hilo | Lectura/escritura en paralelo | Copy Sectors | MAN | M B | `mr-clone` | No iniciado | - | - |
-| CL-04 | Log + reanudar **(Pro)** | Multipasada | Copy Sectors | MAN | M B Pro | `mr-clone` + mapa | No iniciado | Interrupción y reanudación | - |
-| CL-05 | Reintentar sectores malos desde log **(Pro)** | - | Copy Sectors | MAN | M B Pro | `mr-clone` | No iniciado | Simulador | - |
-| CL-06 | Mapfile ddrescue (exportar; importar como mejora) | Interoperabilidad | Copy Sectors | MAN, F1-08 | M B | `mr-clone` | No iniciado | Validar con ddrescuelog | - |
-| CL-07 | Dividir imagen en partes | - | Copy Sectors | MAN | M B | `mr-image` | No iniciado | - | - |
+| CL-01 | Copiar sectores (dispositivo/partición/fichero/selección) | - | Copy Sectors | MAN, F1-08 | M B | `mr-clone` | Parcial (#96, ADR-040): copia de imágenes y contenedores a una imagen nueva, con progreso, cancelación y mapa de validez; dispositivos físicos y particiones como origen pendientes (M9, `mr-io-win`). Sin interfaz | Imagen → imagen bit a bit | - |
+| CL-02 | Copia inversa | - | Copy Sectors | MAN | M B | `mr-clone` | **Hecho en el núcleo (#96)**: dirección inversa y salto, comparados con GNU ddrescue sobre un origen con errores. Sin interfaz | - | - |
+| CL-03 | Doble hilo | Lectura/escritura en paralelo | Copy Sectors | MAN | M B | `mr-clone` | **Hecho en el núcleo (#96)**: escritor opcional en un segundo hilo con memoria acotada; la salida es idéntica a la de un hilo. Sin interfaz | - | - |
+| CL-04 | Log + reanudar **(Pro)** | Multipasada | Copy Sectors | MAN | M B Pro | `mr-clone` + mapa | **Hecho en el núcleo (#96)**: log en formato de mapfile de ddrescue con metadatos propios, guardado atómico tras sincronizar la imagen y reanudación exacta (240 cortes probados). Sin interfaz | Interrupción y reanudación | - |
+| CL-05 | Reintentar sectores malos desde log **(Pro)** | - | Copy Sectors | MAN | M B Pro | `mr-clone` | **Hecho en el núcleo (#96)**: pasadas de recorte, raspado y reintentos desde el log, alternando la dirección. Sin interfaz | Simulador | - |
+| CL-06 | Mapfile ddrescue (exportar; importar como mejora) | Interoperabilidad | Copy Sectors | MAN, F1-08 | M B | `mr-clone` | **Hecho en el núcleo (#96)**: exportación e importación de mapfiles de GNU ddrescue, validadas con ddrescuelog en CI. Sin interfaz | Validar con ddrescuelog | - |
+| CL-07 | Dividir imagen en partes | - | Copy Sectors | MAN | M B | `mr-image` | **Hecho en el núcleo (#96)**: división del destino en partes (en `mr-clone`, no en `mr-image`). Sin interfaz | - | - |
 | CL-08 | Bloquear origen durante la copia | - | Copy Sectors | MAN | M B | `mr-io-win` | No iniciado | VM | - |
-| CL-09 | Exportar rangos malos/saltados | Para mapear ficheros dañados | Copy Sectors | MAN | M B | `mr-clone` + `mr-report` | No iniciado | - | - |
+| CL-09 | Exportar rangos malos/saltados | Para mapear ficheros dañados | Copy Sectors | MAN | M B | `mr-clone` + `mr-report` | **Hecho en el núcleo (#96)**: exportación del mapa de validez, de los rangos malos y saltados en CSV y del mapfile. Sin interfaz | - | - |
 | CL-10 | Rellenar sectores | Patrón | Tools → Fill Sectors | MAN, F1-04 | M B | `mr-hex` | No iniciado | Solo imágenes | - |
 | CL-11 | Clonado a disco físico | Escritura | Copy Sectors | MAN | M | - | No iniciado | - | **Bloqueado** hasta hito de escritura segura |
 
