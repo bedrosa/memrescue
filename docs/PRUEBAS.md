@@ -114,7 +114,8 @@ el SHA-256 de cada imagen debe coincidir con su manifiesto versionado) y ejecuta
 `cargo test -p mr-vfs --test vfs_corpus -- --ignored` y
 `cargo test -p memrescue-cli --test vfs_corpus -- --ignored`. Para la recuperación (#26):
 `cargo test -p mr-recover --test corpus -- --ignored` y
-`cargo test -p memrescue-cli --test recover -- --ignored`. En local, `scripts/test.ps1` tiene el
+`cargo test -p memrescue-cli --test recover -- --ignored`. Para los informes (#27):
+`cargo test -p memrescue-cli --test report -- --ignored`. En local, `scripts/test.ps1` tiene el
 mismo paso (`-SkipNtfsCorpus` para omitirlo; sin corpus, el paso falla e indica cómo descargarlo).
 
 **Árbol de ficheros (#22).** `core/mr-fs-ntfs/tests/ntfs_corpus.rs` añade tres pruebas: el árbol
@@ -814,6 +815,27 @@ un analizador JSON propio e independiente del escritor y comprueban que no queda
   los vivos, borrados, `--include-overwritten --include-reallocated-bytes` con `recovered_sha256`.
 - C# (`RecoverTests`, 5, categoría `NtfsCorpus`) e interfaz (`RecoverUiTests`, 1): ver `API_FFI.md` y
   `PRUEBAS_UI.md`.
+
+Informes de la recuperación (issue #27, ADR-030, `formatos/informes.md`). Se derivan del diario; las
+pruebas generan diarios con recuperaciones reales (o sintéticos con `mr_report::synth`) y leen las
+salidas con analizadores propios (CSV RFC 4180, mapa de dominio):
+
+- Unitarias (`core/mr-report`, 4): analizador JSON estricto (lo que escribe el diario y lo que nunca
+  escribe), escape de texto (HTML, caracteres ocultos, CSV y fórmulas) y ordenación externa con tandas
+  en disco borradas al terminar. `core/mr-api` (1): los códigos que valida el lector son los del motor.
+- `core/mr-report/tests/reports.rs` (9): ver `formatos/informes.md` §Pruebas (nombres hostiles en HTML,
+  TXT y lista; CSV releído con los hashes en la columna de su ámbito; lista de sectores, tramos, índice
+  por LBA, consulta inversa y mapa coherentes; determinismo; cancelado e incompleto; 13 diarios
+  retocados rechazados sin salida; diario de #26; política de salida; 2000 ficheros sintéticos).
+- `core/mr-recover/tests/ntfs.rs`: extensiones en disco y `resumen_sha256` del diario.
+- `core/mr-ffi/src/report_tests.rs` (3): ver `API_FFI.md`.
+- CLI (`cli/tests/report.rs`, 2, una `--ignored`): volumen sintético de extremo a extremo (`recover
+  --report-dir`, informe suelto, salida existente, `--overwrite`, `--lookup --json`, diario y origen
+  rechazados, diario retocado con código 1 y sin salida, incompleto con código 3, errores de uso) y
+  corpus (6 manifiestos): SHA-256 del manifiesto en `sha256_contenido` de cada íntegro y los cuatro
+  valores iguales a los del fichero escrito, parciales y sobrescritos solo en `*_escrito_con_relleno`
+  (con los bytes reasignados, `recovered_sha256`), flujos alternativos, y la lista de sectores igual a
+  los runs del manifiesto (fragmentados y en GPT incluidos).
 
 Campos del manifiesto NTFS que no se comparan todavía: `[[files]]` `path` de los vivos (#22; el de
 los borrados se compara con la ruta por la cadena de padres de la MFT).

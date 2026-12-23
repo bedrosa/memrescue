@@ -1032,3 +1032,44 @@ modificación; los borrados íntegros dan su SHA-256 con estado `integro_no_veri
 sobrescritos se omiten por defecto y con la opción y los bytes reasignados reproducen
 `recovered_sha256`; los sectores ilegibles simulados quedan con relleno y su LBA en el diario. Código de
 salida de la CLI: 0 solo si todo es `integro`, 3 si algo no lo es, 1 con errores.
+
+## ADR-030 · Informes de la recuperación: derivados del diario, hashes por ámbito y extensiones en disco (Aceptada, 2026-12-03)
+
+**Contexto.** Issue #27 (M4; paridad RC-10 a RC-13): informes con CRC-32, MD5, SHA-1 y SHA-256,
+listas TXT/CSV/HTML y lista de sectores. INV-01 §7.10 propuso derivarlos del diario de #26 y dejó
+abiertas la pregunta 9 (hashes de ficheros no íntegros, resuelta en la adenda de ADR-029: ámbito
+`escrito_con_relleno`) y la 10 (mapa de dominio de ddrescue). El diario de #26 solo daba la LBA de los
+tramos no fiables, no la de todos los sectores de cada fichero, que es lo que pide la lista de
+sectores para el clonado parcial (RC-13, D32, D33), y no tenía forma de detectar una línea editada.
+
+**Decisión** (formatos en `formatos/informes.md`):
+1. **El diario es la única fuente.** Un crate nuevo, `mr-report`, que solo depende de `mr-common`, lee
+   el diario como entrada no confiable (analizador JSON propio y estricto, longitud máxima de línea,
+   campos, códigos y coherencia de hashes con su ámbito) y no vuelve a leer el origen. Cada informe
+   valida el diario entero antes de escribir y comprueba en cada pasada que no cambió; un diario
+   truncado, retocado o de otra versión es un error y no deja salida. Un diario sin `fin` solo se
+   acepta a petición y sus informes salen marcados como incompletos; uno cancelado o fallido, como tal.
+2. **Ampliación compatible del diario (versión 1, campos al final del objeto).** `fin.resumen_sha256`
+   (SHA-256 de las líneas anteriores: detecta líneas editadas, quitadas o añadidas; es integridad, no
+   autenticidad) y, en cada flujo, `extensiones` (desplazamiento, longitud, LBA del volumen y del
+   origen y sectores de cada tramo en disco de lo leído, hasta 10 000) con `extensiones_truncadas`. Los
+   diarios de #26 sin estos campos se siguen leyendo, con integridad «solo_lineas» y sin lista de
+   sectores, y los informes lo dicen.
+3. **Hashes con ámbito, siempre visibles juntos.** Columnas separadas por ámbito
+   (`*_contenido`, `*_escrito_con_relleno`) en CSV y HTML; la lista de texto solo muestra el SHA-256 de
+   ámbito `contenido`. Ningún hash calculado sobre relleno se presenta como el del fichero.
+4. **Ocho formatos**: informe TXT, lista TXT de ancho fijo, lista CSV (RFC 4180, UTF-8 con BOM,
+   protección contra fórmulas), informe HTML autónomo (sin scripts ni recursos externos, CSP
+   `default-src 'none'`, todo el texto escapado y los caracteres de control y bidireccionales
+   visibles), lista de sectores CSV (extensiones en disco con los bytes no fiables de cada una), tramos
+   no fiables CSV, índice inverso por LBA CSV (ordenación externa con memoria acotada) y mapa de
+   dominio de ddrescue con los sectores de los ficheros recuperados (pregunta 10: sí, para clonar solo
+   lo seleccionado). Consulta inversa «qué fichero ocupa estos sectores» (D33).
+5. **Salida**: la política común de `create_output` (temporal y publicación atómica, sin sustituir
+   salvo petición), protegiendo además el diario y el origen que cita. Nombres por defecto derivados
+   del diario (`recuperacion-...-informe.html`); `recover --report-dir` los genera al terminar.
+
+**Consecuencias.** Los informes son deterministas (solo cambia la fecha de generación, que se puede
+fijar). En el corpus NTFS, el SHA-256 de cada fichero íntegro coincide con el manifiesto en la columna
+de contenido, los parciales y sobrescritos solo tienen hash en la de lo escrito y la lista de sectores
+reproduce los runs del manifiesto. La interfaz gráfica aún no genera informes (ABI disponible).

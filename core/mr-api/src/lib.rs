@@ -43,11 +43,16 @@
 //! - [`recover`] / [`start_recover_task`] (#26): recuperación de ficheros y directorios del árbol
 //!   virtual a un destino seguro (`mr_recover`), con [`create_output`] por fichero, diario JSON
 //!   Lines, progreso, cancelación y peticiones de conflicto.
+//! - [`report_generate`], [`report_generate_all`] y [`report_lookup_lba`] (#27): informes de la
+//!   recuperación derivados del diario (TXT, CSV, HTML, lista de sectores, índice por LBA y mapa
+//!   de dominio de ddrescue) con la misma política de salida y consulta inversa por LBA
+//!   (`mr_report`).
 //! - [`start_hash_task`]: hashes del fichero completo en segundo plano.
 //! - [`start_verify_task`]: lectura completa tolerante a errores con mapa de validez por sector.
 
 mod ntfs;
 mod recover;
+mod report;
 pub mod task;
 mod vfs;
 
@@ -77,6 +82,7 @@ pub use mr_part;
 pub use mr_part::search::{SearchOptions, SearchResult};
 pub use mr_part::{Partition, PartitionTable};
 pub use mr_recover;
+pub use mr_report;
 pub use mr_vfs;
 pub use ntfs::{
     ntfs_copy_file, ntfs_list_dir, ntfs_path_of, ntfs_resolve, ntfs_stream_source, ntfs_tree,
@@ -85,6 +91,7 @@ pub use ntfs::{
 pub use recover::{
     recover, recover_source_info, start_recover_task, ApiSink, RecoverRequest, RecoverTask,
 };
+pub use report::{report_default_name, report_generate, report_generate_all, report_lookup_lba};
 pub use vfs::{start_vfs_build_task, vfs_build_ntfs, vfs_query};
 
 #[derive(Debug, Error)]
@@ -98,6 +105,9 @@ pub enum ApiError {
     /// Árbol virtual (#25): límite de la arena, filtro no válido o nodo inexistente.
     #[error(transparent)]
     Vfs(#[from] mr_vfs::VfsError),
+    /// Informe de la recuperación (#27): diario truncado, retocado, de otra versión o no válido.
+    #[error(transparent)]
+    Report(#[from] mr_report::ReportError),
     #[error("operación cancelada")]
     Cancelled,
     #[error("argumento no válido: {0}")]
@@ -646,6 +656,24 @@ pub fn start_ntfs_recover_task(
 /// existente para escribir (temporal y renombrado o enlace), así que los datos del origen no
 /// cambian, pero ese otro nombre pasa a ser la salida. Ver ADR-026, adenda de #76.
 pub fn check_output_path(src: &Source, out: &Path) -> Result<()> {
+    let info = src.info();
+    // Un origen sin fichero (dispositivo en memoria) no tiene nada que proteger.
+    let main = (!info.path.as_os_str().is_empty()).then_some(&info.path);
+    // Los segmentos (imagen dividida, extensiones VMDK) y los padres de un disco diferencial
+    // también son el origen.
+    let protected: Vec<&Path> = main
+        .into_iter()
+        .chain(&info.segments)
+        .chain(&info.external_files)
+        .map(PathBuf::as_path)
+        .collect();
+    check_output_against(&protected, out)
+}
+
+/// [`check_output_path`] contra una lista explícita de ficheros protegidos (el origen y sus
+/// segmentos, o el diario y el origen que cita en los informes de #27). Cada fichero protegido
+/// debe poder resolverse (si no, [`ApiError::OutputNotVerifiable`]).
+pub(crate) fn check_output_against(protected: &[&Path], out: &Path) -> Result<()> {
     let raw = out.to_string_lossy();
     mr_io::path_policy::check_lexical(&raw)?;
     let unverifiable = |reason: String| ApiError::OutputNotVerifiable {
@@ -719,16 +747,7 @@ pub fn check_output_path(src: &Source, out: &Path) -> Result<()> {
     // La forma canónica tampoco puede ser un dispositivo (la resolución pudo cambiar la ruta).
     mr_io::path_policy::check_canonical(&canon.to_string_lossy())?;
     let target = comparable(&canon);
-    let info = src.info();
-    // Un origen sin fichero (dispositivo en memoria) no tiene nada que proteger.
-    let main = (!info.path.as_os_str().is_empty()).then_some(&info.path);
-    // Los segmentos (imagen dividida, extensiones VMDK) y los padres de un disco diferencial
-    // también son el origen.
-    for p in main
-        .into_iter()
-        .chain(&info.segments)
-        .chain(&info.external_files)
-    {
+    for p in protected {
         let c = std::fs::canonicalize(p).map_err(|e| {
             unverifiable(format!(
                 "no se puede resolver el fichero del origen {}: {e}",
@@ -838,7 +857,7 @@ impl OutputFile {
         f.sync_all().map_err(io)?;
         drop(f);
         if self.overwrite {
-            std::fs::rename(&self.tmp, &self.target).map_err(io)?;
+            replace_file(&self.tmp, &self.target).map_err(io)?;
             self.tmp_live = false;
             return Ok(self.target.clone());
         }
@@ -888,6 +907,22 @@ impl OutputFile {
             return Err(ApiError::Io(mr_io::IoError::Io(e)));
         }
         Ok(())
+    }
+}
+
+/// `rename` que sustituye el destino, con unos pocos reintentos breves si Windows lo niega
+/// momentáneamente (un antivirus o el indexador tienen abierto el fichero recién escrito; se vio
+/// en las pruebas de los informes de #27). Cualquier otro error se devuelve al momento.
+fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut wait = 10;
+    loop {
+        match std::fs::rename(from, to) {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && wait <= 640 => {
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+                wait *= 2;
+            }
+            r => return r,
+        }
     }
 }
 
@@ -946,9 +981,24 @@ impl Drop for OutputFile {
 /// publica al confirmar ([`OutputFile::commit`], que sin `overwrite` tampoco sustituye un destino
 /// creado entretanto) y se borra si no se confirma.
 pub fn create_output(src: &Source, out: &Path, overwrite: bool) -> Result<OutputFile> {
+    check_output_path(src, out)?;
+    open_output(out, overwrite)
+}
+
+/// [`create_output`] con la salida ya comprobada contra los ficheros protegidos.
+pub(crate) fn create_output_against(
+    protected: &[&Path],
+    out: &Path,
+    overwrite: bool,
+) -> Result<OutputFile> {
+    check_output_against(protected, out)?;
+    open_output(out, overwrite)
+}
+
+/// Temporal de una salida ya comprobada (ver [`create_output`]).
+fn open_output(out: &Path, overwrite: bool) -> Result<OutputFile> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    check_output_path(src, out)?;
     if !overwrite && out.exists() {
         return Err(ApiError::OutputExists(out.to_path_buf()));
     }
