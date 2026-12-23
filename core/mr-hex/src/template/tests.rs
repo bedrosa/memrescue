@@ -798,7 +798,7 @@ fn parser_fuzz_never_panics() {
     let mut r = rng(0x5EED_0001);
     let sources: Vec<&str> = BUILTINS.iter().map(|b| b.source).collect();
     let mut parsed = 0;
-    for it in 0..6000 {
+    for it in 0..6000u32 {
         let text: String = if it.is_multiple_of(3) {
             (0..(r() % 200))
                 .map(|_| TOKENS[(r() % TOKENS.len() as u64) as usize])
