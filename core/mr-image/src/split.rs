@@ -82,7 +82,13 @@ fn entry_exists(path: &Path) -> Result<bool> {
 /// - se pasa `x.001` pero existe `x.000` → `ExternalReference` (hay que empezar por `x.000`);
 /// - un segmento existe pero no es un fichero normal → `DevicePathRejected`;
 /// - hay más de [`MAX_SEGMENTS`] segmentos → `UnsupportedFeature`.
+///
+/// Un primer segmento `x.E01` (conjunto EWF, ver [`crate::ewf::naming`]) se lista con la
+/// convención de nombres de EWF: `x.E02`… `x.E99`, `x.EAA`…
 pub fn discover(first: &Path) -> Result<Vec<PathBuf>> {
+    if crate::ewf::naming::is_first_segment_name(first) {
+        return crate::ewf::naming::discover(first);
+    }
     check_lexical(&first.to_string_lossy())?;
     let name = first.file_name().and_then(|n| n.to_str()).ok_or_else(|| {
         unsupported(format!(

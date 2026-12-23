@@ -242,6 +242,15 @@ impl GrainCache {
         }
     }
 
+    /// Caché de como mucho `cache_bytes` (y al menos un elemento) de elementos de hasta
+    /// `item_bytes` bytes (lo usan también los trozos y las tablas de EWF).
+    pub(crate) fn with_capacity(cache_bytes: u64, item_bytes: u64) -> Self {
+        Self {
+            slots: (cache_bytes / item_bytes.max(1)).max(1) as usize,
+            state: Mutex::new(CacheState::default()),
+        }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, CacheState> {
         // Un pánico con el cerrojo tomado no deja la caché incoherente: cada operación es atómica.
         self.state.lock().unwrap_or_else(|p| p.into_inner())

@@ -1,10 +1,13 @@
 //! Apertura unificada de orígenes de imagen: admite la ruta, identifica el formato y devuelve el
 //! lector adecuado como `Arc<dyn BlockDevice>`.
 //!
-//! - RAW → [`mr_io::ImageFile`]; VHD → [`VhdImage`]; VHDX → [`VhdxImage`]; VMDK → [`VmdkImage`].
-//! - Las imágenes divididas solo se abren con [`open_split`] (petición explícita: la interfaz
-//!   muestra antes la lista de segmentos de [`crate::split::discover`]).
-//! - Los demás contenedores detectados (EWF, QCOW, VDI, DMG) se rechazan con
+//! - RAW → [`mr_io::ImageFile`]; VHD → [`VhdImage`]; VHDX → [`VhdxImage`]; VMDK → [`VmdkImage`];
+//!   EWF-E01 de un segmento → [`EwfImage`] (si el conjunto tiene más segmentos,
+//!   `IoError::ExternalReference` con el nombre del siguiente).
+//! - Las imágenes divididas y los conjuntos E01 de varios segmentos solo se abren con
+//!   [`open_split`] (petición explícita: la interfaz muestra antes la lista de segmentos de
+//!   [`crate::split::discover`]).
+//! - Los demás contenedores detectados (QCOW, VDI, DMG, EWF-L01 y Ex01) se rechazan con
 //!   `IoError::UnsupportedFormat`, salvo que el usuario fuerce la lectura como RAW.
 //! - Si se pide un tamaño de sector distinto del nativo del contenedor, se presenta a través de
 //!   [`Reblocked`] (mismos bytes, otra división en sectores).
@@ -16,6 +19,7 @@
 //!   [`external_hints`] lista lo que el contenedor dice de ellos sin abrir nada más.
 
 use crate::differencing::{self, Chain};
+use crate::ewf::EwfImage;
 use crate::external::{ApprovedFiles, ExternalHint};
 use crate::split::{discover, SplitImage};
 use crate::vhd::VhdImage;
@@ -164,6 +168,11 @@ pub fn open_image_with_parents(
             let (s, n) = (d.describe(), d.discarded_blocks());
             (Arc::new(d), s, n)
         }
+        ImageFormat::Ewf => {
+            let d = EwfImage::open(file, &canon, tolerant)?;
+            let (s, n) = (d.describe(), d.discarded_blocks());
+            (Arc::new(d), s, n)
+        }
         other => return Err(IoError::UnsupportedFormat(other)),
     };
     let native = device.sector_size();
@@ -199,21 +208,44 @@ pub fn external_hints(path: &Path) -> Result<Vec<ExternalHint>> {
 
 /// Abre una imagen dividida (`x.001`, `x.002`…) a partir de su primer segmento. El contenido se
 /// trata como RAW concatenado; si el primer segmento parece un contenedor se rechaza salvo que se
-/// fuerce RAW.
+/// fuerce RAW. Un conjunto EWF-E01 (`x.E01`, `x.E02`…) se abre como tal (segmentos comprobados,
+/// modo tolerante con `opts.tolerant`).
 pub fn open_split(first: &Path, opts: OpenOptions) -> Result<OpenedImage> {
     let ss = non_zero(opts.sector_size, DEFAULT_RAW_SECTOR_SIZE);
     validate_sector_size(ss)?;
     let paths = discover(first)?;
-    let img = SplitImage::open(&paths, ss)?;
     let detected = {
         let canon = admit(&paths[0])?;
         let f = open_regular_file(&canon)?;
         let len = f.metadata()?.len();
         probe_file(&f, len)?
     };
+    if detected == ImageFormat::Ewf && !opts.force_raw {
+        if opts.sector_size != 0 {
+            validate_sector_size(opts.sector_size)?;
+        }
+        let canon: Vec<PathBuf> = paths.iter().map(|p| admit(p)).collect::<Result<_>>()?;
+        let img = EwfImage::open_set(&canon, opts.tolerant)?;
+        let (description, discarded) = (img.describe(), img.discarded_blocks());
+        let device: Arc<dyn BlockDevice> = Arc::new(img);
+        let native = device.sector_size();
+        let (device, description) = reblock(device, description, opts.sector_size)?;
+        return Ok(OpenedImage {
+            device,
+            format: ImageFormat::Ewf,
+            detected,
+            description,
+            path: canon[0].clone(),
+            segments: canon,
+            native_sector_size: native,
+            discarded_blocks: opts.tolerant.then_some(discarded),
+            external_files: Vec::new(),
+        });
+    }
     if detected != ImageFormat::Raw && !opts.force_raw {
         return Err(IoError::UnsupportedFormat(detected));
     }
+    let img = SplitImage::open(&paths, ss)?;
     let description = img.describe();
     let segments = img.segments().to_vec();
     Ok(OpenedImage {
