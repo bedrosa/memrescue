@@ -2,6 +2,7 @@
 //!
 //! Todas las operaciones son de solo lectura y solo aceptan ficheros de imagen.
 
+mod changes;
 mod ntfs_deleted;
 mod ntfs_files;
 mod partition_backup;
@@ -55,6 +56,7 @@ USO:
                         [--conflict rename|skip|skip-identical|overwrite [--confirm-overwrite]]
                         [--include-overwritten] [--include-reallocated-bytes] [--journal F]
                         [ORIGEN]
+  memrescue-cli changes ORDEN <imagen> --changes F [--allow-changes] [ORIGEN] (ver CAMBIOS)
   memrescue-cli sectors <imagen> --lba N [--count M] [--retries N] [--jump N] [--read-back]
                         [--bad-fill PATRÓN] [--skip-fill PATRÓN] [ORIGEN]
   memrescue-cli verify <imagen> [--retries N] [--jump N] [--read-back]
@@ -251,6 +253,18 @@ RECUPERACIÓN (recover):
   ámbito: «contenido» solo sin tramos no fiables, «escrito_con_relleno» si los hay.
   Código de salida 0 si todo es íntegro; 3 si algún fichero no lo es (parcial, sobrescrito,
   borrado sin procedencia verificable u omitido por su estado); 1 si hubo errores.
+
+CAMBIOS DIFERIDOS (changes; docs/formatos/cambios.md):
+  La imagen nunca se escribe: los cambios viven en el fichero F (se crea con el primer write).
+  Órdenes que solo leen: show [--json], read --lba N [--count M], diff [--json]
+  [--from-step A --to-step B]. Órdenes que modifican F o escriben un fichero (necesitan
+  --allow-changes, que desactiva el modo de solo lectura solo para esa orden; sin ella, código
+  2): write (--offset N | --lba N) (--hex BYTES | --data FICHERO) [--label T], undo y redo
+  [--steps N], point --name P, restore --name P, flatten [--label T], discard y
+  export -o SALIDA (imagen nueva: nunca sustituye un fichero ni escribe en el origen).
+  --spill-dir DIR    carpeta de trabajo si los cambios superan la memoria (64 MiB)
+  read y export: código 3 si algún sector no es fiable (relleno, también en sectores escritos
+  en parte sobre un sector ilegible).
 
 Formatos: RAW, VHD (fijo/dinámico), VHDX (fijo/dinámico), VMDK monolithicSparse,
 streamOptimized y con descriptor separado (--extent), e imágenes divididas.
@@ -1075,6 +1089,9 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
     let usage = |m: &str| (2u8, format!("{m}\n\n{USAGE}"));
     let mut it = args.into_iter();
     let cmd = it.next().ok_or_else(|| usage("falta el comando"))?;
+    if cmd == "changes" {
+        return changes::run(it.collect());
+    }
     let a = parse(it).map_err(|e| usage(&e))?;
     let one = |a: &Args| -> Result<String, (u8, String)> {
         match a.positional.as_slice() {
