@@ -29,6 +29,8 @@ pub struct MemStream {
 pub struct MemContent {
     files: HashMap<u64, Vec<(String, MemStream)>>,
     errors: HashMap<u64, SourceError>,
+    /// LBA del volumen donde empieza cada flujo situado con [`MemContent::place`].
+    places: HashMap<(u64, String), u64>,
     fill: [u8; 4],
 }
 
@@ -53,6 +55,12 @@ impl MemContent {
         v.sort_by(|a, b| a.0.cmp(&b.0));
     }
 
+    /// El flujo `name` del registro `record` está contiguo en disco desde la LBA del volumen
+    /// `lba` (sectores de 512 bytes): [`StreamReader::locate`] lo sitúa (extensiones del diario).
+    pub fn place(&mut self, record: u64, name: &str, lba: u64) {
+        self.places.insert((record, name.to_string()), lba);
+    }
+
     /// El registro falla al abrirse.
     pub fn fail(&mut self, record: u64, e: SourceError) {
         self.errors.insert(record, e);
@@ -64,11 +72,17 @@ struct Reader<'a> {
     record: u64,
     size: u64,
     fill: [u8; 4],
+    lba: Option<u64>,
 }
 
 impl StreamReader for Reader<'_> {
     fn size(&self) -> u64 {
         self.size
+    }
+
+    fn locate(&self, offset: u64) -> Option<(u64, u64)> {
+        let lba = self.lba.filter(|_| offset < self.size)?;
+        Some((lba + offset / 512, self.size - offset))
     }
 
     fn read(&self, offset: u64, len: usize) -> Result<StreamChunk, SourceError> {
@@ -182,6 +196,7 @@ impl ContentSource for MemContent {
             record: rec,
             size,
             fill: self.fill,
+            lba: self.places.get(&(rec, stream.to_string())).copied(),
         }))
     }
 

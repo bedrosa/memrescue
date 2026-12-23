@@ -27,6 +27,10 @@ pub struct RecoverArgs<'a> {
     pub include_overwritten: bool,
     pub include_reallocated_bytes: bool,
     pub journal: Option<PathBuf>,
+    /// Carpeta de los informes que se generan al terminar (#27).
+    pub report_dir: Option<PathBuf>,
+    pub report_overwrite: bool,
+    pub report_options: mr_api::mr_report::ReportOptions,
 }
 
 /// Política de conflictos de la CLI.
@@ -173,6 +177,15 @@ pub fn run(src: &Source, vol: NtfsVolume, a: &RecoverArgs<'_>) -> Result<(), (u8
             "Destino sin flujos con nombre: los flujos alternativos se escribieron como ficheros \
              hermanos «nombre%3Aflujo»."
         );
+    }
+    if let Some(dir) = &a.report_dir {
+        crate::report::emit_all(
+            &s.journal,
+            dir,
+            a.report_overwrite,
+            &a.report_options,
+            Some(src),
+        )?;
     }
     match s.status {
         RunStatus::Complete => {}

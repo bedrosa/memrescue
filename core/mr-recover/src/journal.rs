@@ -4,9 +4,16 @@
 //! informes TXT/CSV/HTML (#27) se derivan de él.
 //!
 //! El fichero se crea en exclusiva (nunca se sustituye uno existente) y nunca en el origen.
+//!
+//! Integridad (#27): el diario lleva la cuenta de sus líneas y el SHA-256 de todos los bytes
+//! escritos; la línea `fin` da los dos (`lineas` y `resumen_sha256`) para que un lector detecte una
+//! línea editada, quitada o añadida. Es una comprobación de integridad, no de autenticidad: quien
+//! edite el diario a propósito puede recalcular el resumen.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+
+use mr_common::{HashAlgorithm, MultiHasher};
 
 /// Versión del esquema del diario.
 pub const JOURNAL_VERSION: u64 = 1;
@@ -18,6 +25,8 @@ pub struct Journal {
     file: std::fs::File,
     path: PathBuf,
     lines: u64,
+    /// SHA-256 de los bytes escritos hasta ahora (líneas completas con su salto de línea).
+    digest: MultiHasher,
 }
 
 impl Journal {
@@ -34,6 +43,7 @@ impl Journal {
             file,
             path: path.to_path_buf(),
             lines: 0,
+            digest: MultiHasher::new(&[HashAlgorithm::Sha256]),
         })
     }
 
@@ -53,8 +63,20 @@ impl Journal {
         b.push(b'\n');
         self.file.write_all(&b)?;
         self.file.flush()?;
+        self.digest.update(&b);
         self.lines += 1;
         Ok(())
+    }
+
+    /// SHA-256 (hexadecimal en minúsculas) de todas las líneas escritas hasta ahora; el cálculo
+    /// vuelve a empezar después (se pide una vez, para la línea `fin`).
+    pub fn digest(&mut self) -> String {
+        let d = std::mem::replace(&mut self.digest, MultiHasher::new(&[HashAlgorithm::Sha256]));
+        d.finish()
+            .into_iter()
+            .next()
+            .map(|(_, h)| h)
+            .unwrap_or_default()
     }
 
     /// Sincroniza con el disco (al final y en la cancelación).
