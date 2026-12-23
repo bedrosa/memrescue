@@ -233,6 +233,12 @@ Cada FS: lector + escáner de fragmentos + reconstrucción (INV-04 por FS, una c
 - `mr-hex`: vistas, plantillas integradas y lenguaje propio de plantillas, navegación, búsqueda,
   `mr-changes` (deshacer, rollback, aplicar solo sobre imágenes).
 - INV-07 → script de manejo de E/S (IO-11).
+- `mr-hex` (#98, ADR-042, `formatos/plantillas-hex.md`): **núcleo hecho**. Lenguaje de plantillas propio
+  y acotado (errores con línea y columna) con diez plantillas integradas (MBR, EBR, GPT, arranques
+  NTFS/FAT/exFAT, registro FILE, nodo INDX, directorio FAT) contrastadas con `mr-part`, `mr-fs-ntfs` y los
+  corpus; búsqueda de texto ASCII/UTF-16, hexadecimal con comodines (sintaxis de las firmas RAW) y sectores
+  especiales con progreso, cancelación y memoria acotada; lo no fiable nunca se presenta como dato. `mr-api`
+  y CLI `hex-template`/`hex-search`. Pendiente: ABI, interfaz y edición (HX-05, sobre `mr-changes`).
 - Mapa de clusters y su informe.
 - **Paridad objetivo**: HX-01…HX-07, IO-11, SC-12.
 
