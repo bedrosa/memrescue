@@ -880,3 +880,25 @@ fn decode_fuzz_on_builtins_is_bounded() {
         }
     }
 }
+
+#[test]
+fn documented_example_parses_and_decodes() {
+    let doc = include_str!("../../../../docs/formatos/plantillas-hex.md");
+    let start = doc.find("### Ejemplo").unwrap();
+    let block = &doc[start..];
+    let code = block.split("```").nth(1).unwrap();
+    let t = Template::parse(code).unwrap();
+    assert_eq!(t.default_length(), Some(512));
+    let mut s = vec![0u8; 512];
+    s[0x1BE] = 0x80;
+    s[0x1BE + 4] = 0x07;
+    s[0x1BE + 8..0x1BE + 12].copy_from_slice(&2048u32.to_le_bytes());
+    s[0x1BE + 12..0x1BE + 16].copy_from_slice(&100u32.to_le_bytes());
+    s[510] = 0x55;
+    s[511] = 0xAA;
+    let d = t.decode(&s, &Validity::trusted());
+    assert!(d.complete && d.failed_checks() == 0, "{:?}", d.issues);
+    assert_eq!(d.u64("partitions[0].lba_start"), Some(2048));
+    assert_eq!(d.u64("usadas"), Some(1));
+    assert!(d.find("partitions[0].type").unwrap().display.contains("NTFS"));
+}

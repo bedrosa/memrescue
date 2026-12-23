@@ -1032,3 +1032,54 @@ modificación; los borrados íntegros dan su SHA-256 con estado `integro_no_veri
 sobrescritos se omiten por defecto y con la opción y los bytes reasignados reproducen
 `recovered_sha256`; los sectores ilegibles simulados quedan con relleno y su LBA en el diario. Código de
 salida de la CLI: 0 solo si todo es `integro`, 3 si algo no lo es, 1 con errores.
+
+## ADR-042 · Editor hexadecimal: lenguaje de plantillas propio y búsqueda que nunca interpreta relleno (Aceptada, 2026-12-23)
+
+**Contexto.** Issue #98: el núcleo del editor hexadecimal (HX-02 plantillas de estructura, HX-03
+búsqueda de cadenas y HX-06 sectores especiales de `PARIDAD_DMDE_PRO.md`) en un crate sin interfaz,
+`mr-hex`, con tareas en `mr-api` y comandos `hex-template` y `hex-search` en la CLI. Las plantillas
+pueden venir del usuario, así que el analizador recibe texto no fiable; y el origen puede tener
+sectores ilegibles cuyo relleno no debe presentarse como datos (ADR-021, `formatos/mapa-de-validez.md`).
+
+**Decisión** (detalle en `formatos/plantillas-hex.md`):
+1. **Lenguaje propio y declarativo** (ADR-001): `struct` con campos `nombre: tipo [cuenta]
+   modificadores`, `enum` y `flags`, `if`/`else`, `at`, `size`, `check`, `let`, matrices `[expr]`,
+   `[*]` y `[until expr]`, expresiones enteras con comprobación de desbordamiento y lecturas
+   `u8(o)`...`u64(o)` relativas a la estructura. No es un lenguaje de programación (sin bucles
+   generales, funciones de usuario ni efectos), no imita la sintaxis de ninguna otra herramienta y
+   todas las estructuras integradas salen de especificaciones públicas.
+2. **Límites explícitos** en análisis (1 MiB de texto, 32 niveles de bloques, 64 de expresiones,
+   1024 declaraciones, 100 000 sentencias) y en decodificación (16 MiB, 32 niveles de estructuras,
+   65 536 elementos por matriz, 200 000 nodos). Los errores son tipados, con código estable, línea y
+   columna; el analizador se prueba con entradas mutadas y aleatorias de semilla fija.
+3. **Relleno nunca como dato**: un campo con bytes no fiables no tiene valor; si su valor hace falta
+   para decidir la forma (cuenta, condición, posición), la decodificación se detiene con
+   `untrusted_dependency`. Las correcciones NTFS se aplican solo si todos los tramos fiables
+   coinciden; si no, se muestran los bytes tal cual con un aviso.
+4. **Errores de los datos frente a errores de la plantilla**: `check`/`expect` fallidos son avisos
+   y la decodificación sigue; salirse del tramo, depender de bytes no fiables o un elemento vacío en
+   una matriz abierta la detienen conservando lo decodificado.
+5. **Búsqueda en bloques de 1 MiB** con el lector tolerante, conservando `m - 1` bytes entre bloques
+   (coincidencias que cruzan el límite, memoria acotada), todas las coincidencias aunque se solapen,
+   descarte y recuento de las que tocan bytes no fiables, progreso en bytes y cancelación entre
+   bloques. Solo patrones de longitud fija.
+6. **Sintaxis hexadecimal de las firmas RAW** (`4B`, `??`, `HH/MM`, `[HH-HH]`, `{n}`, `"texto"`,
+   `i"texto"`) sin depender de ese crate; los saltos variables `{n,m}` se rechazan porque una
+   coincidencia del editor tiene longitud fija.
+7. **Sectores especiales con criterios estrictos** (firma más coherencia de la cabecera, CRC-32 en
+   GPT, matriz de secuencia en FILE e INDX) y no solo la firma: un sector dañado que conserva el
+   texto `NTFS` no se presenta como arranque. Los sectores a cero o con relleno se agrupan en tramos.
+8. **Sin variantes nuevas en `ApiError`** (la ABI las enumera): los errores de plantilla y de
+   argumentos son `InvalidArgument` con su posición y los de lectura, `Io`.
+
+**Alternativas descartadas.** Un lenguaje de propósito general incrustado (Lua, Rhai): más superficie
+para entradas no fiables y una dependencia más, cuando las estructuras de recuperación se describen
+bien de forma declarativa. Describir las estructuras en Rust: no permitiría plantillas del usuario.
+Buscar con el texto `NTFS`/`FAT` solo: falsos positivos en los arranques dañados del corpus.
+
+**Consecuencias.** Diez plantillas integradas (MBR, EBR, cabecera y entradas GPT, arranques NTFS,
+FAT y exFAT, registro FILE, nodo INDX y directorio FAT) comprobadas contra `mr_part` y `mr_fs_ntfs`
+con estructuras sintéticas y con los corpus de particiones y NTFS. La interfaz del editor (#99 o la
+que corresponda) solo tiene que mostrar el árbol y las coincidencias. Pendiente: patrones de longitud
+variable, búsqueda hacia atrás y plantillas de más sistemas de ficheros. El número de este ADR se
+puede ajustar al integrar las ramas en curso.
