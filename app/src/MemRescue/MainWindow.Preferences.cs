@@ -111,6 +111,8 @@ public partial class MainWindow
         // Rehace las vistas del origen seleccionado (propiedades, visor, particiones, volúmenes encontrados,
         // sistema de archivos y recuperación) con los textos del idioma nuevo.
         SourcesList_SelectionChanged(SourcesList, null!);
+        RelabelRecoverTree();
+        Commands.Relabel();
     }
 
     /// <summary>El visor pinta en código los colores de estado: se recompone con la paleta del tema nuevo.</summary>

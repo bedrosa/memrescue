@@ -421,6 +421,17 @@
                                         <Setter Property="AutomationProperties.Name" Value="{Binding AutomationName}" />
                                         <Setter Property="AutomationProperties.AutomationId" Value="{Binding AutomationId}" />
                                         <Setter Property="ToolTip" Value="{Binding AutomationName}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Status}" Value="Deleted">
+                                                <Setter Property="Foreground" Value="{DynamicResource StatusDeletedBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Status}" Value="Partial">
+                                                <Setter Property="Foreground" Value="{DynamicResource StatusPartialBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Status}" Value="Unavailable">
+                                                <Setter Property="Foreground" Value="{DynamicResource StatusUnavailableBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
                                     </Style>
                                 </ListView.ItemContainerStyle>
                                 <ListView.View>

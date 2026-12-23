@@ -36,13 +36,13 @@ public partial class MainWindow
         FsRecoverFolderButton.IsEnabled = s?.Ntfs is not null && !busy;
         if (s is null)
         {
-            RecoverVolumeText.Text = "Abra una imagen de disco y su sistema de archivos NTFS.";
+            RecoverVolumeText.Text = Loc.T("Recover_NoSource");
             RecoverTree.Items.Clear();
             return;
         }
         RecoverVolumeText.Text = s.Ntfs is { } v
-            ? $"Origen: {s.FileName} · NTFS «{v.Info.Label}». Marque los ficheros y carpetas que quiere recuperar."
-            : $"Origen: {s.FileName}. «Cargar árbol» abre su sistema de archivos NTFS.";
+            ? Loc.F("Recover_Source", s.FileName, v.Info.Label)
+            : Loc.F("Recover_SourceNoFs", s.FileName);
         if (RecoverTree.Tag != s.Vfs)
         {
             FillRecoverTree(s);
@@ -72,19 +72,19 @@ public partial class MainWindow
             {
                 using var task = s.Ntfs!.StartVirtualFileSystem();
                 var progress = new Progress<TaskProgress>(p =>
-                    RecoverTreeText.Text = $"Construyendo el árbol virtual… {p.Fraction:P0}");
+                    RecoverTreeText.Text = Loc.F("Recover_Building", p.Fraction));
                 if (await task.WaitAsync(progress) != EngineTaskState.Completed)
                 {
-                    RecoverTreeText.Text = "Construcción del árbol cancelada.";
+                    RecoverTreeText.Text = Loc.T("Recover_BuildCancelled");
                     return null;
                 }
                 s.Vfs = task.GetResult();
                 var i = s.Vfs.Info;
-                Log($"Árbol virtual de {s.FileName}: {i.Files:N0} ficheros, {i.Directories:N0} directorios, {i.Deleted:N0} borrados.");
+                Log(Loc.F("Log_VfsBuilt", s.FileName, i.Files, i.Directories, i.Deleted));
             }
             catch (EngineException ex)
             {
-                ShowError("No se pudo construir el árbol virtual", ex);
+                ShowError(Loc.T("Error_BuildVfs"), ex);
                 return null;
             }
         }
@@ -98,16 +98,62 @@ public partial class MainWindow
 
     private static string NodeLabel(VfsNode n, string name)
     {
-        var state = n.Kind == VfsNodeKind.File ? $" · {n.DataState.Code()}" : "";
-        var cat = n.Category == VfsCategory.Live ? "" : $" · {n.Category.Code()}";
-        var size = n.Kind == VfsNodeKind.File ? $" · {n.Size.ToString("N0", CultureInfo.CurrentCulture)} B" : "";
+        var state = n.Kind == VfsNodeKind.File ? " · " + n.DataState.Label() : "";
+        var cat = n.Category == VfsCategory.Live ? "" : " · " + n.Category.Label();
+        var size = n.Kind == VfsNodeKind.File ? Loc.F("Recover_NodeSize", n.Size) : "";
         return name + cat + state + size;
     }
+
+    /// <summary>Color de estado del nodo (mismas claves de tema que la leyenda y la lista de ficheros).</summary>
+    internal static string? NodeStatusBrushKey(VfsNode n) => n.Kind == VfsNodeKind.File
+        ? n.DataState switch
+        {
+            VfsDataState.Integro => "StatusIntactBrush",
+            VfsDataState.IntegroNoVerificable => "StatusUnverifiedBrush",
+            VfsDataState.Parcial => "StatusPartialBrush",
+            VfsDataState.Sobrescrito => "StatusOverwrittenBrush",
+            _ => "StatusUnavailableBrush",
+        }
+        : n.Category == VfsCategory.Live ? null : "StatusDeletedBrush";
+
+    /// <summary>Vuelve a escribir las etiquetas del árbol de recuperación en el idioma actual sin perder las marcas.</summary>
+    private void RelabelRecoverTree()
+    {
+        if (RecoverTree.Tag is not VirtualFileSystem vfs)
+        {
+            return;
+        }
+        var i = vfs.Info;
+        RecoverTreeText.Text = TreeSummary(i);
+        var pending = new Stack<ItemsControl>([RecoverTree]);
+        while (pending.Count > 0)
+        {
+            foreach (var item in pending.Pop().Items.OfType<TreeViewItem>())
+            {
+                if (item.Header is CheckBox { Tag: uint id } check)
+                {
+                    var n = vfs.GetNode(id);
+                    var name = id == VirtualFileSystem.Root ? "/" : vfs.DisplayNameOf(id);
+                    check.Content = NodeLabel(n, name);
+                    AutomationProperties.SetName(check, $"{(id == VirtualFileSystem.Root ? "/" : vfs.PathOf(id))}: {check.Content}");
+                }
+                pending.Push(item);
+            }
+        }
+    }
+
+    private static string TreeSummary(VfsInfo i) =>
+        Loc.F("Recover_TreeSummary", i.Files, i.ByDataState[VfsDataState.Integro], i.Directories, i.Deleted)
+        + (i.Partial ? Loc.T("Recover_TreeIncomplete") : "");
 
     private TreeViewItem RecoverItem(VirtualFileSystem vfs, VfsNode n)
     {
         var name = n.Id == VirtualFileSystem.Root ? "/" : vfs.DisplayNameOf(n.Id);
         var check = new CheckBox { Content = NodeLabel(n, name), Tag = n.Id };
+        if (NodeStatusBrushKey(n) is { } brush)
+        {
+            check.SetResourceReference(ForegroundProperty, brush);
+        }
         var id = n.Id.ToString(CultureInfo.InvariantCulture);
         AutomationProperties.SetAutomationId(check, "RecoverCheck" + id);
         AutomationProperties.SetName(check, $"{(n.Id == VirtualFileSystem.Root ? "/" : vfs.PathOf(n.Id))}: {NodeLabel(n, name)}");
@@ -134,8 +180,7 @@ public partial class MainWindow
             return;
         }
         var i = vfs.Info;
-        RecoverTreeText.Text = $"{i.Files:N0} ficheros ({i.ByDataState[VfsDataState.Integro]:N0} íntegros), " +
-            $"{i.Directories:N0} directorios, {i.Deleted:N0} borrados" + (i.Partial ? " · ÁRBOL INCOMPLETO" : "");
+        RecoverTreeText.Text = TreeSummary(i);
         var root = RecoverItem(vfs, vfs.GetNode(VirtualFileSystem.Root));
         RecoverTree.Items.Add(root);
         root.IsExpanded = true;
@@ -249,7 +294,7 @@ public partial class MainWindow
         // El cuadro se abre de forma asíncrona para no bloquear la pulsación (UI Automation).
         Dispatcher.BeginInvoke(() =>
         {
-            var dlg = new OpenFolderDialog { Title = "Carpeta de destino de la recuperación" };
+            var dlg = new OpenFolderDialog { Title = Loc.T("Recover_DestTitle") };
             if (dlg.ShowDialog(this) == true)
             {
                 RecoverDestBox.Text = dlg.FolderName;
@@ -311,13 +356,13 @@ public partial class MainWindow
         var nodes = CheckedRecoverNodes();
         if (nodes.Count == 0)
         {
-            RecoverSummaryText.Text = "Marque al menos un fichero o una carpeta del árbol.";
+            RecoverSummaryText.Text = Loc.T("Recover_NothingChecked");
             return null;
         }
         var dest = RecoverDestBox.Text.Trim();
         if (dest.Length == 0)
         {
-            RecoverSummaryText.Text = "Indique la carpeta de destino.";
+            RecoverSummaryText.Text = Loc.T("Recover_NoDestination");
             return null;
         }
         var policy = SelectedConflictPolicy;
@@ -325,9 +370,8 @@ public partial class MainWindow
         if (policy == RecoverConflictPolicy.Overwrite)
         {
             confirm = MessageBox.Show(this,
-                "Los ficheros que ya existan en el destino con el mismo nombre se SUSTITUIRÁN (de forma atómica). " +
-                "Los directorios existentes se reutilizan. ¿Continuar?",
-                "Sustituir ficheros existentes", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
+                Loc.T("Recover_OverwriteQuestion"),
+                Loc.T("Recover_OverwriteTitle"), MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
             if (!confirm)
             {
                 return null;
@@ -352,7 +396,7 @@ public partial class MainWindow
         }
         if (cats.Count == 0)
         {
-            RecoverSummaryText.Text = "Elija al menos una categoría.";
+            RecoverSummaryText.Text = Loc.T("Recover_NoCategory");
             return null;
         }
         var states = new List<VfsDataState> { VfsDataState.Integro, VfsDataState.IntegroNoVerificable, VfsDataState.Parcial };
@@ -380,15 +424,15 @@ public partial class MainWindow
         try
         {
             using var task = vfs.StartRecover(vol, nodes, dest, options);
-            Log($"Recuperación de {nodes.Count} elementos de {s.FileName} en {dest} (conflictos: {policy}).");
+            Log(Loc.F("Log_RecoverStart", nodes.Count, s.FileName, dest, policy));
             var cancelRequested = false;
             while (task.Status().State == EngineTaskState.Running)
             {
                 var p = task.Progress();
                 RecoverProgressBar.Value = p.BytesTotal == 0 ? 0 : (double)p.BytesDone / p.BytesTotal;
-                RecoverProgressText.Text = $"{p.FilesDone:N0} de {p.FilesTotal:N0} ficheros · {p.BytesDone:N0} de {p.BytesTotal:N0} bytes" +
-                    (p.UntrustedBytes > 0 ? $" · {p.UntrustedBytes:N0} NO FIABLES" : "") +
-                    (p.Errors > 0 ? $" · {p.Errors:N0} errores" : "");
+                RecoverProgressText.Text = Loc.F("Recover_Progress", p.FilesDone, p.FilesTotal, p.BytesDone, p.BytesTotal) +
+                    (p.UntrustedBytes > 0 ? Loc.F("Recover_Progress_Untrusted", p.UntrustedBytes) : "") +
+                    (p.Errors > 0 ? Loc.F("Recover_Progress_Errors", p.Errors) : "");
                 if (_recoverCts.IsCancellationRequested && !cancelRequested)
                 {
                     task.Cancel();
@@ -405,18 +449,18 @@ public partial class MainWindow
             }
             var r = task.GetReport();
             RecoverProgressBar.Value = 1;
-            RecoverProgressText.Text = $"{r.FilesWritten:N0} ficheros escritos de {r.FilesPlanned:N0}";
+            RecoverProgressText.Text = Loc.F("Recover_Written", r.FilesWritten, r.FilesPlanned);
             RecoverSummaryText.Text = RecoverSummary(r);
             RecoverJournalBox.Text = r.JournalPath;
             RecoverOpenJournalButton.IsEnabled = File.Exists(r.JournalPath);
             RecoverOpenDestinationButton.IsEnabled = Directory.Exists(r.Destination);
-            Log($"Recuperación terminada ({r.Status}): {RecoverSummary(r)} Diario: {r.JournalPath}");
+            Log(Loc.F("Log_RecoverDone", r.Status, RecoverSummary(r), r.JournalPath));
             return r;
         }
         catch (EngineException ex)
         {
-            RecoverSummaryText.Text = $"No se pudo recuperar: {ex.Message}";
-            ShowError("No se pudo recuperar", ex);
+            RecoverSummaryText.Text = Loc.F("Fs_RecoverFailed", ex.Message);
+            ShowError(Loc.T("Error_Recover"), ex);
             return null;
         }
         finally
@@ -432,18 +476,14 @@ public partial class MainWindow
     {
         var head = r.Status switch
         {
-            RecoverStatus.Cancelled => "CANCELADA: solo se conservan los ficheros terminados. ",
-            RecoverStatus.Failed => $"DETENIDA: {r.Reason}. ",
-            _ => r.AllIntact ? "Completa: todo lo escrito es íntegro. " : "Completa, con ficheros que NO son íntegros (ver el diario). ",
+            RecoverStatus.Cancelled => Loc.T("Recover_Head_Cancelled"),
+            RecoverStatus.Failed => Loc.F("Recover_Head_Failed", r.Reason),
+            _ => r.AllIntact ? Loc.T("Recover_Head_Intact") : Loc.T("Recover_Head_NotIntact"),
         };
         return head +
-            $"{r.FilesWritten:N0} ficheros escritos: {r.WrittenIntegro:N0} íntegros, " +
-            $"{r.WrittenIntegroNoVerificable:N0} borrados sin errores (procedencia no verificable), " +
-            $"{r.WrittenParcial:N0} parciales y {r.WrittenSobrescrito:N0} sobrescritos (con relleno; marcados con .mrbad). " +
-            $"{r.SkippedState:N0} omitidos por su estado, {r.SkippedConflict:N0} por conflicto, {r.SkippedIdentical:N0} idénticos ya presentes, " +
-            $"{r.Unsupported:N0} no soportados, {r.Errors:N0} errores. " +
-            $"{r.DirectoriesCreated:N0} carpetas creadas; {r.UntrustedBytes:N0} bytes no fiables" +
-            (r.LongPaths > 0 ? $"; {r.LongPaths:N0} rutas de más de 259 caracteres" : "") + ".";
+            Loc.F("Recover_Summary", r.FilesWritten, r.WrittenIntegro, r.WrittenIntegroNoVerificable, r.WrittenParcial, r.WrittenSobrescrito,
+                r.SkippedState, r.SkippedConflict, r.SkippedIdentical, r.Unsupported, r.Errors, r.DirectoriesCreated, r.UntrustedBytes) +
+            (r.LongPaths > 0 ? Loc.F("Recover_Summary_LongPaths", r.LongPaths) : "") + ".";
     }
 
     private void RecoverOpenJournal_Click(object sender, RoutedEventArgs e)
