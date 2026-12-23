@@ -117,6 +117,9 @@ def main() -> int:
     for i in range(40):
         put(f"/borrar/lote/f{i:02d}.dat", 300 + i, 3000)
     put("/ultimo borrado.bin", 18, 123_456)
+    # Sin esto el controlador borraría registros que nunca llegaron al disco con su tamaño y sus
+    # extensiones (se escriben al volcar el inodo).
+    os.sync()
     for p in ["/borrar/uno.bin", "/borrar/dos.txt", "/ultimo borrado.bin"] + [
         f"/borrar/lote/f{i:02d}.dat" for i in range(40)
     ]:
