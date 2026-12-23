@@ -1100,5 +1100,6 @@ reproducir el diario (más superficie y riesgo; queda para más adelante).
 como dato, memoria acotada, anomalías tipadas y fuzzing de nodos y volúmenes. En el corpus de Linux casi
 ningún fichero borrado conserva su registro (el controlador compacta los nodos al borrar), así que la
 búsqueda de borrados se valida sobre todo con volúmenes sintéticos y el corpus solo exige que lo que se
-encuentre y se dé por recuperable tenga su contenido. Quedan fuera el diario, LZVN/LZFSE, los atributos
+encuentre y se dé por recuperable con su tamaño tenga su contenido (en el corpus aparecen sobre todo copias
+viejas de 0 bytes en el espacio sin usar de las hojas, que se presentan como tales, con su origen). Quedan fuera el diario, LZVN/LZFSE, los atributos
 extendidos en general y la búsqueda de nodos fuera del catálogo.
