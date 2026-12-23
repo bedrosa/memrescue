@@ -1,0 +1,24 @@
+[package]
+name = "mr-fs-iso"
+description = "Lector ISO9660 de MemRescue: descriptores, tabla de rutas, Joliet, Rock Ridge, El Torito y sesiones (solo lectura, tolerante a daños)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+mr-common.workspace = true
+mr-io.workspace = true
+mr-part.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true
+hex.workspace = true
+
+[features]
+# Generador de imágenes ISO9660 sintéticas (`testiso`) para las pruebas de otros crates.
+test-support = []
+
+[lints]
+workspace = true
