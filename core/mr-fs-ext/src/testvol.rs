@@ -104,6 +104,8 @@ struct Ino {
     blocks512: u64,
     data: Vec<Option<u64>>,
     meta: Vec<u64>,
+    /// Resto de los datos en línea (atributo `system.data` del área extendida).
+    inline_tail: Option<Vec<u8>>,
 }
 
 impl Default for Ino {
@@ -118,6 +120,7 @@ impl Default for Ino {
             blocks512: 0,
             data: Vec::new(),
             meta: Vec::new(),
+            inline_tail: None,
         }
     }
 }
@@ -134,6 +137,7 @@ pub struct Builder {
     dirs: HashMap<u32, DirData>,
     next_ino: u32,
     gdt_blocks: u64,
+    inline_used: bool,
 }
 
 fn dirent_len(name_len: usize) -> usize {
@@ -189,6 +193,7 @@ impl Builder {
             dirs: HashMap::new(),
             next_ino: 11,
             gdt_blocks,
+            inline_used: false,
         };
         for blk in 0..fdb {
             b.used[blk as usize] = true;
@@ -527,6 +532,28 @@ impl Builder {
         self.create(parent, name, data, &[], true)
     }
 
+    /// Fichero con los datos en línea (`inline_data`): 60 bytes en `i_block` y el resto en el
+    /// atributo `system.data` del inodo (necesita inodos de más de 128 bytes).
+    pub fn inline_file(&mut self, parent: u32, name: &str, data: &[u8]) -> u32 {
+        let room = usize::from(self.o.inode_size).saturating_sub(128 + 32 + 4 + 20 + 4);
+        assert!(data.len() <= 60 + room);
+        self.inline_used = true;
+        let ino = self.alloc_ino();
+        let mut i = Ino {
+            mode: 0o100644,
+            size: data.len() as u64,
+            links: 1,
+            flags: 0x1000_0000,
+            inline_tail: Some(data.get(60..).unwrap_or(&[]).to_vec()),
+            ..Ino::default()
+        };
+        let head = data.len().min(60);
+        i.iblock[..head].copy_from_slice(&data[..head]);
+        self.inodes.insert(ino, i);
+        self.add_entry(parent, name.as_bytes(), ino, 1);
+        ino
+    }
+
     /// Enlace simbólico rápido (destino de menos de 60 bytes).
     pub fn symlink(&mut self, parent: u32, name: &str, target: &str) -> u32 {
         assert!(target.len() < 60);
@@ -813,6 +840,9 @@ impl Builder {
         if o.needs_recovery {
             inc |= 0x4;
         }
+        if self.inline_used {
+            inc |= 0x8000;
+        }
         let mut ro = 0x1u32 | 0x2;
         if o.metadata_csum {
             ro |= 0x400;
@@ -869,6 +899,18 @@ impl Builder {
             p16(&mut b, 0x80, 32);
             p32(&mut b, 0x88, 123 << 2);
             p32(&mut b, 0x90, t - 10);
+            if let Some(tail) = &i.inline_tail {
+                // Cabecera, una entrada `system.data` (índice 7, nombre «data») y el valor al final.
+                let base = 128 + 32 + 4;
+                p32(&mut b, base - 4, 0xEA02_0000);
+                let voff = (isz - base - tail.len()) / 4 * 4;
+                b[base] = 4;
+                b[base + 1] = 7;
+                p16(&mut b, base + 2, voff as u16);
+                p32(&mut b, base + 8, tail.len() as u32);
+                b[base + 16..base + 20].copy_from_slice(b"data");
+                b[base + voff..base + voff + tail.len()].copy_from_slice(tail);
+            }
         }
         if self.o.metadata_csum {
             let mut c = crc32c_raw(sb.csum_seed, &n.to_le_bytes());

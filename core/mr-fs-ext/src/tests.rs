@@ -209,10 +209,25 @@ fn ext4_checksums_extent_trees_htree_and_journal() {
         );
     }
     b.delete(many, "fichero número 7.txt", false);
+    b.inline_file(root, "corto.txt", &content(40, 30));
+    b.inline_file(root, "en línea.txt", &content(41, 100));
+    b.inline_file(root, "borrado en línea.txt", &content(42, 90));
+    b.delete(root, "borrado en línea.txt", false);
     let vol = open(b.finish());
     let i = vol.info();
     assert!(i.anomalies.is_empty(), "{:?}", i.anomalies);
     assert_eq!(i.sb.kind(), "ext4");
+    assert!(i.sb.feature_names().iter().any(|f| f == "inline_data"));
+    for (name, seed, len) in [("corto.txt", 40, 30), ("en línea.txt", 41, 100)] {
+        let e = entry(&vol, ROOT_INO, name, false);
+        let l = vol.entry_layout(&e).unwrap();
+        assert!(l.is_complete(), "{name}: {:?}", l.issues);
+        assert_eq!(read_all(&vol, &l).0, content(seed, len), "{name}");
+    }
+    let e = entry(&vol, ROOT_INO, "borrado en línea.txt", true);
+    let l = vol.entry_layout(&e).unwrap();
+    assert_eq!(l.recoverability, Some(Recoverability::Full));
+    assert_eq!(read_all(&vol, &l).0, content(42, 90));
     assert_eq!(i.sb.checksum_ok, Some(true));
     assert!(vol
         .groups()

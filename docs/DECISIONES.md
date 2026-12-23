@@ -1032,3 +1032,73 @@ modificación; los borrados íntegros dan su SHA-256 con estado `integro_no_veri
 sobrescritos se omiten por defecto y con la opción y los bytes reasignados reproducen
 `recovered_sha256`; los sectores ilegibles simulados quedan con relleno y su LBA en el diario. Código de
 salida de la CLI: 0 solo si todo es `integro`, 3 si algo no lo es, 1 con errores.
+
+---
+
+## ADR-036 · Lector Ext2/3/4: superbloque estricto por defecto, descriptores de la copia, inodos borrados y estados por tramo (Aceptada, 2026-12-23)
+
+**Contexto.** Issue #92 (FS-09, M8): lectura de volúmenes Ext2, Ext3 y Ext4 con ficheros e inodos
+borrados. Hay que decidir cuánto se tolera en el superbloque, qué se hace con un superbloque o un
+descriptor de grupo dañado, cómo se interpreta un inodo borrado cuyo mapa puede haberse borrado o
+reutilizado, qué hacer con el diario y cómo se presentan nombres que no son UTF-8. Investigación con
+fuentes públicas en `investigacion/dmde-fase2/INV-04-ext.md`; detalle en `formatos/ext.md`.
+
+**Decisión.**
+1. **Crate `mr-fs-ext`** en la capa de sistemas de archivos, sobre `mr-io` y `mr-part` (toda lectura por
+   `read_trusted`, escala `Severity` de ADR-022, relleno `BAD!` de ADR-019), sin cambios en
+   `mr-common` ni abstracción común con FAT y exFAT mientras se desarrollan en paralelo.
+2. **Superbloque estricto por defecto y tolerante por petición** (como ADR-020 y ADR-034): lo que hace
+   falta para una geometría interpretable (firma, tamaños de bloque y de inodo, bloques e inodos por
+   grupo, número de grupos acotado, tamaño de descriptor) se exige siempre; revisión desconocida,
+   número de inodos incoherente, primer bloque de datos inesperado, funciones incompatibles
+   desconocidas o no soportadas (compresión, `dirdata`) y suma `metadata_csum` incorrecta solo en modo
+   estricto. Estado no limpio, errores registrados, huérfanos pendientes, cifrado, `casefold` y MMP
+   son siempre anomalías informativas: el lector nunca escribe ni repara.
+3. **Copia del superbloque**: sin principal utilizable se prueba la copia del grupo 1 para cada tamaño
+   de bloque posible y solo se acepta si se sitúa a sí misma (`s_block_group_nr` = 1 y bloques por
+   grupo = 8 × tamaño de bloque); se informa. Con principal válido, la copia se compara campo a campo
+   (estado `matches`, `differs`, `invalid`, `unreadable`).
+4. **Descriptores de grupo**: si el principal es ilegible o su suma (`metadata_csum` o `gdt_csum`) no
+   cuadra, se toma el de la copia de un grupo con superbloque de reserva; un grupo sin descriptor válido
+   queda inutilizable (sus inodos no se leen) en vez de suponer su tabla de inodos. Las marcas
+   `INODE_UNINIT`, `BLOCK_UNINIT` e `itable_unused` solo se creen con suma correcta y desde el
+   principal.
+5. **Mapas de bloques sin adivinar**: extents (con suma de los bloques del árbol, profundidad ≤ 5 y
+   orden comprobado) y punteros directos e indirectos; un bloque del árbol ilegible, fuera del origen o
+   reutilizado corta esa rama y el tramo queda `unmapped` (patrón). Los huecos de un fichero vivo son
+   `sparse` (ceros fiables) y los extents no escritos `unwritten` (ceros fiables).
+6. **Borrados**: se listan las entradas borradas del hueco de cada entrada de directorio y los inodos
+   libres con modo y `dtime` (o sin enlaces) de las tablas de inodos. Un borrado se interpreta con su
+   inodo solo si este sigue libre y es del mismo tipo (`reused` en otro caso) y su mapa se lee con los
+   mismos límites que el de un vivo; los bloques que hoy están asignados a otro fichero son
+   `possibly_overwritten` (patrón al copiar salvo petición, como ADR-029) y los de asignación
+   desconocida también. Recuperabilidad `full` (todos los bloques libres), `partial`, `none` (mapa
+   borrado, como hace el núcleo en ext4/ext3, o todo reutilizado) y `unknown`; un borrado nunca es
+   íntegro verificado. No se reconstruyen mapas borrados a partir del diario ni por contenido (queda
+   para el escáner de firmas).
+7. **Diario**: se lee y valida el superbloque jbd2 interno (o se informa del externo) y se avisa si hay
+   transacciones pendientes; **no** se reproduce: el estado presentado es el del disco, y la anomalía
+   `journal_pending` lo deja claro.
+8. **Nombres**: los nombres Ext son bytes. Se presentan como UTF-8 cuando lo son; los bytes no válidos
+   se conservan sin pérdida como unidades `0xDC00 + byte` (como el «surrogateescape» de Python) en
+   `name_units` y como `U+FFFD` en el nombre visible; el nombre crudo se mantiene en la entrada.
+9. **API sin tocar la ABI**: errores `ExtApiError` convertibles a `ApiError` en las tareas; extracción
+   solo en una carpeta validada (`prepare_root`, `ApiSink`, `create_output`), sin enlaces simbólicos ni
+   ficheros especiales, con los inodos borrados sin nombre en `[Inodos borrados sin nombre]/inodo_N`
+   cuando se piden.
+10. **Corpus** generado con `mke2fs -d`, `e2fsck -fD` y `debugfs` (sin montar ni privilegios) en un
+    ejecutor Ubuntu desechable (workflow `ext-corpus.yml`), con The Sleuth Kit y `debugfs lsdel` como
+    lectores independientes y el lector y la CLI comparados en el mismo job.
+
+**Alternativas.** Aceptar siempre superbloques no conformes (un bloque cualquiera con la firma 0xEF53
+se tomaría por Ext); suponer la tabla de inodos de un grupo con descriptor dañado a partir de la
+geometría (con `flex_bg` está en otro sitio y se leerían inodos ajenos); reproducir el diario en memoria
+(cambia lo que se presenta sin que el usuario lo pida y no está en el alcance); reconstruir los extents
+borrados del ext4 a partir de copias en el diario (heurístico, pendiente de un issue propio); tratar
+los nombres como Latin-1 (se perdería la distinción entre bytes y caracteres).
+
+**Consecuencias.** Las imágenes del corpus coinciden con TSK en rutas, tipos, tamaños y SHA-256 de los
+vivos y en las rutas de los borrados, los borrados limpios se recuperan con su contenido original y
+los inodos de `lsdel` están en el examen. Quedan para issues posteriores: integración en
+`mr-vfs`/`mr-recover`, FFI e interfaz, reproducción del diario, reconstrucción de extents borrados,
+`inline_data` en el corpus, `casefold`, cifrado y `bigalloc` más allá de la lectura de su geometría.
