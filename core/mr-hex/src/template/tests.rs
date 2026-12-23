@@ -900,5 +900,9 @@ fn documented_example_parses_and_decodes() {
     assert!(d.complete && d.failed_checks() == 0, "{:?}", d.issues);
     assert_eq!(d.u64("partitions[0].lba_start"), Some(2048));
     assert_eq!(d.u64("usadas"), Some(1));
-    assert!(d.find("partitions[0].type").unwrap().display.contains("NTFS"));
+    assert!(d
+        .find("partitions[0].type")
+        .unwrap()
+        .display
+        .contains("NTFS"));
 }
