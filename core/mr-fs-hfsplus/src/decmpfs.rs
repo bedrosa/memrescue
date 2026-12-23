@@ -282,7 +282,10 @@ fn trusted(
     retries: u32,
 ) -> Result<Result<Vec<u8>, String>, HfsError> {
     if off.checked_add(len as u64).is_none_or(|e| e > r.size) {
-        return Ok(Err(format!("{len} B en {off} fuera del fork de {} B", r.size)));
+        return Ok(Err(format!(
+            "{len} B en {off} fuera del fork de {} B",
+            r.size
+        )));
     }
     let c = read_layout(dev, base, r, off, len, DEFAULT_FILL, retries)?;
     if !c.all_trustworthy() {
@@ -382,7 +385,10 @@ pub(crate) fn read_compressed(
         }
         match inflate(&c.data, BLOCK as usize) {
             Some(d) if d.len() as u64 == bend - bstart => {
-                b.bytes(&d[(pos - bstart) as usize..(to - bstart) as usize], RangeState::Data);
+                b.bytes(
+                    &d[(pos - bstart) as usize..(to - bstart) as usize],
+                    RangeState::Data,
+                );
             }
             _ => b.pattern(to - pos, RangeState::Undecodable, None),
         }
@@ -413,7 +419,10 @@ mod tests {
         v[3] = 0x10;
         v[15] = 3;
         v.extend_from_slice(b"abc");
-        assert_eq!(parse_attr_value(&v), Some(AttrValue::Inline(b"abc".to_vec())));
+        assert_eq!(
+            parse_attr_value(&v),
+            Some(AttrValue::Inline(b"abc".to_vec()))
+        );
         v[15] = 200;
         assert_eq!(parse_attr_value(&v), None);
         assert_eq!(parse_attr_value(&[0, 0, 0, 0x30]), Some(AttrValue::Extents));

@@ -120,9 +120,13 @@ impl BsdInfo {
 pub enum LinkKind {
     None,
     /// Enlace duro de fichero al nodo indirecto `iNode<inode>`.
-    Hard { inode: u32 },
+    Hard {
+        inode: u32,
+    },
     /// Enlace duro de directorio a `dir_<inode>`.
-    Directory { inode: u32 },
+    Directory {
+        inode: u32,
+    },
     /// Enlace simbólico (el destino es el contenido del fork de datos).
     Symbolic,
 }
@@ -373,7 +377,8 @@ impl Plausibility {
         let cap = u64::from(f.total_blocks) * u64::from(self.block_size);
         sum <= u64::from(f.total_blocks)
             && f.logical_size <= cap
-            && (f.total_blocks == 0 || f.logical_size > cap.saturating_sub(u64::from(self.block_size) * 64))
+            && (f.total_blocks == 0
+                || f.logical_size > cap.saturating_sub(u64::from(self.block_size) * 64))
     }
 
     /// `true` si el registro tallado parece un registro real.
@@ -393,7 +398,12 @@ impl Plausibility {
 
 /// Busca registros de carpeta y fichero en `data[from..to]` (alineados a 2 bytes) sin tabla de
 /// desplazamientos. Devuelve `(desplazamiento, entrada)`.
-pub(crate) fn carve(data: &[u8], from: usize, to: usize, p: &Plausibility) -> Vec<(usize, CatalogEntry)> {
+pub(crate) fn carve(
+    data: &[u8],
+    from: usize,
+    to: usize,
+    p: &Plausibility,
+) -> Vec<(usize, CatalogEntry)> {
     let mut out = Vec::new();
     let to = to.min(data.len());
     let mut at = from + (from & 1);
@@ -470,14 +480,20 @@ mod tests {
         v[48..52].copy_from_slice(b"hlnk");
         v[52..56].copy_from_slice(b"hfs+");
         v[44..48].copy_from_slice(&77u32.to_be_bytes());
-        assert_eq!(parse_entry(&ck, &v).unwrap().link, LinkKind::Hard { inode: 77 });
+        assert_eq!(
+            parse_entry(&ck, &v).unwrap().link,
+            LinkKind::Hard { inode: 77 }
+        );
         let mut t = vec![0u8; 12];
         t[0..2].copy_from_slice(&3u16.to_be_bytes());
         t[4..8].copy_from_slice(&2u32.to_be_bytes());
         t[8..10].copy_from_slice(&1u16.to_be_bytes());
         t[10..12].copy_from_slice(&0x41u16.to_be_bytes());
         let th = parse_thread(&t).unwrap();
-        assert_eq!((th.kind, th.parent_id, th.name), (EntryKind::Folder, 2, vec![0x41]));
+        assert_eq!(
+            (th.kind, th.parent_id, th.name),
+            (EntryKind::Folder, 2, vec![0x41])
+        );
         assert!(parse_thread(&t[..11]).is_none());
         assert_eq!(private_data_name().len(), 21);
     }

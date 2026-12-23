@@ -130,7 +130,7 @@ mod tests {
 
     #[test]
     fn matching_and_display() {
-        let stored = u("Ni\u{303}o.TXT");
+        let stored = u("Nin\u{303}o.TXT");
         assert!(names_match(&stored, &u("Niño.TXT"), true));
         assert!(names_match(&stored, &u("niño.txt"), false));
         assert!(!names_match(&stored, &u("niño.txt"), true));

@@ -9,8 +9,9 @@
 //! **Recorridos acotados**: el descenso tiene como mucho [`MAX_TREE_DEPTH`] niveles, exige alturas
 //! decrecientes y no repite nodos; la cadena de hojas se sigue con un conjunto de visitados (un
 //! bucle se detecta y se informa) y como mucho `totalNodes` pasos. Si el descenso falla, se recorre
-//! la cadena desde la primera hoja (más lento, mismo resultado). Ningún nodo dañado detiene el
-//! programa: se informa como [`TreeIssue`].
+//! la cadena desde la primera hoja (más lento, mismo resultado); si la cadena se rompe (nodo
+//! ilegible o dañado, bucle), se miran las demás hojas en uso según el mapa de nodos. Ningún nodo
+//! dañado detiene el programa: se informa como [`TreeIssue`].
 //!
 //! El lector solo compara las partes **numéricas** de las claves (padre, identificador, tipo de
 //! fork, bloque inicial). Los nombres no intervienen en el recorrido (ver `unicode.rs`).
@@ -130,14 +131,29 @@ impl Node {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NodeError {
     /// Algún sector del nodo es ilegible, está fuera del origen o del fork.
-    Unreadable { node: u32, lbas: Vec<u64> },
-    Unmapped { node: u32 },
+    Unreadable {
+        node: u32,
+        lbas: Vec<u64>,
+    },
+    Unmapped {
+        node: u32,
+    },
     /// Número de nodo fuera del árbol.
-    OutOfTree { node: u32 },
-    Kind { node: u32, kind: i8 },
+    OutOfTree {
+        node: u32,
+    },
+    Kind {
+        node: u32,
+        kind: i8,
+    },
     /// La tabla de desplazamientos no cabe o no es coherente.
-    Offsets { node: u32 },
-    Height { node: u32, height: u8 },
+    Offsets {
+        node: u32,
+    },
+    Height {
+        node: u32,
+        height: u8,
+    },
 }
 
 impl NodeError {
@@ -278,10 +294,15 @@ impl BTreeHeader {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TreeError {
     HeaderNode(NodeError),
-    NotHeader { kind: NodeKind },
+    NotHeader {
+        kind: NodeKind,
+    },
     NodeSize(u16),
     Depth(u16),
-    Root { root: u32, total: u32 },
+    Root {
+        root: u32,
+        total: u32,
+    },
     Empty,
     /// Nota que el modo estricto no acepta.
     Strict(TreeNote),
@@ -323,12 +344,18 @@ impl fmt::Display for TreeError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TreeNote {
     /// El fork no tiene sitio para `totalNodes` nodos: se recorta.
-    NodesBeyondFork { total: u32, fit: u32 },
+    NodesBeyondFork {
+        total: u32,
+        fit: u32,
+    },
     SmallCatalogNodes(u16),
     MissingBigKeys,
     MissingVariableKeys,
     MaxKeyLength(u16),
-    FreeNodes { free: u32, total: u32 },
+    FreeNodes {
+        free: u32,
+        total: u32,
+    },
     LeafPointers,
 }
 
@@ -404,7 +431,10 @@ impl fmt::Display for TreeIssue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             TreeIssue::DescentFailed(e) => {
-                write!(f, "descenso interrumpido ({e}): se recorrió la cadena de hojas")
+                write!(
+                    f,
+                    "descenso interrumpido ({e}): se recorrió la cadena de hojas"
+                )
             }
             TreeIssue::DescentLoop { node } => {
                 write!(f, "el índice vuelve al nodo {node} o su altura no baja")
@@ -416,7 +446,10 @@ impl fmt::Display for TreeIssue {
                 write!(f, "la cadena de hojas se corta: {e}")
             }
             TreeIssue::ChainNotLeaf { node } => {
-                write!(f, "la cadena de hojas llega al nodo {node}, que no es una hoja")
+                write!(
+                    f,
+                    "la cadena de hojas llega al nodo {node}, que no es una hoja"
+                )
             }
             TreeIssue::BadRecord { node, record } => {
                 write!(f, "registro {record} del nodo {node} con la clave dañada")
@@ -424,6 +457,9 @@ impl fmt::Display for TreeIssue {
         }
     }
 }
+
+/// Visitante de registros hoja: nodo, clave (con su longitud) y valor; `false` para parar.
+pub type RecordVisitor<'a> = dyn FnMut(&Node, &[u8], &[u8]) -> bool + 'a;
 
 /// Árbol abierto.
 pub struct BTree {
@@ -496,7 +532,9 @@ impl BTree {
             cache: Mutex::new(HashMap::new()),
         };
         tree.nodes = 1;
-        let node0 = tree.read_node(0).map_err(|e| err(TreeError::HeaderNode(e)))?;
+        let node0 = tree
+            .read_node(0)
+            .map_err(|e| err(TreeError::HeaderNode(e)))?;
         if node0.desc.kind != NodeKind::Header || node0.records() < 1 || node0.record(0).len() < 106
         {
             return Err(err(TreeError::NotHeader {
@@ -640,7 +678,7 @@ impl BTree {
     pub fn scan(
         &self,
         cmp: &dyn Fn(&[u8]) -> Option<Ordering>,
-        f: &mut dyn FnMut(&Node, &[u8], &[u8]) -> bool,
+        f: &mut RecordVisitor<'_>,
     ) -> Vec<TreeIssue> {
         let mut issues = Vec::new();
         if self.header.depth == 0 || self.nodes <= 1 {
@@ -709,7 +747,7 @@ impl BTree {
         &self,
         start: u32,
         cmp: &dyn Fn(&[u8]) -> Option<Ordering>,
-        f: &mut dyn FnMut(&Node, &[u8], &[u8]) -> bool,
+        f: &mut RecordVisitor<'_>,
         issues: &mut Vec<TreeIssue>,
     ) {
         let mut n = start;
@@ -717,17 +755,20 @@ impl BTree {
         loop {
             if !seen.insert(n) {
                 issues.push(TreeIssue::ChainLoop { node: n });
+                self.rescue(&seen, cmp, f);
                 return;
             }
             let node = match self.read_node(n) {
                 Ok(x) => x,
                 Err(e) => {
                     issues.push(TreeIssue::ChainBroken(e));
+                    self.rescue(&seen, cmp, f);
                     return;
                 }
             };
             if node.desc.kind != NodeKind::Leaf {
                 issues.push(TreeIssue::ChainNotLeaf { node: n });
+                self.rescue(&seen, cmp, f);
                 return;
             }
             for i in 0..node.records() {
@@ -756,6 +797,37 @@ impl BTree {
                 return;
             }
             n = node.desc.f_link;
+        }
+    }
+
+    /// Tras romperse la cadena de hojas: recorre todas las hojas **en uso** según el mapa de
+    /// nodos que no se hayan visitado y entrega sus registros iguales (sin orden garantizado).
+    /// Los nodos libres no se miran (sus registros son viejos) y un nodo con el bit ilegible
+    /// tampoco.
+    fn rescue(
+        &self,
+        seen: &HashSet<u32>,
+        cmp: &dyn Fn(&[u8]) -> Option<Ordering>,
+        f: &mut RecordVisitor<'_>,
+    ) {
+        let (map, _) = self.node_map();
+        for n in 1..self.nodes {
+            if seen.contains(&n) || map.get(n as usize).copied().flatten() != Some(true) {
+                continue;
+            }
+            let Ok(node) = self.read_node(n) else {
+                continue;
+            };
+            if node.desc.kind != NodeKind::Leaf {
+                continue;
+            }
+            for i in 0..node.records() {
+                if let Some((key, value)) = self.split(&node, i) {
+                    if cmp(key) == Some(Ordering::Equal) && !f(&node, key, value) {
+                        return;
+                    }
+                }
+            }
         }
     }
 

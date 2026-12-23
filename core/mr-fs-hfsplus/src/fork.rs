@@ -491,7 +491,8 @@ pub(crate) fn layout_deleted(
     if acc.blocks < needed {
         let gap = needed - acc.blocks;
         if fork.total_blocks > 8 && u64::from(fork.total_blocks) > fork.record_blocks() {
-            l.issues.push(ForkIssue::DeletedOverflowLost { blocks: gap });
+            l.issues
+                .push(ForkIssue::DeletedOverflowLost { blocks: gap });
         } else {
             l.issues.push(ForkIssue::ExtentsShort {
                 blocks: acc.blocks,
@@ -504,7 +505,8 @@ pub(crate) fn layout_deleted(
         l.issues.push(ForkIssue::Allocated { blocks: used });
     }
     if unknown > 0 {
-        l.issues.push(ForkIssue::AllocationUnknown { blocks: unknown });
+        l.issues
+            .push(ForkIssue::AllocationUnknown { blocks: unknown });
     }
     l.recoverability = Some(if needed == 0 {
         Recoverability::Full
@@ -711,7 +713,11 @@ pub(crate) fn read_disk(
         let z2 = z.min(span.inside);
         if z2 > a {
             let count = (z2 - a).div_ceil(ss as usize) as u64;
-            b.pattern((z2 - a) as u64, RangeState::Unreadable, Some((lba, count.max(1))));
+            b.pattern(
+                (z2 - a) as u64,
+                RangeState::Unreadable,
+                Some((lba, count.max(1))),
+            );
         }
         pos = pos.max(z2);
     }
@@ -862,7 +868,16 @@ mod tests {
         assert!(l.is_complete());
         assert_eq!(l.extents.iter().map(Extent::blocks).sum::<u64>(), 10);
         let l = layout_live(ForkKind::Data, &f, None, 512, 100);
-        assert_eq!(l.issues, vec![ForkIssue::OverflowUnavailable, ForkIssue::ExtentsShort { blocks: 8, needed: 10 }]);
+        assert_eq!(
+            l.issues,
+            vec![
+                ForkIssue::OverflowUnavailable,
+                ForkIssue::ExtentsShort {
+                    blocks: 8,
+                    needed: 10
+                }
+            ]
+        );
         assert_eq!(l.extents.last(), Some(&Extent::Unmapped { blocks: 2 }));
         // Registro que no empieza donde debe.
         let bad = [(7u32, ovf[0].1)];
@@ -879,17 +894,32 @@ mod tests {
         let f = fork(3 * 512 + 1, &[(5, 4)], 4);
         let l = layout_deleted(ForkKind::Data, &f, 512, 100, &mut |s, c| {
             assert_eq!((s, c), (5, 4));
-            vec![(2, Allocation::Free), (1, Allocation::Used), (1, Allocation::Unknown)]
+            vec![
+                (2, Allocation::Free),
+                (1, Allocation::Used),
+                (1, Allocation::Unknown),
+            ]
         });
         assert_eq!(l.recoverability, Some(Recoverability::Partial));
         assert_eq!(
             l.issues,
-            vec![ForkIssue::Allocated { blocks: 1 }, ForkIssue::AllocationUnknown { blocks: 1 }]
+            vec![
+                ForkIssue::Allocated { blocks: 1 },
+                ForkIssue::AllocationUnknown { blocks: 1 }
+            ]
         );
         let f = fork(20 * 512, &[(5, 4)], 20);
-        let l = layout_deleted(ForkKind::Data, &f, 512, 100, &mut |_, c| vec![(c, Allocation::Free)]);
+        let l = layout_deleted(ForkKind::Data, &f, 512, 100, &mut |_, c| {
+            vec![(c, Allocation::Free)]
+        });
         assert_eq!(l.issues[0].code(), "deleted_overflow_lost");
-        let l = layout_deleted(ForkKind::Data, &fork(0, &[], 0), 512, 100, &mut |_, _| vec![]);
+        let l = layout_deleted(
+            ForkKind::Data,
+            &fork(0, &[], 0),
+            512,
+            100,
+            &mut |_, _| vec![],
+        );
         assert_eq!(l.recoverability, Some(Recoverability::Full));
     }
 
@@ -897,8 +927,14 @@ mod tests {
     fn reading_never_presents_unreadable_bytes() {
         let data: Vec<u8> = (0..16 * 512u32).map(|i| (i % 251) as u8).collect();
         let dev = FaultyDevice::new(MemDevice::new(data.clone(), 512).unwrap()).with_bad([3]);
-        let l = layout_live(ForkKind::Data, &fork(5 * 512, &[(2, 3), (14, 4)], 7), None, 512, 16);
-        let c = read_layout(&dev, 0, &l, 0, 5 * 512, DEFAULT_FILL, 0).unwrap();
+        let l = layout_live(
+            ForkKind::Data,
+            &fork(7 * 512, &[(2, 3), (14, 4)], 7),
+            None,
+            512,
+            100,
+        );
+        let c = read_layout(&dev, 0, &l, 0, 7 * 512, DEFAULT_FILL, 0).unwrap();
         assert_eq!(&c.data[..512], &data[1024..1536]);
         assert_eq!(c.ranges[1].state, RangeState::Unreadable);
         assert_eq!(c.ranges[1].lbas, Some((3, 1)));
@@ -910,7 +946,8 @@ mod tests {
         for x in c.ranges {
             r.add(x);
         }
-        assert_eq!(r.bytes, 5 * 512);
+        assert_eq!(r.bytes, 7 * 512);
+        assert_eq!(r.count(RangeState::OutsideSource), 1024);
         assert_eq!(r.count(RangeState::Unreadable), 512);
     }
 }

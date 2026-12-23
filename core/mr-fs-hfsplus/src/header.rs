@@ -517,7 +517,7 @@ pub fn parse_wrapper(mdb: &[u8]) -> Option<Wrapper> {
         return None;
     }
     let block = be32(mdb, 20);
-    if block == 0 || block % 512 != 0 {
+    if block == 0 || !block.is_multiple_of(512) {
         return None;
     }
     let first_sector = u64::from(be16(mdb, 28));

@@ -62,7 +62,10 @@ mod tests {
     fn dates() {
         assert_eq!(HfsTime(0).to_string(), "-");
         assert_eq!(HfsTime(EPOCH_DELTA as u32).unix(), Some(0));
-        assert_eq!(HfsTime(EPOCH_DELTA as u32).to_string(), "1970-01-01 00:00:00");
+        assert_eq!(
+            HfsTime(EPOCH_DELTA as u32).to_string(),
+            "1970-01-01 00:00:00"
+        );
         assert_eq!(HfsTime(1).to_string(), "1904-01-01 00:00:01");
         assert_eq!(HfsTime(u32::MAX).to_string(), "2040-02-06 06:28:15");
         // 2024-02-29 12:34:56 UTC = 1709210096 Unix.

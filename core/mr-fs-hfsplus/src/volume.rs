@@ -12,9 +12,9 @@ use mr_part::Severity;
 
 use crate::btree::{BTree, BTreeHeader, RawNode, TreeIssue, TreeKind, TreeNote, BINARY_COMPARE};
 use crate::catalog::{
-    carve, cmp_parent, parse_entry, parse_key, parse_thread, private_data_name,
-    private_dir_name, CatalogEntry, DeletedInfo, EntryKind, LinkKind, ParentState, Plausibility,
-    RecordOrigin, Thread, BAD_BLOCKS_ID, ROOT_ID,
+    carve, cmp_parent, parse_entry, parse_key, parse_thread, private_data_name, private_dir_name,
+    CatalogEntry, DeletedInfo, EntryKind, LinkKind, ParentState, Plausibility, RecordOrigin,
+    Thread, BAD_BLOCKS_ID, ROOT_ID,
 };
 use crate::decmpfs::{
     parse_attr_key, parse_attr_value, read_compressed, AttrValue, CompressedLayout,
@@ -22,12 +22,12 @@ use crate::decmpfs::{
 };
 use crate::fork::{
     apply_policy, layout_deleted, layout_live, read_layout, Allocation, Chunk, CopyError,
-    CopyPolicy, CopyReport, ForkIssue, ForkKind, ForkLayout, Recoverability,
-    COPY_CHUNK, DEFAULT_FILL,
+    CopyPolicy, CopyReport, ForkIssue, ForkKind, ForkLayout, Recoverability, COPY_CHUNK,
+    DEFAULT_FILL,
 };
 use crate::header::{
-    attr, parse_wrapper, ExtentDescriptor, Flavor, HeaderError, Mode, SpecialFile, VolumeHeader, Wrapper,
-    HEADER_OFFSET, HEADER_SIZE, SIG_HFS,
+    attr, parse_wrapper, ExtentDescriptor, Flavor, HeaderError, Mode, SpecialFile, VolumeHeader,
+    Wrapper, HEADER_OFFSET, HEADER_SIZE, SIG_HFS,
 };
 use crate::read::{be16, be32, read_span};
 use crate::unicode::{names_match, posix_units};
@@ -172,7 +172,9 @@ pub enum HfsAnomaly {
 impl HfsAnomaly {
     pub fn code(&self) -> &'static str {
         match self {
-            HfsAnomaly::PrimaryHeader(HeaderProbe::Unreadable { .. }) => "header_primary_unreadable",
+            HfsAnomaly::PrimaryHeader(HeaderProbe::Unreadable { .. }) => {
+                "header_primary_unreadable"
+            }
             HfsAnomaly::PrimaryHeader(_) => "header_primary_invalid",
             HfsAnomaly::Alternate(AlternateState::Differs(_)) => "header_alternate_differs",
             HfsAnomaly::Alternate(AlternateState::Probe(HeaderProbe::Unreadable { .. })) => {
@@ -319,7 +321,10 @@ impl fmt::Display for ListingIssue {
             ListingIssue::Tree(t) => t.fmt(f),
             ListingIssue::Truncated { max } => write!(f, "listado cortado en {max} entradas"),
             ListingIssue::HardLinkUnresolved { name, inode } => {
-                write!(f, "{name}: no se encuentra el nodo indirecto {inode} del enlace duro")
+                write!(
+                    f,
+                    "{name}: no se encuentra el nodo indirecto {inode} del enlace duro"
+                )
             }
         }
     }
@@ -403,10 +408,9 @@ impl DeletedScan {
     }
 
     pub fn orphans(&self) -> impl Iterator<Item = &CatalogEntry> {
-        self.entries.iter().filter(|e| {
-            e.deleted
-                .is_some_and(|d| d.parent == ParentState::Missing)
-        })
+        self.entries
+            .iter()
+            .filter(|e| e.deleted.is_some_and(|d| d.parent == ParentState::Missing))
     }
 }
 
@@ -448,6 +452,9 @@ impl Content {
     }
 }
 
+/// Nodos indirectos de los enlaces duros por nombre.
+type InodeMap = HashMap<Vec<u16>, CatalogEntry>;
+
 /// Volumen abierto.
 pub struct HfsVolume {
     dev: Arc<dyn BlockDevice>,
@@ -457,12 +464,14 @@ pub struct HfsVolume {
     attributes: Option<BTree>,
     allocation: ForkLayout,
     deleted: Mutex<Option<Arc<DeletedScan>>>,
-    inodes: Mutex<Option<Arc<HashMap<Vec<u16>, CatalogEntry>>>>,
+    inodes: Mutex<Option<Arc<InodeMap>>>,
 }
 
 impl fmt::Debug for HfsVolume {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("HfsVolume").field("info", &self.info).finish()
+        f.debug_struct("HfsVolume")
+            .field("info", &self.info)
+            .finish()
     }
 }
 
@@ -549,7 +558,9 @@ impl HfsVolume {
                 ph = h;
             }
         }
-        let alt_at = (base + vol_len).checked_sub(1024).filter(|&a| a > base + HEADER_OFFSET);
+        let alt_at = (base + vol_len)
+            .checked_sub(1024)
+            .filter(|&a| a > base + HEADER_OFFSET);
         let (alt_probe, alt_h) = match (opts.header, alt_at) {
             (HeaderChoice::Primary, _) if ph.is_some() => (HeaderProbe::NotChecked, None),
             (_, None) => (HeaderProbe::OutsideSource, None),
@@ -578,9 +589,11 @@ impl HfsVolume {
             }
         };
         let (header, source, alternate) = match (opts.header, ph, alt_h) {
-            (HeaderChoice::Alternate, _, Some(a)) => {
-                (a, HeaderSource::Alternate, AlternateState::Probe(HeaderProbe::Valid))
-            }
+            (HeaderChoice::Alternate, _, Some(a)) => (
+                a,
+                HeaderSource::Alternate,
+                AlternateState::Probe(HeaderProbe::Valid),
+            ),
             (HeaderChoice::Alternate, _, None) | (_, None, None) => {
                 return Err(HfsError::NotHfsPlus {
                     primary,
@@ -609,12 +622,17 @@ impl HfsVolume {
             }
             (HeaderChoice::Auto, None, Some(a)) => {
                 anomalies.push(HfsAnomaly::PrimaryHeader(primary.clone()));
-                (a, HeaderSource::Alternate, AlternateState::Probe(HeaderProbe::Valid))
+                (
+                    a,
+                    HeaderSource::Alternate,
+                    AlternateState::Probe(HeaderProbe::Valid),
+                )
             }
         };
         if !matches!(
             alternate,
-            AlternateState::Matches | AlternateState::Probe(HeaderProbe::Valid | HeaderProbe::NotChecked)
+            AlternateState::Matches
+                | AlternateState::Probe(HeaderProbe::Valid | HeaderProbe::NotChecked)
         ) {
             anomalies.push(HfsAnomaly::Alternate(alternate.clone()));
         }
@@ -738,8 +756,8 @@ impl HfsVolume {
                 blocks: bad_blocks.iter().map(|e| u64::from(e.block_count)).sum(),
             });
         }
-        let case_sensitive = header.flavor == Flavor::Hfsx
-            && catalog.header.key_compare_type == BINARY_COMPARE;
+        let case_sensitive =
+            header.flavor == Flavor::Hfsx && catalog.header.key_compare_type == BINARY_COMPARE;
         let info = VolumeInfo {
             catalog: catalog.header,
             extents: extents.as_ref().map(|t| t.header),
@@ -822,20 +840,22 @@ impl HfsVolume {
     fn children(&self, parent: u32) -> (Vec<CatalogEntry>, Vec<ListingIssue>) {
         let mut out = Vec::new();
         let mut truncated = false;
-        let issues = self.catalog.scan(&|k| cmp_parent(k, parent), &mut |_, k, v| {
-            if out.len() >= MAX_LISTING {
-                truncated = true;
-                return false;
-            }
-            if let Some(key) = parse_key(k) {
-                if !key.name.is_empty() {
-                    if let Some(e) = parse_entry(&key, v) {
-                        out.push(e);
+        let issues = self
+            .catalog
+            .scan(&|k| cmp_parent(k, parent), &mut |_, k, v| {
+                if out.len() >= MAX_LISTING {
+                    truncated = true;
+                    return false;
+                }
+                if let Some(key) = parse_key(k) {
+                    if !key.name.is_empty() {
+                        if let Some(e) = parse_entry(&key, v) {
+                            out.push(e);
+                        }
                     }
                 }
-            }
-            true
-        });
+                true
+            });
         let mut li: Vec<ListingIssue> = issues.into_iter().map(ListingIssue::Tree).collect();
         if truncated {
             li.push(ListingIssue::Truncated { max: MAX_LISTING });
@@ -844,7 +864,7 @@ impl HfsVolume {
     }
 
     /// Nodos indirectos de los enlaces duros (de fichero y de directorio) por nombre.
-    fn inodes(&self) -> Arc<HashMap<Vec<u16>, CatalogEntry>> {
+    fn inodes(&self) -> Arc<InodeMap> {
         let mut g = self.inodes.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(m) = &*g {
             return Arc::clone(m);
@@ -923,7 +943,7 @@ impl HfsVolume {
             .split(['/', '\\'])
             .filter(|p| !p.is_empty() && *p != ".")
             .collect();
-        if parts.iter().any(|p| *p == "..") {
+        if parts.contains(&"..") {
             return Err(HfsError::InvalidPath {
                 path: path.into(),
                 reason: "«..» no se admite".into(),
@@ -940,7 +960,11 @@ impl HfsVolume {
                 .find(|e| posix_units(&e.name_units) == typed);
             let found = exact.or_else(|| {
                 listing.entries.iter().find(|e| {
-                    names_match(&posix_units(&e.name_units), &typed, self.info.case_sensitive)
+                    names_match(
+                        &posix_units(&e.name_units),
+                        &typed,
+                        self.info.case_sensitive,
+                    )
                 })
             });
             let Some(e) = found else {
@@ -950,9 +974,9 @@ impl HfsVolume {
                 });
             };
             if i + 1 < parts.len() {
-                dir = self.subdir(e).ok_or_else(|| HfsError::NotADirectory {
-                    path: path.into(),
-                })?;
+                dir = self
+                    .subdir(e)
+                    .ok_or_else(|| HfsError::NotADirectory { path: path.into() })?;
             }
             entry = Some(e.clone());
         }
@@ -1133,14 +1157,12 @@ impl HfsVolume {
             Some(be32(k, 4).cmp(&file_id))
         };
         let mut found = None;
-        tree.scan(&cmp, &mut |_, k, v| {
-            match parse_attr_key(k) {
-                Some(ak) if ak.name == want && ak.start_block == 0 => {
-                    found = parse_attr_value(v);
-                    false
-                }
-                _ => true,
+        tree.scan(&cmp, &mut |_, k, v| match parse_attr_key(k) {
+            Some(ak) if ak.name == want && ak.start_block == 0 => {
+                found = parse_attr_value(v);
+                false
             }
+            _ => true,
         });
         match found? {
             AttrValue::Inline(d) => Some(d),
@@ -1213,7 +1235,13 @@ impl HfsVolume {
     }
 
     /// Lee `len` bytes desde `offset`.
-    pub fn read(&self, c: &Content, offset: u64, len: usize, fill: [u8; 4]) -> Result<Chunk, HfsError> {
+    pub fn read(
+        &self,
+        c: &Content,
+        offset: u64,
+        len: usize,
+        fill: [u8; 4],
+    ) -> Result<Chunk, HfsError> {
         let r = self.info.options.retries;
         match c {
             Content::Fork(l) => read_layout(&*self.dev, self.info.base, l, offset, len, fill, r),
