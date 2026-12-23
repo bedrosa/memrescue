@@ -9,8 +9,9 @@
 //!   atributos no residentes).
 //!
 //! Comprobaciones exactas: la asignación de cada clúster coincide con `blkls`; para cada registro
-//! base en uso, los clústeres de los que el mapa lo hace dueño son exactamente los que `istat`
-//! lista (sin los ceros de los tramos dispersos); y cada clúster que `istat` lista para un registro
+//! base en uso, los clústeres que `istat` lista (sin los ceros de los tramos dispersos) son suyos en
+//! el mapa y los demás que el mapa le da están en la cola asignada de sus atributos, más allá del
+//! tamaño de los datos (`istat` no la lista; `$Bitmap` la marca asignada); y cada clúster que `istat` lista para un registro
 //! base no en uso tiene al menos una reclamación de borrado en el mapa. No hay TSK en el equipo del
 //! desarrollador ni en la CI de Windows: sin `MR_TSK_CLUSTERS` la prueba falla e indica cómo
 //! obtener los datos.
@@ -22,6 +23,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use mr_fs_ntfs::file::AttrValue;
+use mr_fs_ntfs::runs::decode_runs;
 use mr_fs_ntfs::{NtfsVolume, RecordOutcome};
 use mr_io::{BlockDevice, ImageFile, RangeView};
 use mr_part::{open_coordinates, read_partition_table};
@@ -118,6 +121,35 @@ fn istat_blocks(text: &str) -> BTreeMap<u64, BTreeSet<u64>> {
     out
 }
 
+/// Clústeres de los atributos no residentes del registro más allá del tamaño de sus datos (la
+/// cola asignada que `istat` no lista).
+fn allocated_tail(vol: &NtfsVolume, record: u64) -> BTreeSet<u64> {
+    let g = vol.geometry();
+    let cs = u64::from(g.cluster_size);
+    let mut out = BTreeSet::new();
+    let Ok(f) = vol.file(record) else {
+        return out;
+    };
+    for a in &f.attributes {
+        let AttrValue::NonResident(nr) = &a.value else {
+            continue;
+        };
+        let Ok(runs) = decode_runs(&nr.mapping_pairs, nr.start_vcn, g.total_clusters) else {
+            continue;
+        };
+        let used = nr.data_size.div_ceil(cs);
+        for r in runs {
+            let Some(l) = r.lcn else {
+                continue;
+            };
+            for v in r.vcn.max(used)..r.vcn + r.length {
+                out.insert(l + (v - r.vcn));
+            }
+        }
+    }
+    out
+}
+
 fn full_map(vol: &NtfsVolume) -> Vec<ClusterExtent> {
     let mut src = NtfsClaims::new(vol).unwrap();
     let total = vol.geometry().total_clusters;
@@ -209,12 +241,22 @@ fn cluster_map_agrees_with_the_sleuth_kit() {
             want.retain(|c| *c < total);
             if in_use {
                 let got = ours.get(&n).cloned().unwrap_or_default();
-                assert_eq!(
-                    got.symmetric_difference(&want).take(20).collect::<Vec<_>>(),
-                    Vec::<&u64>::new(),
-                    "{name}: clústeres del registro {n}: mapa {} frente a istat {}",
-                    got.len(),
-                    want.len()
+                let missing: Vec<&u64> = want.difference(&got).take(20).collect();
+                assert!(
+                    missing.is_empty(),
+                    "{name}: el mapa no da al registro {n} clústeres que istat le atribuye: {missing:?}"
+                );
+                // istat solo lista hasta el tamaño de los datos; el mapa da al dueño todo lo
+                // asignado por sus runs (la cola, que `$Bitmap` también marca asignada).
+                let tail = allocated_tail(&vol, n);
+                let extra: Vec<&u64> = got
+                    .difference(&want)
+                    .filter(|c| !tail.contains(c))
+                    .take(20)
+                    .collect();
+                assert!(
+                    extra.is_empty(),
+                    "{name}: clústeres del registro {n} fuera de istat y de la cola asignada: {extra:?}"
                 );
                 owners_checked += 1;
             } else {

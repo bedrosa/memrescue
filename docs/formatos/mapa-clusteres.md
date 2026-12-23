@@ -134,6 +134,9 @@ van entre comillas con las comillas dobladas.
   clústeres con dueño vivo como dice el manifiesto; sin conflictos ni `desconocido`; el mismo mapa con
   `max_claims = 16`; consultas por nodo.
 - The Sleuth Kit (`core/mr-vfs/tests/cluster_map_tsk.rs`, workflow `NTFS corpus` en Linux): la
-  asignación de cada clúster coincide con `blkls -e -l`; para cada registro base en uso, los clústeres
-  de los que el mapa lo hace dueño son exactamente los que lista `istat`; cada clúster que `istat`
-  lista para un registro no en uso tiene una reclamación de borrado.
+  asignación de cada clúster coincide con `blkls -e -l`; para cada registro base en uso, todos los
+  clústeres que lista `istat` son suyos en el mapa y los demás que el mapa le da están en la **cola
+  asignada** de sus atributos, más allá del tamaño de los datos (`istat` solo lista hasta ese tamaño;
+  `$Bitmap` marca la cola asignada y el mapa la da a su dueño, p. ej. los 3 últimos clústeres del
+  `$DATA` de `$MFT`); cada clúster que `istat` lista para un registro no en uso tiene una reclamación
+  de borrado.

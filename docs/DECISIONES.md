@@ -1070,8 +1070,9 @@ independiente en ejecutores desechables (ADR-024).
 7. **CLI**: `vfs-find` y `cluster-map` analizan sus opciones en un módulo propio y pasan las de ORIGEN
    al analizador común; el CSV va a la salida estándar (sin escribir ficheros, sin política de
    salida nueva). Código 3 si el árbol no es completo (búsqueda) o hay conflictos o avisos (mapa).
-8. **Validación**: manifiestos del corpus en la CI de Windows y comparación exacta con `blkls`/`istat`
-   de TSK en el ejecutor Linux del workflow `NTFS corpus`.
+8. **Validación**: manifiestos del corpus en la CI de Windows y comparación con `blkls`/`istat` de TSK
+   en el ejecutor Linux del workflow `NTFS corpus` (asignación exacta; dueños exactos salvo la cola
+   asignada más allá del tamaño de los datos, que el mapa da a su dueño y `istat` no lista).
 
 **Consecuencias.** El mapa de los 10 volúmenes del corpus coincide con los runs de TSK sin
 conflictos; el filtro RAW (RW-05) podrá usar `scan` para saltar los clústeres `vivo` y `metadatos`.
