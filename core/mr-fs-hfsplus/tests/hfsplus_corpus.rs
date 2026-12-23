@@ -181,15 +181,41 @@ fn corpus_matches_the_sleuth_kit() {
             }
             checked += 1;
         }
-        for p in live.keys() {
-            if !tsk_live.contains(*p) {
-                err(format!("{p}: el lector lo ve vivo y TSK no"));
-            }
-        }
+        // Lo que TSK no lista (TSK no muestra el contenido de la carpeta de los enlaces duros) se
+        // contrasta con la intención del generador.
+        let mut intent_only = 0;
         for (p, i) in &intent {
-            if (i.state == "live" || i.state == "symlink") && !live.contains_key(p) {
+            if i.state != "live" && i.state != "symlink" {
+                continue;
+            }
+            let Some(e) = live.get(p) else {
                 err(format!(
                     "{p}: el generador lo dejó vivo y el lector no lo ve"
+                ));
+                continue;
+            };
+            if tsk_live.contains(*p) {
+                continue;
+            }
+            intent_only += 1;
+            if e.is_symlink() != (i.state == "symlink") || e.is_dir() {
+                err(format!("{p}: tipo distinto del del generador"));
+                continue;
+            }
+            let (s, n, _, complete) = sha(&vol, e);
+            if s != i.sha || n != i.size || !complete {
+                err(format!(
+                    "{p}: contenido distinto del del generador o incompleto"
+                ));
+            }
+        }
+        for (p, e) in &live {
+            let known = tsk_live.contains(*p)
+                || intent.contains_key(p)
+                || (e.is_dir() && intent.keys().any(|k| k.starts_with(&format!("{p}/"))));
+            if !known {
+                err(format!(
+                    "{p}: el lector lo ve vivo y ni TSK ni el generador"
                 ));
             }
         }
@@ -223,7 +249,8 @@ fn corpus_matches_the_sleuth_kit() {
             .filter(|i| i.state == "deleted_clean")
             .count();
         println!(
-            "{stem}: {checked} entradas vivas comprobadas, {} recorridas; borrados limpios {clean}, \
+            "{stem}: {checked} entradas vivas comprobadas con TSK y {intent_only} solo con el \
+             generador, {} recorridas; borrados limpios {clean}, \
              encontrados {found}, con contenido original {matched}",
             all.len()
         );
