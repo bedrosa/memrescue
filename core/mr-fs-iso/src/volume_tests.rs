@@ -461,7 +461,7 @@ fn rock_ridge_relocated_directories_are_followed() {
     let deep_blk = img.nodes["/rr_moved/hondo"].extents[0];
     // Se sustituye el PX del registro por la entrada nueva y relleno (PD).
     let mut swap = |rec: usize, ident_len: usize, new: Vec<u8>| {
-        let su = rec + 33 + ident_len + usize::from(ident_len % 2 == 0);
+        let su = rec + 33 + ident_len + usize::from(ident_len.is_multiple_of(2));
         assert_eq!(&b[su..su + 2], b"PX");
         let px_len = usize::from(b[su + 2]);
         let mut repl = new;
