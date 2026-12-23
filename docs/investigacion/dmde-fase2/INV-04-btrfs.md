@@ -66,6 +66,9 @@ de diseño de MemRescue.
   `-r` filtra los de solo lectura; `get-default` da el subvolumen por defecto (DOC).
 - `btrfs restore` lee un volumen sin montarlo y puede usar raíces anteriores (`-t`, `-u`), lo que
   confirma que las raíces de respaldo son útiles para recuperar versiones anteriores (DOC).
+- `btrfs restore` de btrfs-progs 6.6 (Ubuntu 24.04) no restaura los extents en línea de un volumen
+  montado con `compress=zlib` («zlib inflate failed»), que el controlador de Linux sí lee; en el
+  corpus solo se usa como contraste en la imagen sin compresión (OBS).
 - DMDE anuncia en su manual soporte de Btrfs (lectura de subvolúmenes y recuperación); se toma solo
   como referencia de alcance, sin detalle de implementación.
 

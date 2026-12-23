@@ -82,11 +82,13 @@ jobs:
             # 0 = todo íntegro; cualquier otro código es un fallo en un volumen sano.
             ./target/debug/memrescue-cli btrfs-extract "$img" --to "out/extract/$name"
             python3 -I tests/generators/btrfs/check_extract.py "out/manifests/$name.tsv" "out/extract/$name"
-            # Segundo contraste: btrfs restore (subvolumen 5, sin instantáneas) frente al manifiesto.
-            mkdir -p "out/restore/$name"
-            btrfs restore -i "$img" "out/restore/$name" > /dev/null
-            python3 -I tests/generators/btrfs/check_extract.py "out/manifests/$name.tsv" "out/restore/$name" --subset
           done
+          # Segundo contraste: btrfs restore (subvolumen 5) frente al manifiesto, solo en la imagen
+          # sin compresión: btrfs-progs 6.6 no restaura los extents en línea de un volumen montado
+          # con compress=zlib («zlib inflate failed»), que Linux y mr-fs-btrfs sí leen.
+          mkdir -p out/restore/xxhash_dup
+          btrfs restore -i out/images/xxhash_dup.img out/restore/xxhash_dup > /dev/null
+          python3 -I tests/generators/btrfs/check_extract.py out/manifests/xxhash_dup.tsv out/restore/xxhash_dup --subset
       - name: Upload manifests (debug)
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
