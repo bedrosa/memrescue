@@ -24,9 +24,9 @@ pub enum DecompressError {
     TooLarge,
 }
 
-/// Descomprime `input` con `alg` y devuelve exactamente `out_len` bytes (si el flujo da menos, el
-/// resultado es `Damaged`; si da más, se recorta: Btrfs puede declarar `ram_bytes` mayor que lo
-/// que el fichero usa, nunca menor de lo que el flujo contiene).
+/// Descomprime `input` con `alg` y devuelve como mucho `out_len` bytes (`ram_bytes` del extent).
+/// Un flujo que da menos no es un error aquí: quien lee comprueba que cubra lo que el fichero
+/// usa del extent y marca el resto como dañado.
 pub fn decompress(
     alg: Compression,
     input: &[u8],
@@ -50,9 +50,6 @@ pub fn decompress(
             let mut out = decompress_to_vec_zlib_with_limit(input, MAX_DECOMPRESSED)
                 .or_else(|_| decompress_to_vec_with_limit(input, MAX_DECOMPRESSED))
                 .map_err(|_| DecompressError::Damaged)?;
-            if out.len() < out_len {
-                return Err(DecompressError::Damaged);
-            }
             out.truncate(out_len);
             Ok(out)
         }
@@ -81,8 +78,10 @@ mod tests {
             &data[..100]
         );
         assert_eq!(
-            decompress(Compression::Zlib, &z, data.len() as u64 + 1).unwrap_err(),
-            DecompressError::Damaged
+            decompress(Compression::Zlib, &z, data.len() as u64 + 1)
+                .unwrap()
+                .len(),
+            data.len()
         );
         assert_eq!(
             decompress(Compression::Zlib, &[1, 2, 3, 4], 10).unwrap_err(),
