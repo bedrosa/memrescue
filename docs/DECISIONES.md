@@ -1032,3 +1032,55 @@ modificación; los borrados íntegros dan su SHA-256 con estado `integro_no_veri
 sobrescritos se omiten por defecto y con la opción y los bytes reasignados reproducen
 `recovered_sha256`; los sectores ilegibles simulados quedan con relleno y su LBA en el diario. Código de
 salida de la CLI: 0 solo si todo es `integro`, 3 si algo no lo es, 1 con errores.
+
+---
+
+## ADR-038 · ISO9660: lector de solo lectura con Joliet, Rock Ridge, El Torito y sesiones (Aceptada, 2026-12-23)
+
+**Contexto.** Issue #94 (M8, FS-14): leer imágenes ISO9660 con sus extensiones habituales sin
+presentar nunca como dato lo que no se ha podido leer. DMDE no anuncia ISO9660 (INV-04 ISO9660, E1),
+así que el contrato se fija con las especificaciones públicas (ECMA-119, Joliet, SUSP, RRIP, El
+Torito) y con lectores independientes. UDF, la integración con `mr-vfs`/`mr-recover`, la ABI y la
+interfaz quedan para otras issues.
+
+**Decisión** (detalle en `formatos/iso9660.md`):
+1. **Crate nuevo `mr-fs-iso`**, de solo lectura sobre `mr_io::BlockDevice`, con sectores de 2048 bytes
+   y el bloque lógico del descriptor (512, 1024 o 2048). Las lecturas pasan por `mr_part::sector`
+   con reintentos; el ayudante de tramos (`read.rs`) se duplica del lector FAT para no tocar
+   crates compartidos.
+2. **Validación estricta por defecto y tolerante a petición** (`--iso-tolerant`): en estricto, un
+   descriptor incoherente (campos en ambos órdenes distintos, raíz o tablas fuera del volumen,
+   versión) se rechaza; en tolerante se usa con anomalías tipadas (`IsoAnomaly`, con código y
+   gravedad de `mr_part`). Si el primario no se puede usar y hay Joliet, se abre Joliet y se dice.
+3. **Espacio de nombres** automático: Rock Ridge, después Joliet, después ISO; o elegido con
+   `--names rr|joliet|iso`. Rock Ridge aplica NM, PX, SL, TF y la reubicación CL/PL/RE (los
+   directorios de `rr_moved` aparecen en su sitio). SF y zisofs se informan y no se decodifican.
+4. **Sesiones**: se detectan encadenando desde los sectores 0 y 32 por el tamaño de volumen
+   (absoluto o relativo al inicio, como lo escribe libisoburn), con comprobación de direcciones
+   absolutas para no confundir una ISO guardada como fichero con una sesión y sin contar la copia de
+   la última sesión que libisoburn deja al principio. Por defecto se abre la del sector 16 (la que
+   ven isoinfo y TSK); `--session N` abre otra.
+5. **Tabla de rutas contrastada con el árbol** por bloque de directorio con los identificadores en
+   bruto, para las tablas L y M; las diferencias son anomalías, nunca reparaciones.
+6. **Límites de memoria y de recorrido**: 16 MiB por directorio, profundidad 256, 2^22 entradas,
+   32 saltos CE y 64 KiB de área de sistema por registro, 4096 extensiones por fichero, 99 sesiones,
+   8 bloques de catálogo de El Torito; extensiones repetidas cortan la rama (bucles).
+7. **Ficheros**: disposición por extensiones (varias extensiones, intercalado, atributos
+   extendidos); lo ilegible o fuera del origen se escribe con el patrón de relleno y se cuenta en el
+   informe; un fichero con avisos de disposición no es completo.
+8. **API y CLI**: `mr-api` gana un módulo `iso` con su propio `IsoApiError` (sin tocar `ApiError` ni
+   la ABI) y tareas de comprobación y extracción; la CLI añade `iso-info`, `iso-ls` e `iso-extract`
+   (código 3 si algo no es fiable). Los enlaces simbólicos no se crean en el destino: se informan.
+9. **Corpus** en un ejecutor Ubuntu desechable (`iso-corpus.yml`): imágenes con xorriso y
+   genisoimage (Rock Ridge, Joliet, solo ISO, El Torito y dos sesiones) comparadas con isoinfo,
+   `xorriso -toc` y The Sleuth Kit; no se versiona ningún binario ni se distribuye ninguna
+   herramienta. `isoinfo -R` no aplica CL/RE: esa diferencia concreta se acepta en la comparación.
+
+**Alternativas descartadas.** Tomar la última sesión por defecto (no coincide con lo que ven isoinfo
+y TSK y oculta la elección; se informa `newer_session`). Reparar el árbol con la tabla de rutas (se
+mezclarían dos fuentes sin decir cuál manda). Descomprimir zisofs ahora (formato fuera de las
+especificaciones de la issue). Añadir variantes a `ApiError` (cambia la ABI de otras issues en paralelo).
+
+**Consecuencias.** FS-14 pasa a tener lectura con validez por tramos y CLI; la integración con
+`mr-vfs`, la recuperación, la ABI, la interfaz y UDF siguen pendientes. Si cambian los crates
+compartidos, `read.rs` puede volver a un ayudante común.
