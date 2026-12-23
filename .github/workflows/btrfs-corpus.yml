@@ -1,0 +1,99 @@
+name: Btrfs corpus
+
+# Corpus Btrfs de pruebas (issue #95, ADR-039). Un ejecutor Ubuntu desechable crea las imágenes con
+# mkfs.btrfs (btrfs-progs, paquete de Ubuntu), el controlador de Linux las monta por loop para
+# poblarlas y hace de lector independiente para los manifiestos, y `btrfs restore` sirve de segundo
+# contraste. El lector de MemRescue (mr-fs-btrfs) y la CLI (btrfs-extract) se comparan con ellos en
+# el mismo ejecutor. Nada se instala en el equipo del desarrollador.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main", "feat/**", "fix/**"]
+    paths:
+      - "tests/generators/btrfs/**"
+      - "core/mr-fs-btrfs/**"
+      - "core/mr-api/src/btrfs.rs"
+      - "cli/src/btrfs.rs"
+      - ".github/workflows/btrfs-corpus.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "tests/generators/btrfs/**"
+      - "core/mr-fs-btrfs/**"
+      - "core/mr-api/src/btrfs.rs"
+      - "cli/src/btrfs.rs"
+      - ".github/workflows/btrfs-corpus.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: btrfs-corpus-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+  PACKAGES: btrfs-progs
+  CARGO_TERM_COLOR: never
+
+jobs:
+  corpus:
+    name: Generate Btrfs images and compare with the Linux driver
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install btrfs-progs (Ubuntu package)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends $PACKAGES
+          sudo modprobe btrfs
+      - name: Tool versions
+        run: |
+          dpkg-query -W -f '${Package} ${Version}\n' btrfs-progs
+          uname -r
+          btrfs --version
+      - name: Generate the corpus and the manifests with the Linux driver
+        run: bash tests/generators/btrfs/generate.sh out
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: rust-btrfs-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: rust-btrfs-${{ runner.os }}-
+      - name: Reader against the Linux manifests (mr-fs-btrfs corpus test)
+        env:
+          MR_BTRFS_CORPUS: ${{ github.workspace }}/out/images
+          MR_BTRFS_MANIFESTS: ${{ github.workspace }}/out/manifests
+        run: cargo test -p mr-fs-btrfs --test btrfs_corpus -- --ignored --nocapture
+      - name: CLI extraction against the Linux manifests and btrfs restore
+        run: |
+          cargo build -p memrescue-cli
+          for img in out/images/*.img; do
+            name=$(basename "$img" .img)
+            ./target/debug/memrescue-cli btrfs-info "$img"
+            ./target/debug/memrescue-cli btrfs-subvols "$img"
+            # 0 = todo íntegro; cualquier otro código es un fallo en un volumen sano.
+            ./target/debug/memrescue-cli btrfs-extract "$img" --to "out/extract/$name"
+            python3 -I tests/generators/btrfs/check_extract.py "out/manifests/$name.tsv" "out/extract/$name"
+            # Segundo contraste: btrfs restore (subvolumen 5, sin instantáneas) frente al manifiesto.
+            mkdir -p "out/restore/$name"
+            btrfs restore -i "$img" "out/restore/$name" > /dev/null
+            python3 -I tests/generators/btrfs/check_extract.py "out/manifests/$name.tsv" "out/restore/$name" --subset
+          done
+      - name: Upload manifests (debug)
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: btrfs-corpus-manifests
+          path: |
+            out/manifests
+            out/SHA256SUMS
+          retention-days: 14
+          if-no-files-found: warn
