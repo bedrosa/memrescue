@@ -119,11 +119,12 @@ fn iso_ident(name: &str, dir: bool) -> Vec<u8> {
 }
 
 fn joliet_ident(name: &str, dir: bool) -> Vec<u8> {
-    let mut s = name.to_string();
+    // Joliet: 64 unidades como mucho.
+    let mut u: Vec<u16> = name.encode_utf16().take(64).collect();
     if !dir {
-        s.push_str(";1");
+        u.extend(";1".encode_utf16());
     }
-    s.encode_utf16().flat_map(|u| u.to_be_bytes()).collect()
+    u.iter().flat_map(|x| x.to_be_bytes()).collect()
 }
 
 fn both32(v: u32) -> [u8; 8] {
@@ -754,7 +755,8 @@ pub fn two_sessions(first: &[(&str, Vec<u8>)], second: &[(&str, Vec<u8>)]) -> Ve
     let from = s2_start as usize * BS;
     img[from..].copy_from_slice(&s2[from..]);
     // Copia de los descriptores de la segunda sesión al principio.
-    img[16 * BS..32 * BS].copy_from_slice(&s2[from + 16 * BS..from + 32 * BS]);
+    let n = (s2.len() - from - 16 * BS).min(16 * BS);
+    img[16 * BS..16 * BS + n].copy_from_slice(&s2[from + 16 * BS..from + 16 * BS + n]);
     img
 }
 
