@@ -1032,3 +1032,51 @@ modificación; los borrados íntegros dan su SHA-256 con estado `integro_no_veri
 sobrescritos se omiten por defecto y con la opción y los bytes reasignados reproducen
 `recovered_sha256`; los sectores ilegibles simulados quedan con relleno y su LBA en el diario. Código de
 salida de la CLI: 0 solo si todo es `integro`, 3 si algo no lo es, 1 con errores.
+
+## ADR-044 · Búsqueda por nombre y mapa de clústeres: tabla de mayúsculas del origen, reclamaciones por ventanas y conflictos tipados (Aceptada, 2026-12-23)
+
+**Contexto.** #100 (M11 y M6/M10; paridad SC-12 y SC-13) pide buscar por nombre en el árbol virtual
+y saber qué ocupa cada clúster de un volumen NTFS, con memoria acotada en volúmenes grandes, sin
+presentar nada ilegible como dueño seguro y con una interfaz que admita otros sistemas de archivos.
+Diseño propio a partir de la disposición pública de NTFS (ADR-001); The Sleuth Kit solo como oráculo
+independiente en ejecutores desechables (ADR-024).
+
+**Decisión.**
+1. **Búsqueda en `mr-vfs`**, capa pura sobre el árbol terminado y distinta de los filtros: lista
+   plana en el orden del recorrido del árbol, con pila de (nodo, hijo siguiente) y como mucho
+   `max_results` resultados (10 000; continuación con `start_after`). Patrón con la sintaxis de las
+   máscaras (`;`, `!`, la primera que coincide gana) más `\` como escape; comparación por caracteres
+   (par sustituto = uno; unidad suelta = uno, nunca U+FFFD).
+2. **Mayúsculas del origen**: la construcción NTFS guarda en el árbol una tabla de 65 536 unidades
+   sacada de `$UpCase` (o el plegado simple de `mr-fs-ntfs`, con el motivo); la búsqueda la usa por
+   defecto (`origen`) y admite `simple` y `exacta`. El orden de los hijos no cambia (sigue siendo el
+   plegado simple, independiente del volumen).
+3. **Mapa de clústeres independiente del sistema de archivos**: rasgo `ClaimSource` (reclamaciones en
+   una pasada, asignación por tramos, tramos de un objeto). NTFS lo implementa solo con la API pública
+   de `mr-fs-ntfs` (`records`, `attributes`, `decode_runs`, `ClusterBitmap`, `list_dir` de
+   `$Extend`, `file`); no hizo falta ningún accesor nuevo.
+4. **Memoria acotada por ventanas**: se guardan solo las reclamaciones que cortan la ventana; si no
+   caben, la ventana se reduce a la mediana de los inicios. Una pasada por la MFT por ventana; tramos
+   entregados en orden a un receptor sin guardarlos. Alternativa descartada: un mapa completo en
+   memoria (lineal en los runs del volumen) o un fichero temporal (escribe fuera del destino elegido).
+5. **Clases y conflictos tipados**: `libre`, `vivo`, `metadatos`, `defectuoso`, `borrado`,
+   `asignado_sin_dueno`, `desconocido`, `conflicto_varios_duenos`, `conflicto_dueno_libre`,
+   `conflicto_varios_borrados` y `conflicto_limite`. Un registro ilegible no reclama nada, un bit
+   ilegible es `desconocido` y un clúster con reclamaciones descartadas por el límite es
+   `conflicto_limite`: nunca un dueño o un libre supuesto.
+6. **Metadatos NTFS** = registros base 0 a 15 salvo la raíz y el contenido de `$Extend` (la misma
+   regla que el árbol virtual); `$BadClus:$Bad` es `defectuoso`; un registro de extensión reclama para
+   su base; un registro no en uso con runs reclama como `borrado` aunque no tenga `$FILE_NAME`.
+7. **CLI**: `vfs-find` y `cluster-map` analizan sus opciones en un módulo propio y pasan las de ORIGEN
+   al analizador común; el CSV va a la salida estándar (sin escribir ficheros, sin política de
+   salida nueva). Código 3 si el árbol no es completo (búsqueda) o hay conflictos o avisos (mapa).
+8. **Validación**: manifiestos del corpus en la CI de Windows y comparación con `blkls`/`istat` de TSK
+   en el ejecutor Linux del workflow `NTFS corpus` (asignación exacta; dueños exactos salvo la cola
+   asignada más allá del tamaño de los datos, que el mapa da a su dueño y `istat` no lista).
+
+**Consecuencias.** El mapa de los 10 volúmenes del corpus coincide con los runs de TSK sin
+conflictos; el filtro RAW (RW-05) podrá usar `scan` para saltar los clústeres `vivo` y `metadatos`.
+Cada página del mapa es un recorrido completo (aceptable para la CLI; la interfaz gráfica podrá
+guardar el resultado en la base de trabajo, M6). FAT/exFAT necesitarán su `ClaimSource`. La ABI y la
+interfaz gráfica de las dos funciones quedan pendientes. Numeración provisional: puede cambiar al
+integrar las ramas paralelas.

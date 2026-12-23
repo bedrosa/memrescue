@@ -15,6 +15,8 @@ on:
       - "tests/generators/test_ntfs_validator.py"
       - "tests/corpus/ntfs/manifests/**"
       - ".github/workflows/ntfs-corpus.yml"
+      - "core/mr-vfs/src/clusters*.rs"
+      - "core/mr-vfs/tests/cluster_map_tsk.rs"
 
 permissions:
   contents: read
@@ -60,6 +62,34 @@ jobs:
         run: python3 -I -X utf8 tests/generators/test_ntfs_validator.py out/a/images out/manifests
       - name: Committed manifests match the TSK truth of this run
         run: diff -r tests/corpus/ntfs/manifests out/manifests
+      - name: Cluster allocation and ownership reference with The Sleuth Kit (cluster map, #100)
+        run: |
+          mkdir -p out/tsk-clusters
+          for m in tests/corpus/ntfs/manifests/*.manifest.toml; do
+            name=$(basename "$m" .manifest.toml)
+            off=$(python3 -I -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["volume"]["offset"] // 512)' "$m")
+            img="out/a/images/$name.img"
+            ref="out/tsk-clusters/$name"
+            if ! blkls -e -l -f ntfs -o "$off" "$img" > "$ref.blkls" 2>/dev/null; then
+              echo "$name: TSK does not open the image (expected for ntfs_damaged_boot)"
+              : > "$ref.blkls"
+              continue
+            fi
+            ils -e -f ntfs -o "$off" "$img" > "$ref.ils"
+            : > "$ref.istat"
+            for n in $(awk -F'|' '$1 ~ /^[0-9]+$/ {print $1}' "$ref.ils"); do
+              echo "### INODE $n" >> "$ref.istat"
+              istat -f ntfs -o "$off" "$img" "$n" >> "$ref.istat" 2>/dev/null || true
+            done
+            echo "$name: $(grep -c '|[af]$' "$ref.blkls") clusters, $(grep -c '^### INODE' "$ref.istat") records"
+          done
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustup show active-toolchain
+      - name: Cluster map against The Sleuth Kit (#100)
+        env:
+          MR_NTFS_CORPUS: ${{ github.workspace }}/out/a/images
+          MR_TSK_CLUSTERS: ${{ github.workspace }}/out/tsk-clusters
+        run: cargo test -p mr-vfs --test cluster_map_tsk --locked -- --ignored --nocapture
       - name: Provenance
         if: always()
         run: |
@@ -98,6 +128,7 @@ jobs:
           cp -r out/manifests out/debug/ 2>/dev/null || true
           cp -r out/a/intent out/debug/ 2>/dev/null || true
           cp out/tsk.zip out/debug/ 2>/dev/null || true
+          cp -r out/tsk-clusters out/debug/ 2>/dev/null || true
           cp out/artifact/PROVENANCE.txt out/debug/ 2>/dev/null || true
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()

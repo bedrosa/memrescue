@@ -322,3 +322,242 @@ fn deleted_view_filters_and_determinism() {
         .collect();
     assert_eq!(p1, p2);
 }
+
+// ---------- Búsqueda por nombre y mapa de clústeres (#100) ----------
+
+use mr_vfs::clusters::{self, ClusterClass, ClusterExtent, ClusterMapOptions, OwnerIndex};
+use mr_vfs::clusters_ntfs::NtfsClaims;
+use mr_vfs::{search, NamePattern, SearchQuery};
+
+/// `[[a, b, c], ...]` del manifiesto.
+fn triples(s: &str) -> Vec<Vec<u64>> {
+    s.split(']')
+        .map(|p| {
+            p.trim_matches(|c: char| c == '[' || c == ',' || c.is_whitespace())
+                .split(',')
+                .filter_map(|x| x.trim().parse().ok())
+                .collect::<Vec<u64>>()
+        })
+        .filter(|v| !v.is_empty())
+        .collect()
+}
+
+fn full_map(
+    vol: &NtfsVolume,
+    opts: &ClusterMapOptions,
+) -> (Vec<ClusterExtent>, clusters::ClusterSummary) {
+    let mut src = NtfsClaims::new(vol).unwrap();
+    let total = vol.geometry().total_clusters;
+    let mut v = Vec::new();
+    let s = clusters::scan(
+        &mut src,
+        &[(0, total)],
+        opts,
+        &mut |e| {
+            v.push(*e);
+            true
+        },
+        &NoBuildObserver,
+    )
+    .unwrap()
+    .unwrap();
+    (v, s)
+}
+
+fn at(map: &[ClusterExtent], lcn: u64) -> ClusterExtent {
+    let i = map.partition_point(|e| e.end() <= lcn);
+    map[i]
+}
+
+/// Los runs de cada fichero del manifiesto (verdad de TSK) se reflejan en el mapa: los vivos son
+/// de su registro, los de registros dañados no tienen dueño, los borrados íntegros son
+/// `borrado` de su registro y los sobrescritos tienen tantos clústeres con dueño vivo como dice el
+/// manifiesto. Con ventanas pequeñas, el mismo mapa.
+#[test]
+#[ignore = "requiere el corpus NTFS descargado"]
+fn cluster_map_matches_the_manifest_runs() {
+    let mut checked = [0usize; 4];
+    for m in manifests() {
+        let name = m.top["name"].clone();
+        let vol = open(&m);
+        let (map, sum) = full_map(&vol, &ClusterMapOptions::default());
+        let total = vol.geometry().total_clusters;
+        assert_eq!(sum.covered, total, "{name}");
+        assert_eq!(sum.conflicts(), 0, "{name}: {:?}", sum.issues);
+        assert_eq!(sum.clusters(ClusterClass::Unknown), 0, "{name}");
+        assert!(sum.clusters(ClusterClass::Metadata) > 0, "{name}");
+        for f in &m.files {
+            if f["type"] != "file" || !f.contains_key("runs") {
+                continue;
+            }
+            let rec: u64 = f["mft_record"].parse().unwrap();
+            let clusters: Vec<u64> = triples(&f["runs"])
+                .iter()
+                .flat_map(|r| r[1]..r[1] + r[2])
+                .collect();
+            let path = &f["path"];
+            if f.get("mft_damaged").is_some_and(|d| d == "true") {
+                for &c in &clusters {
+                    let e = at(&map, c);
+                    assert_ne!(e.owner, Some(rec), "{name} {path} {c}: dueño ilegible");
+                    assert_eq!(e.class, ClusterClass::AllocatedUnowned, "{name} {path} {c}");
+                }
+                checked[1] += 1;
+                continue;
+            }
+            match (
+                f["state"].as_str(),
+                f.get("recoverable").map(String::as_str),
+            ) {
+                ("live", _) => {
+                    for &c in &clusters {
+                        let e = at(&map, c);
+                        assert_eq!(
+                            (e.class, e.owner),
+                            (ClusterClass::Live, Some(rec)),
+                            "{name} {path} {c}"
+                        );
+                    }
+                    checked[0] += 1;
+                }
+                ("deleted", Some("full")) => {
+                    for &c in &clusters {
+                        let e = at(&map, c);
+                        assert_eq!(
+                            (e.class, e.deleted),
+                            (ClusterClass::Deleted, Some(rec)),
+                            "{name} {path} {c}"
+                        );
+                    }
+                    checked[2] += 1;
+                }
+                ("overwritten", _) => {
+                    let owned = clusters
+                        .iter()
+                        .filter(|c| at(&map, **c).class == ClusterClass::Live)
+                        .count();
+                    let want: usize = f["overwritten_clusters"].parse().unwrap();
+                    assert_eq!(owned, want, "{name} {path}");
+                    checked[3] += 1;
+                }
+                _ => {}
+            }
+        }
+        let small = ClusterMapOptions {
+            max_claims: 16,
+            chunk_clusters: 1000,
+        };
+        let (map2, sum2) = full_map(&vol, &small);
+        assert_eq!(map2, map, "{name}: ventanas pequeñas");
+        assert!(sum2.passes > 1 && sum2.peak_claims <= 16, "{name}");
+    }
+    assert!(checked[0] > 300, "{checked:?}");
+    assert!(
+        checked[1] > 0 && checked[2] > 0 && checked[3] == 3,
+        "{checked:?}"
+    );
+}
+
+/// Consultas por nodo: los clústeres de cada fichero vivo con runs son sus runs y su único dueño
+/// es él, nombrado por su ruta del árbol virtual.
+#[test]
+#[ignore = "requiere el corpus NTFS descargado"]
+fn cluster_queries_by_node_name_their_owner() {
+    let mut checked = 0;
+    for m in manifests()
+        .into_iter()
+        .filter(|m| ["ntfs_fragmented", "ntfs_overwritten"].contains(&m.top["name"].as_str()))
+    {
+        let vol = open(&m);
+        let v = build(&m);
+        let idx = OwnerIndex::new(&v);
+        let mut src = NtfsClaims::new(&vol).unwrap();
+        for f in m
+            .files
+            .iter()
+            .filter(|f| f["state"] == "live" && f.contains_key("runs"))
+        {
+            let rec: u64 = f["mft_record"].parse().unwrap();
+            let q = clusters::query_object(
+                &mut src,
+                rec,
+                10_000,
+                &ClusterMapOptions::default(),
+                &NoBuildObserver,
+            )
+            .unwrap()
+            .unwrap();
+            let mut want: Vec<(u64, u64)> =
+                triples(&f["runs"]).iter().map(|r| (r[1], r[2])).collect();
+            want.sort_unstable();
+            let got: u64 = q.ranges.iter().map(|r| r.1).sum();
+            assert_eq!(got, want.iter().map(|r| r.1).sum::<u64>(), "{}", f["path"]);
+            let live: Vec<u64> = q
+                .owners()
+                .into_iter()
+                .filter(|(_, k)| k.in_use())
+                .map(|(o, _)| o)
+                .collect();
+            assert_eq!(live, vec![rec], "{}", f["path"]);
+            let n = idx.node(rec, mr_vfs::clusters::ClaimKind::Live).unwrap();
+            assert_eq!(v.path(n), f["path"].as_str());
+            checked += 1;
+        }
+    }
+    assert!(checked > 10, "{checked}");
+}
+
+/// La búsqueda con `*` da exactamente las rutas vivas del manifiesto, y cada nombre no ASCII se
+/// encuentra también escrito en mayúsculas (tabla `$UpCase` del volumen).
+#[test]
+#[ignore = "requiere el corpus NTFS descargado"]
+fn search_finds_every_manifest_path_with_the_volume_case() {
+    let mut upper = 0;
+    for m in manifests() {
+        let v = build(&m);
+        let q = SearchQuery {
+            filter: Filter::categories(&[Category::Live]),
+            max_results: 100_000,
+            ..SearchQuery::default()
+        };
+        let r = search(&v, &q, &NoBuildObserver).unwrap().unwrap();
+        let mut got: Vec<String> = r.hits.iter().map(|i| v.path(*i)).collect();
+        got.sort();
+        let mut want: Vec<String> = m
+            .files
+            .iter()
+            .filter(|f| f["state"] == "live")
+            .map(|f| f["path"].clone())
+            .collect();
+        want.sort();
+        assert_eq!(got, want, "{}", m.top["name"]);
+        for f in m.files.iter().filter(|f| f["state"] == "live") {
+            let leaf = f["path"].rsplit('/').next().unwrap();
+            if leaf.is_ascii() || leaf.contains(['*', '?', '\\', ';']) || leaf.starts_with('!') {
+                continue;
+            }
+            let up: String = leaf
+                .chars()
+                .map(|c| {
+                    let mut u = c.to_uppercase();
+                    match (u.next(), u.next()) {
+                        (Some(x), None) if (x as u32) < 0x1_0000 => x,
+                        _ => c,
+                    }
+                })
+                .collect();
+            let q = SearchQuery {
+                pattern: NamePattern::parse(&up).unwrap(),
+                ..SearchQuery::default()
+            };
+            let r = search(&v, &q, &NoBuildObserver).unwrap().unwrap();
+            assert!(
+                r.hits.iter().any(|i| v.path(*i) == f["path"]),
+                "{} no se encuentra como {up}",
+                f["path"]
+            );
+            upper += 1;
+        }
+    }
+    assert!(upper > 10, "{upper}");
+}

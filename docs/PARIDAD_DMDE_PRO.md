@@ -103,8 +103,8 @@ Referencias abreviadas a documentos de investigación: `F1-05` = `investigacion/
 | SC-09 | Opciones NTFS avanzadas | Filtro MFT, INDX auto/completo, journal, desplazados, extras, técnicos | Reconstrucción | MAN | M B | `mr-vfs` + `mr-fs-ntfs` | No iniciado | Una prueba por opción | - |
 | SC-10 | Opciones FAT (FAT1/FAT2/ninguna, no usar sectores malos) | - | Reconstrucción | MAN | M B | `mr-fs-fat` | No iniciado | FAT1 dañada | - |
 | SC-11 | Grupos de fragmentos (mejores/relacionados/ajenos…) | Clasificación | Reconstrucción | MAN | M B | `mr-scan` | No iniciado | Dos volúmenes superpuestos | Criterios ? |
-| SC-12 | Mapa de clusters + informe | Qué fichero ocupa cada cluster | Tools | MAN | M B | `mr-vfs` | No iniciado | Verificar asignaciones | - |
-| SC-13 | Búsqueda por nombre en carpetas | Búsqueda en árbol | Tools | MAN | M B | `mr-vfs` | No iniciado | Máscaras | - |
+| SC-12 | Mapa de clusters + informe | Qué fichero ocupa cada cluster | Tools | MAN | M B | `mr-vfs` | Parcial (#100, ADR-044): mapa de clústeres NTFS con dueños vivos, metadatos, borrados, defectuosos y conflictos tipados, consultas por clúster y por nodo e informe CSV; núcleo y CLI (`cluster-map`), comparado con The Sleuth Kit. Sin interfaz ni FAT/exFAT | Verificar asignaciones | - |
+| SC-13 | Búsqueda por nombre en carpetas | Búsqueda en árbol | Tools | MAN | M B | `mr-vfs` | Parcial (#100, ADR-044): búsqueda por nombre con comodines y exclusiones, mayúsculas del origen (`$UpCase`), ámbito de carpeta o árbol, filtros por estado y categoría y resultados acotados; núcleo y CLI (`vfs-find`). Sin interfaz | Máscaras | - |
 
 ## 6. RAW por firmas
 

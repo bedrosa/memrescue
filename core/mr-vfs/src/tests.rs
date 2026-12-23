@@ -736,3 +736,343 @@ fn ntfs_build_respects_the_node_limit() {
     );
     assert!(matches!(r, Err(VfsError::LimitExceeded { .. })), "{r:?}");
 }
+
+// ---------- Búsqueda por nombre (#100) ----------
+
+use crate::clusters::{self, ClaimKind, ClusterClass, ClusterMapOptions, ConflictKind, OwnerIndex};
+use crate::clusters_ntfs::NtfsClaims;
+use crate::search::{search, CaseMode, NamePattern, SearchQuery};
+
+fn find(v: &Vfs, q: &SearchQuery) -> Vec<String> {
+    let r = search(v, q, &NoBuildObserver).unwrap().unwrap();
+    names(v, &r.hits)
+}
+
+#[test]
+fn search_by_name_scope_filters_and_order() {
+    let v = sample();
+    let pat = |p: &str| NamePattern::parse(p).unwrap();
+    let q = SearchQuery {
+        pattern: pat("*.txt"),
+        ..SearchQuery::default()
+    };
+    // Orden del recorrido (hijos por nombre sin distinguir mayúsculas).
+    assert_eq!(find(&v, &q), ["/docs/A.txt", "/docs/a.TXT", "/docs/b.txt"]);
+    let exact = SearchQuery {
+        case: CaseMode::Sensitive,
+        ..q.clone()
+    };
+    assert_eq!(find(&v, &exact), ["/docs/A.txt", "/docs/b.txt"]);
+    // Ámbito: una carpeta, recursivo o solo sus hijos.
+    let docs = v.find("/docs").unwrap();
+    let all_in_docs = SearchQuery {
+        scope: docs,
+        ..SearchQuery::default()
+    };
+    assert_eq!(find(&v, &all_in_docs).len(), 5);
+    let direct = SearchQuery {
+        recursive: false,
+        ..all_in_docs.clone()
+    };
+    assert_eq!(find(&v, &direct).len(), 4);
+    // Tipos, categorías, estados y borrados.
+    let dirs = SearchQuery {
+        files: false,
+        ..SearchQuery::default()
+    };
+    assert_eq!(find(&v, &dirs), ["/docs", "/docs/sub", "/[Metadatos]"]);
+    let deleted = SearchQuery {
+        filter: Filter {
+            deleted_only: true,
+            ..Filter::default()
+        },
+        ..q.clone()
+    };
+    assert_eq!(find(&v, &deleted), ["/docs/a.TXT"]);
+    let meta = SearchQuery {
+        filter: Filter::categories(&[Category::Metadata]),
+        ..SearchQuery::default()
+    };
+    assert_eq!(find(&v, &meta), ["/[Metadatos]", "/[Metadatos]/$MFT"]);
+    let partial = SearchQuery {
+        filter: Filter {
+            data_states: DataState::Parcial.bit(),
+            ..Filter::default()
+        },
+        ..SearchQuery::default()
+    };
+    assert_eq!(find(&v, &partial), ["/docs/sub/c.bin"]);
+    // Resultados acotados y continuación.
+    let page = SearchQuery {
+        max_results: 2,
+        ..q.clone()
+    };
+    let r = search(&v, &page, &NoBuildObserver).unwrap().unwrap();
+    assert!(r.truncated);
+    assert_eq!(names(&v, &r.hits), ["/docs/A.txt", "/docs/a.TXT"]);
+    let rest = SearchQuery {
+        start_after: r.next,
+        ..page.clone()
+    };
+    let r2 = search(&v, &rest, &NoBuildObserver).unwrap().unwrap();
+    assert!(!r2.truncated && r2.next.is_none());
+    assert_eq!(names(&v, &r2.hits), ["/docs/b.txt"]);
+    // Errores tipados.
+    for bad in [
+        SearchQuery {
+            max_results: 0,
+            ..SearchQuery::default()
+        },
+        SearchQuery {
+            files: false,
+            directories: false,
+            ..SearchQuery::default()
+        },
+        SearchQuery {
+            scope: NodeId(9999),
+            ..SearchQuery::default()
+        },
+        SearchQuery {
+            scope: docs,
+            start_after: v.find("/z.tmp"),
+            ..SearchQuery::default()
+        },
+    ] {
+        assert!(search(&v, &bad, &NoBuildObserver).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn search_uses_the_volume_upcase_and_cancels() {
+    let v = build(&volume_with_deleted(), &NtfsBuildOptions::default());
+    assert_eq!(
+        v.case_table().map(|t| t.source().to_string()),
+        Some("$UpCase del volumen".to_string())
+    );
+    let q = SearchQuery {
+        pattern: NamePattern::parse("ÑANDÚ.*").unwrap(),
+        ..SearchQuery::default()
+    };
+    assert_eq!(find(&v, &q), ["/Docs/ñandú.bin"]);
+    let r = search(&v, &q, &NoBuildObserver).unwrap().unwrap();
+    assert_eq!(r.case_source, "$UpCase del volumen");
+    assert_eq!(r.visited, v.len() as u64 - 1);
+    let exact = SearchQuery {
+        case: CaseMode::Sensitive,
+        ..q.clone()
+    };
+    assert!(find(&v, &exact).is_empty());
+    // Sin la tabla del volumen, el plegado simple.
+    let v2 = build(
+        &{
+            let mut s = volume_with_deleted();
+            // `$UpCase` ilegible: registro 10 a ceros.
+            s.put_record(10, &[0u8; 1024]);
+            s
+        },
+        &NtfsBuildOptions::default(),
+    );
+    let src = v2.case_table().unwrap().source().to_string();
+    assert!(src.starts_with("plegado simple"), "{src}");
+    assert_eq!(find(&v2, &q), ["/Docs/ñandú.bin"]);
+    // Una unidad suelta solo casa con `?`.
+    let lossy = SearchQuery {
+        pattern: NamePattern::parse("b?c").unwrap(),
+        ..SearchQuery::default()
+    };
+    assert_eq!(find(&v, &lossy), ["/Docs/b%uD800c"]);
+    struct Cancel;
+    impl BuildObserver for Cancel {
+        fn cancelled(&self) -> bool {
+            true
+        }
+    }
+    assert!(search(&v, &q, &Cancel).unwrap().is_none());
+}
+
+// ---------- Mapa de clústeres NTFS (#100) ----------
+
+/// `volume_with_deleted` con un borrado (34) que reclama el clúster de `ñandú.bin` y el 253, y un
+/// registro en uso (35) que también reclama el de `ñandú.bin` (clústeres cruzados).
+fn volume_for_clusters() -> Synth {
+    use mr_fs_ntfs::testvol::{encode_runs, non_resident, TREE_DATA_LCN};
+    let mut s = volume_with_deleted();
+    let docs = fref(16, 1);
+    s.put_record(
+        34,
+        &record(
+            34,
+            2,
+            0,
+            &[
+                si(),
+                fname(docs, "borrado.bin", false),
+                non_resident(
+                    0x80,
+                    "",
+                    0,
+                    1,
+                    &encode_runs(&[(Some(TREE_DATA_LCN), 1), (Some(253), 1)]),
+                    8192,
+                    8192,
+                    8192,
+                ),
+            ],
+            1024,
+        ),
+    );
+    s.put_record(
+        35,
+        &record(
+            35,
+            1,
+            IN_USE,
+            &[
+                si(),
+                fname(docs, "cruzado.bin", false),
+                non_resident(
+                    0x80,
+                    "",
+                    0,
+                    0,
+                    &encode_runs(&[(Some(TREE_DATA_LCN), 1)]),
+                    4096,
+                    4096,
+                    4096,
+                ),
+            ],
+            1024,
+        ),
+    );
+    s
+}
+
+fn full_map(
+    vol: &NtfsVolume,
+    opts: &ClusterMapOptions,
+) -> (Vec<clusters::ClusterExtent>, clusters::ClusterSummary) {
+    let mut src = NtfsClaims::new(vol).unwrap();
+    let total = src.total_clusters_for_tests();
+    let mut v = Vec::new();
+    let s = clusters::scan(
+        &mut src,
+        &[(0, total)],
+        opts,
+        &mut |e| {
+            v.push(*e);
+            true
+        },
+        &NoBuildObserver,
+    )
+    .unwrap()
+    .unwrap();
+    (v, s)
+}
+
+#[test]
+fn ntfs_cluster_map_owners_conflicts_and_unknown_allocation() {
+    use mr_fs_ntfs::testvol::{
+        TREE_DATA_LCN, TREE_DOCS_INDX_LCN, TREE_ROOT_INDX_LCN, TREE_UPCASE_LCN,
+    };
+    let s = volume_for_clusters();
+    let vol = open(&s);
+    let (map, sum) = full_map(&vol, &ClusterMapOptions::default());
+    let at = |l: u64| *map.iter().find(|e| e.lcn <= l && l < e.end()).unwrap();
+    assert_eq!(sum.covered, vol.geometry().total_clusters);
+    // `$MFT` y `$UpCase`: metadatos; índices de la raíz y de Docs: vivos.
+    assert_eq!(
+        (at(s.mft_runs[0].0).class, at(s.mft_runs[0].0).owner),
+        (ClusterClass::Metadata, Some(0))
+    );
+    assert_eq!(
+        (at(TREE_UPCASE_LCN).class, at(TREE_UPCASE_LCN).owner),
+        (ClusterClass::Metadata, Some(10))
+    );
+    assert_eq!(
+        (at(TREE_ROOT_INDX_LCN).class, at(TREE_ROOT_INDX_LCN).owner),
+        (ClusterClass::Live, Some(5))
+    );
+    assert_eq!(at(TREE_DOCS_INDX_LCN).owner, Some(16));
+    // `ñandú.bin` (20) cruzado con el 35 y reclamado por el borrado 34.
+    let d = at(TREE_DATA_LCN);
+    assert_eq!(
+        d.class,
+        ClusterClass::Conflict(ConflictKind::MultipleOwners)
+    );
+    assert_eq!((d.owner, d.owners, d.deleted), (Some(20), 2, Some(34)));
+    // Sin `$Bitmap`: la asignación es desconocida y nada se da por libre.
+    assert_eq!(at(253).class, ClusterClass::Unknown);
+    assert_eq!(at(253).deleted, Some(34));
+    assert_eq!(sum.clusters(ClusterClass::Free), 0);
+    assert_eq!(sum.clusters(ClusterClass::Deleted), 0);
+    assert!(sum.issues.iter().any(|i| i.code.starts_with("bitmap_")));
+    // Ventanas pequeñas: el mismo mapa (el clúster 210 tiene 3 reclamaciones).
+    let small = ClusterMapOptions {
+        max_claims: 3,
+        chunk_clusters: 16,
+    };
+    let (map2, sum2) = full_map(&vol, &small);
+    assert_eq!(map2, map);
+    assert!(sum2.passes > 1 && sum2.peak_claims <= 3);
+    // Con 2 no caben: ese clúster es `conflicto_limite`, nunca un dueño seguro.
+    let (map3, _) = full_map(
+        &vol,
+        &ClusterMapOptions {
+            max_claims: 2,
+            chunk_clusters: 16,
+        },
+    );
+    let t = map3.iter().find(|e| e.lcn == TREE_DATA_LCN).unwrap();
+    assert_eq!(t.class, ClusterClass::Conflict(ConflictKind::Truncated));
+    // Consulta por nodo y nombres de los dueños.
+    let v = build(&s, &NtfsBuildOptions::default());
+    let idx = OwnerIndex::new(&v);
+    assert_eq!(
+        idx.node(20, ClaimKind::Live).map(|n| v.path(n)),
+        Some("/Docs/ñandú.bin".to_string())
+    );
+    assert_eq!(
+        idx.node(34, ClaimKind::Deleted).map(|n| v.path(n)),
+        Some("/Docs/borrado.bin".to_string())
+    );
+    assert_eq!(
+        idx.node(34, ClaimKind::Live),
+        None,
+        "un borrado no es dueño vivo"
+    );
+    let mut src = NtfsClaims::new(&vol).unwrap();
+    let q = clusters::query_object(
+        &mut src,
+        34,
+        100,
+        &ClusterMapOptions::default(),
+        &NoBuildObserver,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(q.ranges, vec![(TREE_DATA_LCN, 1), (253, 1)]);
+    assert_eq!(
+        q.owners(),
+        vec![
+            (20, ClaimKind::Live),
+            (34, ClaimKind::Deleted),
+            (35, ClaimKind::Live)
+        ]
+    );
+    // Consulta por clúster: el de `$MFT`.
+    let q = clusters::query(
+        &mut src,
+        &[(s.mft_runs[0].0, 1)],
+        10,
+        &ClusterMapOptions::default(),
+        &NoBuildObserver,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(q.owners(), vec![(0, ClaimKind::Metadata)]);
+    // El registro dañado del volumen (25) no reclama nada y se avisa.
+    let stats = src.stats().unwrap();
+    assert_eq!(stats.records, vol.record_count());
+    assert!(stats.damaged > 0);
+    assert!(sum.issues.iter().any(|i| i.code == "records_damaged"));
+}
