@@ -961,6 +961,11 @@ fn sectors_of(blocks: u32, block_size: u16) -> u64 {
     (u64::from(blocks) * u64::from(block_size)).div_ceil(SECTOR_SIZE as u64)
 }
 
+/// Dos primarios describen la misma sesión si comparten la raíz (dirección absoluta) y el bloque.
+fn same_session(a: &VolumeDescriptor, b: &VolumeDescriptor) -> bool {
+    a.root.extent == b.root.extent && a.block_size == b.block_size && a.volume_id == b.volume_id
+}
+
 /// Detecta las sesiones: la del sector 16 y las encadenadas por el tamaño de volumen.
 ///
 /// Una sesión en `p > 0` solo se acepta si su primario usa direcciones absolutas coherentes con
@@ -981,11 +986,18 @@ pub fn detect_sessions(dev: &dyn BlockDevice, retries: u32) -> Result<Vec<Sessio
         let Some(vd) = probe_session(dev, p, retries)? else {
             continue;
         };
-        let end = sectors_of(vd.volume_space_size, vd.block_size);
+        // El tamaño de volumen de una sesión añadida puede ser absoluto (hasta su final desde el
+        // sector 0) o relativo a su inicio (libisoburn); la raíz siempre es absoluta.
+        let size = sectors_of(vd.volume_space_size, vd.block_size);
         let root = sectors_of(vd.root.extent, vd.block_size);
-        if p > 0 && (end <= p + FIRST_DESCRIPTOR || root <= p + FIRST_DESCRIPTOR) {
+        if p > 0 && root <= p + FIRST_DESCRIPTOR {
             continue;
         }
+        let end = if p > 0 && size <= p + FIRST_DESCRIPTOR {
+            p + size
+        } else {
+            size
+        };
         for c in [
             end,
             end.next_multiple_of(16),
@@ -1003,19 +1015,14 @@ pub fn detect_sessions(dev: &dyn BlockDevice, retries: u32) -> Result<Vec<Sessio
     // En libisoburn el principio es una copia de la última sesión: no es una sesión propia.
     let copy_of_later = found.len() > 1
         && found[0].0 == 0
-        && found[1..].iter().any(|(_, v)| {
-            v.root.extent == found[0].1.root.extent
-                && v.volume_space_size == found[0].1.volume_space_size
-        });
+        && found[1..].iter().any(|(_, v)| same_session(v, &found[0].1));
     let at16 = found
         .first()
         .filter(|(p, _)| *p == 0)
         .map(|(_, v)| v.clone());
     let mut out = Vec::new();
     for (p, vd) in found.into_iter().skip(usize::from(copy_of_later)) {
-        let at_sector_16 = at16.as_ref().is_some_and(|z| {
-            z.root.extent == vd.root.extent && z.volume_space_size == vd.volume_space_size
-        });
+        let at_sector_16 = at16.as_ref().is_some_and(|z| same_session(z, &vd));
         out.push(Session {
             number: out.len() as u32 + 1,
             start: p,
@@ -1666,13 +1673,25 @@ impl IsoVolume {
 
     /// Disposición de un fichero.
     pub fn layout(&self, e: &DirEntry) -> FileLayout {
+        layout_of(&e.extents, self.block_size, self.volume_end(), e.complete)
+    }
+
+    /// Final del volumen en bloques: el tamaño declarado, o el inicio de la sesión más el tamaño
+    /// cuando la sesión añadida lo da relativo a su inicio (raíz más allá del tamaño).
+    fn volume_end(&self) -> u32 {
         let vd = self.info.descriptor();
-        layout_of(
-            &e.extents,
-            self.block_size,
-            vd.volume_space_size,
-            e.complete,
-        )
+        let start = self
+            .info
+            .session_in_use
+            .and_then(|n| self.info.sessions.get(n as usize - 1))
+            .map_or(0, |s| {
+                s.start * SECTOR_SIZE as u64 / u64::from(self.block_size)
+            });
+        if start > 0 && vd.root.extent >= vd.volume_space_size {
+            u32::try_from(start + u64::from(vd.volume_space_size)).unwrap_or(u32::MAX)
+        } else {
+            vd.volume_space_size
+        }
     }
 
     /// Lee `len` bytes desde `offset`.

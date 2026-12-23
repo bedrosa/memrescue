@@ -21,7 +21,8 @@ use sha2::{Digest, Sha256};
 
 /// `isoinfo -R` no aplica la reubicación de Rock Ridge (CL/RE): muestra los directorios profundos
 /// bajo `/rr_moved`. Se acepta la diferencia si es solo esa: cada ruta que solo da isoinfo está
-/// bajo `/rr_moved` y su cola aparece, en su sitio original, entre las que solo da el lector.
+/// bajo `/rr_moved` y su cola aparece en su sitio original en el lector, y cada ruta que solo da
+/// el lector es una de esas.
 fn relocated_only(ns: Namespace, want: &BTreeSet<String>, got: &BTreeSet<String>) -> bool {
     if ns != Namespace::RockRidge {
         return false;
@@ -31,12 +32,13 @@ fn relocated_only(ns: Namespace, want: &BTreeSet<String>, got: &BTreeSet<String>
         .map(|p| p.strip_prefix("/rr_moved").filter(|t| t.starts_with('/')))
         .collect::<Option<_>>()
         .unwrap_or_default();
-    let extra: Vec<&String> = got.difference(want).collect();
+    let moved =
+        |p: &String, t: &str| p.len() > t.len() && p.ends_with(t) && !p.starts_with("/rr_moved/");
     !tails.is_empty()
-        && tails.len() == extra.len()
-        && tails
-            .iter()
-            .all(|t| extra.iter().any(|p| p.len() > t.len() && p.ends_with(t)))
+        && tails.iter().all(|t| got.iter().any(|p| moved(p, t)))
+        && got
+            .difference(want)
+            .all(|p| tails.iter().any(|t| moved(p, t)))
 }
 
 /// Texto de un manifiesto (bytes no UTF-8 como U+FFFD, para que se vean en la diferencia).

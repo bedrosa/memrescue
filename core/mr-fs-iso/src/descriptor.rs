@@ -352,7 +352,12 @@ pub fn parse_volume_descriptor(
             found: file_structure_version,
         });
     }
-    if root.extent >= volume_space_size {
+    // En una sesión añadida (descriptor más allá del sector 16) el tamaño puede ser relativo al
+    // inicio de la sesión, que está como mucho 16 sectores antes del descriptor (libisoburn); las
+    // direcciones son absolutas. En la primera sesión el margen es el índice del descriptor.
+    let base = sector.saturating_sub(FIRST_DESCRIPTOR) * SECTOR_SIZE as u64 / u64::from(block_size);
+    let volume_limit = u64::from(volume_space_size) + base;
+    if u64::from(root.extent) >= volume_limit {
         notes.push(VdNote::RootOutsideVolume {
             extent: root.extent,
         });
@@ -362,7 +367,7 @@ pub fn parse_volume_descriptor(
     let (l_path_table, l_path_table_opt) = (le(140), le(144));
     let (m_path_table, m_path_table_opt) = (be(148), be(152));
     for lba in [l_path_table, m_path_table] {
-        if lba >= volume_space_size {
+        if u64::from(lba) >= volume_limit {
             notes.push(VdNote::PathTableOutsideVolume { lba });
         }
     }

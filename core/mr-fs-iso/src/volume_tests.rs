@@ -237,6 +237,32 @@ fn sessions_are_detected_and_older_ones_can_be_opened() {
     assert_eq!(names(&old), vec!["/comun.txt", "/viejo.txt"]);
     assert_eq!(read_all(&old, "/viejo.txt").0, content(10, 900));
     assert!(codes(&old).contains(&"newer_session"));
+    // libisoburn escribe en cada sesión añadida su tamaño relativo a su inicio.
+    let mut rel = img.clone();
+    for x in s.iter().filter(|x| x.start > 0) {
+        let at = (x.start as usize + 16) * BS + 80;
+        let size = (x.volume_space_size - x.start as u32).to_le_bytes();
+        rel[at..at + 4].copy_from_slice(&size);
+        rel[at + 4..at + 8].copy_from_slice(&(x.volume_space_size - x.start as u32).to_be_bytes());
+    }
+    let v = open(rel.clone(), OpenOptions::default()).unwrap();
+    let starts: Vec<u64> = v.info().sessions.iter().map(|x| x.start).collect();
+    assert_eq!(starts, s.iter().map(|x| x.start).collect::<Vec<_>>());
+    let old = open(
+        rel,
+        OpenOptions {
+            session: Some(1),
+            ..OpenOptions::default()
+        },
+    )
+    .unwrap();
+    let e = old.resolve("/viejo.txt").unwrap().entry.unwrap();
+    assert!(
+        old.layout(&e).issues.is_empty(),
+        "{:?}",
+        old.layout(&e).issues
+    );
+    assert_eq!(read_all(&old, "/viejo.txt").0, content(10, 900));
     let e = open(
         img,
         OpenOptions {
