@@ -227,6 +227,7 @@ dependencies = [
  "mr-part",
  "mr-raid",
  "mr-recover",
+ "mr-report",
  "mr-store",
  "mr-vfs",
  "tempfile",
@@ -317,6 +318,18 @@ dependencies = [
  "mr-fs-ntfs",
  "mr-io",
  "mr-vfs",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "mr-report"
+version = "0.2.0"
+dependencies = [
+ "mr-api",
+ "mr-common",
+ "mr-fs-ntfs",
+ "mr-io",
  "tempfile",
  "thiserror",
 ]

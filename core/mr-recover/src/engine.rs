@@ -96,6 +96,16 @@ struct Untrusted {
     sectors: Option<u64>,
 }
 
+/// Extensión en disco de un flujo (#27, lista de sectores RC-13): los bytes
+/// `[offset, offset + length)` del flujo están en los sectores del volumen `lba..lba + sectors`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Extent {
+    offset: u64,
+    length: u64,
+    lba: u64,
+    sectors: u64,
+}
+
 /// Resultado de copiar un flujo.
 #[derive(Debug, Default)]
 struct StreamOut {
@@ -114,6 +124,9 @@ struct StreamOut {
     /// Partes (división): ruta relativa, desplazamiento, longitud y hashes.
     parts: Vec<PartOut>,
     error: Option<(String, &'static str, String)>,
+    /// Extensiones en disco de lo leído, en orden (hasta [`MAX_RANGES`]).
+    extents: Vec<Extent>,
+    extents_truncated: bool,
 }
 
 impl StreamOut {
@@ -149,6 +162,51 @@ impl StreamOut {
             self.truncated = true;
         } else {
             self.untrusted.push(u);
+        }
+    }
+
+    /// Añade una extensión; se une a la anterior si la continúa en el flujo y en el disco
+    /// (`sector`: tamaño de sector de las LBA).
+    fn add_extent(&mut self, e: Extent, sector: u64) {
+        if let Some(l) = self.extents.last_mut() {
+            if l.offset + l.length == e.offset
+                && e.offset.is_multiple_of(sector)
+                && l.lba + l.sectors == e.lba
+            {
+                l.length += e.length;
+                l.sectors += e.sectors;
+                return;
+            }
+        }
+        if self.extents.len() >= MAX_RANGES {
+            self.extents_truncated = true;
+        } else {
+            self.extents.push(e);
+        }
+    }
+
+    /// Extensiones en disco de los bytes `[start, end)` del flujo (todos con el mismo estado de
+    /// tramo). Un byte sin LBA (residente, disperso, sin mapa o comprimido) deja sin extensión el
+    /// resto del tramo, que tiene su mismo estado.
+    fn map_extents(&mut self, r: &dyn StreamReader, start: u64, end: u64, sector: u64) {
+        let mut p = start;
+        while p < end {
+            let Some((lba, n)) = r.locate(p).filter(|x| x.1 > 0) else {
+                break;
+            };
+            let take = n.min(end - p);
+            // En un run, el desplazamiento dentro del sector es el mismo en el flujo y en el
+            // disco (los clústeres están alineados a sector).
+            self.add_extent(
+                Extent {
+                    offset: p,
+                    length: take,
+                    lba,
+                    sectors: (p % sector + take).div_ceil(sector),
+                },
+                sector,
+            );
+            p += take;
         }
     }
 }
@@ -802,6 +860,7 @@ impl Run<'_> {
                     .num("cancelados", t.cancelled_files),
             )
             .num("lineas", self.journal.lines() + 1)
+            .str("resumen_sha256", &self.journal.digest())
             .finish();
         self.line(j)?;
         self.journal
@@ -1265,10 +1324,22 @@ impl Run<'_> {
             Some(p) => o.raw("partes", &p),
             None => o.null("partes"),
         };
+        // Extensiones en disco (#27): campos añadidos al final del objeto (versión 1).
+        let extents = s.extents.iter().map(|e| {
+            Obj::new()
+                .num("desplazamiento", e.offset)
+                .num("longitud", e.length)
+                .num("lba", e.lba)
+                .num("lba_origen", e.lba + base.unwrap_or(0))
+                .num("sectores", e.sectors)
+                .finish()
+        });
         o.opt_obj(
             "error",
             s.error.as_ref().map(|(c, code, m)| error_obj(c, code, m)),
         )
+        .raw("extensiones", &array(extents))
+        .bool("extensiones_truncadas", s.extents_truncated)
         .finish()
     }
 
@@ -1693,6 +1764,7 @@ impl Run<'_> {
             }
             for rg in &c.ranges {
                 so.counts[state_index(rg.state)] += rg.length;
+                so.map_extents(r, rg.offset, rg.offset + rg.length, sector);
                 if rg.state.is_trustworthy() {
                     continue;
                 }

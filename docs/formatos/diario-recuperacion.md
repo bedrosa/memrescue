@@ -20,7 +20,9 @@ HTML de #27 (RC-10 a RC-13) se derivan de él sin volver a leer el origen.
   directorio aparece cuando se crea o reutiliza, o al salir de él si no se llegó a crear), y `fin`.
 - **Estabilidad**: los nombres de campo y los códigos son estables dentro de una versión
   (`cabecera.version`); un cambio incompatible incrementa la versión. Campos nuevos se pueden añadir al
-  final de un objeto sin cambiar la versión: los lectores deben ignorar los que no conocen.
+  final de un objeto sin cambiar la versión: los lectores deben ignorar los que no conocen. Así se
+  añadieron en #27 `extensiones`, `extensiones_truncadas` y `fin.resumen_sha256` (ADR-030); los
+  diarios anteriores, sin ellos, se siguen leyendo.
 - **Determinismo**: dos recuperaciones iguales dan las mismas líneas salvo `cabecera.id`,
   `cabecera.inicio`, `cabecera.destino.raiz`, `cabecera.origen.ruta` y `fin.fin`.
 
@@ -103,6 +105,8 @@ Además de los comunes:
 | `hashes` | `{ambito, crc32, md5, sha1, sha256}` de los bytes **escritos**. `ambito`: `contenido` (ningún tramo no fiable: es el hash del contenido), `escrito_con_relleno` (hay tramos no fiables: **solo** identifica el fichero escrito, nunca es el hash del original) o `no_calculado` (sin valores) |
 | `partes` | `null` o lista `{destino, desplazamiento, longitud, hashes}` de cada parte (`hashes` con el mismo ámbito que el conjunto) |
 | `error` | `null` o `{clase, codigo, mensaje}` del flujo |
+| `extensiones` | (#27) Hasta 10 000 extensiones en disco de lo leído, en orden de desplazamiento: `{desplazamiento, longitud, lba, lba_origen, sectores}` (bytes del flujo en los sectores `lba_origen..lba_origen + sectores` del origen; `lba` del volumen). Se unen las contiguas en el flujo y en el disco. Sin extensión: residente, disperso, comprimido, no leído (`omitido_*`) o sin LBA. Es la lista de sectores de [`informes.md`](informes.md) |
+| `extensiones_truncadas` | (#27) Hay más extensiones que las listadas |
 
 ## Línea `fin`
 
@@ -113,13 +117,14 @@ Además de los comunes:
 | `motivo` | Motivo de una recuperación `fallida` (destino lleno...), si no `null` |
 | `totales` | `ficheros_planificados`, `directorios_planificados`, `ficheros_escritos`, `directorios_creados`, `directorios_fusionados`, `bytes_escritos`, `bytes_no_fiables`, `bytes_relleno`, `escritos_por_estado` (objeto por estado final), `omitidos_por_estado`, `omitidos_por_conflicto`, `omitidos_identicos`, `no_soportados`, `errores`, `renombrados`, `rutas_largas`, `marcados_incompletos`, `cancelados` |
 | `lineas` | Número de líneas del diario, esta incluida (comprobación de integridad) |
+| `resumen_sha256` | (#27) SHA-256 (hexadecimal en minúsculas) de todos los bytes anteriores a esta línea, saltos de línea incluidos: detecta una línea editada, quitada o añadida. Es integridad, no autenticidad (quien edite el diario a propósito puede recalcularlo) |
 
 ## Ejemplo (abreviado)
 
 ```json
 {"tipo":"cabecera","version":1,"motor":"0.2.0","id":"e7be58188d600000","inicio":"2026-10-25T19:27:20Z","origen":{"ruta":"...","descripcion":"RAW (sector a sector)","tamano":33554432,"tamano_sector":512,"lba_volumen":null,"sistema_archivos":"ntfs","tamano_cluster":4096},"destino":{"raiz":"...","flujos_con_nombre":true,"distingue_mayusculas":false,"tamano_maximo_fichero":null,"capacidades":"sonda"},"opciones":{...},"seleccion":[{"nodo":20,"ruta":"/sobrescritura"}],"filtro":{...},"plan":{"ficheros":5,"directorios":1,"bytes":...}}
-{"tipo":"fichero","nodo":84,"ruta_virtual":"/sobrescritura/objetivo_3.bin","nombre":"objetivo_3.bin","nombre_utf16":null,...,"estado_inicial":"parcial","estado":"parcial","accion":"escrito","conflicto":null,"flujos":[{"nombre":"","destino":"sobrescritura/objetivo_3.bin","forma":"principal","tamano":65536,"bytes_escritos":65536,"bytes_por_estado":{"data":24576,...,"possibly_overwritten":40960},"bytes_no_fiables":40960,"bytes_relleno":40960,"tramos_no_fiables":[{"desplazamiento":0,"longitud":40960,"estado":"possibly_overwritten","relleno":true,"lba":43112,"lba_origen":43112,"sectores":80}],"tramos_truncados":false,"hashes":{"ambito":"escrito_con_relleno","crc32":"03c06363","md5":"...","sha1":"...","sha256":"..."},"partes":null,"error":null}],"marca_incompleto":"sobrescritura/objetivo_3.bin.mrbad","fechas_aplicadas":true,"error":null}
-{"tipo":"fin","estado":"completa","fin":"2026-10-25T19:27:20Z","motivo":null,"totales":{...},"lineas":40}
+{"tipo":"fichero","nodo":84,"ruta_virtual":"/sobrescritura/objetivo_3.bin","nombre":"objetivo_3.bin","nombre_utf16":null,...,"estado_inicial":"parcial","estado":"parcial","accion":"escrito","conflicto":null,"flujos":[{"nombre":"","destino":"sobrescritura/objetivo_3.bin","forma":"principal","tamano":65536,"bytes_escritos":65536,"bytes_por_estado":{"data":24576,...,"possibly_overwritten":40960},"bytes_no_fiables":40960,"bytes_relleno":40960,"tramos_no_fiables":[{"desplazamiento":0,"longitud":40960,"estado":"possibly_overwritten","relleno":true,"lba":43112,"lba_origen":43112,"sectores":80}],"tramos_truncados":false,"hashes":{"ambito":"escrito_con_relleno","crc32":"03c06363","md5":"...","sha1":"...","sha256":"..."},"partes":null,"error":null,"extensiones":[{"desplazamiento":0,"longitud":65536,"lba":43112,"lba_origen":43112,"sectores":128}],"extensiones_truncadas":false}],"marca_incompleto":"sobrescritura/objetivo_3.bin.mrbad","fechas_aplicadas":true,"error":null}
+{"tipo":"fin","estado":"completa","fin":"2026-10-25T19:27:20Z","motivo":null,"totales":{...},"lineas":40,"resumen_sha256":"..."}
 ```
 
 ## Pruebas
@@ -127,4 +132,7 @@ Además de los comunes:
 `core/mr-recover/tests` (un analizador JSON propio e independiente del escritor lee cada línea):
 cabecera y `fin` con `lineas` exacto también al cancelar, acciones y conflictos, nombres con
 `nombre_utf16`, tramos con LBA exacta de sectores ilegibles simulados y de clústeres reasignados del
-corpus, ámbitos de hash, partes, flujos hermanos y determinismo entre dos ejecuciones.
+corpus, ámbitos de hash, partes, flujos hermanos y determinismo entre dos ejecuciones; extensiones y
+`resumen_sha256` (`tests/ntfs.rs`). El lector estricto de `mr-report` valida cada campo
+([`informes.md`](informes.md)) y `cli/tests/report.rs` compara las extensiones con los runs del
+corpus.
