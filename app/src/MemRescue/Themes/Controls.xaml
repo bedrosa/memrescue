@@ -129,9 +129,20 @@
     <Style TargetType="ToolBarTray">
         <Setter Property="Background" Value="{DynamicResource PanelBrush}" />
     </Style>
+    <!-- Barra sin botón de desbordamiento: la plantilla del sistema lo pinta con colores fijos. -->
     <Style TargetType="ToolBar">
         <Setter Property="Background" Value="{DynamicResource PanelBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource WindowTextBrush}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToolBar">
+                    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                        <ToolBarPanel x:Name="PART_ToolBarPanel" IsItemsHost="True" Margin="2,1" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
     <Style TargetType="ProgressBar">
         <Setter Property="Background" Value="{DynamicResource ControlBackgroundBrush}" />
@@ -414,4 +425,5 @@
         <Setter Property="Foreground" Value="{DynamicResource HintTextBrush}" />
         <Setter Property="TextWrapping" Value="Wrap" />
     </Style>
+    <Style x:Key="{x:Static ToolBar.ComboBoxStyleKey}" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}" />
 </ResourceDictionary>
