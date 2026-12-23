@@ -79,7 +79,7 @@ Referencias abreviadas a documentos de investigación: `F1-05` = `investigacion/
 | FS-06 | NTFS: $LogFile (journal, beta) | Información adicional | Reconstrucción | MAN, F1-05 | M D | `mr-fs-ntfs` | No iniciado | Imágenes con journal | DMDE no hace replay completo |
 | FS-07 | FAT12/16/32 | Boot, FAT1/FAT2, directorios, LFN | Base | MAN, F1-07 | M B | `mr-fs-fat` | No iniciado | mkfs.fat / format | Lógica DMDE no verificada (INV-04) |
 | FS-08 | exFAT | Lectura | Base | MAN, F1-07 | M B | `mr-fs-exfat` | No iniciado | Imágenes exFAT | INV-04 |
-| FS-09 | Ext2/3/4 | Inodos, extents, journal, 64-bit, codificaciones | Base | MAN, F1-05 §5.5 | M D (superbloque) | `mr-fs-ext` | No iniciado | mkfs.ext2/3/4 | Resto INV-04 |
+| FS-09 | Ext2/3/4 | Inodos, extents, journal, 64-bit, codificaciones | Base | MAN, F1-05 §5.5 | M D (superbloque) | `mr-fs-ext` | **Lectura hecha (#92, ADR-036)**: superbloque y copia, grupos (`meta_bg`, `flex_bg`, `64bit`) con sumas, inodos con suma, extents, punteros, datos en línea, `htree`, diario jbd2 validado, borrados por entrada e inodo con recuperabilidad; corpus contra TSK y debugfs. Sin reproducción del diario, `mr-vfs` ni interfaz | mkfs.ext2/3/4 | Resto INV-04 |
 | FS-10 | HFS+/HFSX | Catálogo, extents, resource fork | Base | MAN, F1-07 | M B | `mr-fs-hfsplus` | No iniciado | Imágenes HFS+ | INV-04 |
 | FS-11 | APFS | Contenedor, omap, volúmenes | Base | MAN, F1-05 §5.6 | M D (superbloque) | `mr-fs-apfs` | No iniciado | Imágenes APFS (generación a investigar) | Cifrado APFS fuera de alcance ? |
 | FS-12 | ReFS (hasta v3.14) | Lectura | Base | MAN, changelog | M B | `mr-fs-refs` | No iniciado | Imágenes ReFS (Windows Server/Pro for Workstations) | Especificación pública escasa: alto riesgo |
