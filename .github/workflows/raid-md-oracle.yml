@@ -1,0 +1,91 @@
+name: RAID md oracle
+
+# Oráculo independiente del RAID virtual (issue #82, ADR-031). Un ejecutor Ubuntu desechable crea
+# arrays con Linux md (mdadm) sobre ficheros con dispositivos de bucle, escribe una imagen lógica
+# determinista a través de /dev/mdX y registra lo que md devuelve y lo que publica en sysfs; después
+# mr-raid lee los miembros (completos, sin uno y, en RAID-6, sin dos) y debe dar exactamente el
+# mismo contenido, paridad coherente y los mismos miembros que el generador de las pruebas. Nada se
+# instala en el equipo del desarrollador; las imágenes no se publican (se recrean en cada ejecución).
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main", "feat/**", "fix/**"]
+    paths:
+      - "core/mr-raid/**"
+      - "core/mr-io/**"
+      - "tests/generators/raid/**"
+      - ".github/workflows/raid-md-oracle.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: raid-md-oracle-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  DEBIAN_FRONTEND: noninteractive
+
+jobs:
+  oracle:
+    name: mr-raid against Linux md arrays
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install mdadm and load the md personalities
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends mdadm
+          if ! sudo modprobe raid456; then
+            sudo apt-get install -y -q --no-install-recommends "linux-modules-extra-$(uname -r)"
+            sudo modprobe raid456
+          fi
+          sudo modprobe raid0
+          sudo modprobe raid1
+          sudo modprobe linear || echo "md linear no disponible en este núcleo"
+          cat /proc/mdstat
+      - name: Create the md arrays (truth from md)
+        run: bash tests/generators/raid/make_md_arrays.sh out/md
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: rust-raid-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: rust-raid-${{ runner.os }}-
+      - name: mr-raid against the md arrays
+        env:
+          MR_RAID_MD_DIR: ${{ github.workspace }}/out/md
+        run: cargo test -p mr-raid --release --locked --test md_oracle -- --ignored --nocapture
+      - name: Provenance and md parameters (no images)
+        if: always()
+        run: |
+          mkdir -p out/artifact
+          {
+            echo "MemRescue RAID md oracle"
+            echo "commit: $GITHUB_SHA"
+            echo "workflow: $GITHUB_WORKFLOW (run $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT)"
+            echo "runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            echo "kernel: $(uname -srm)"
+            echo "os: $(. /etc/os-release && echo "$PRETTY_NAME")"
+            echo "mdadm: $(mdadm --version 2>&1 | head -n 1)"
+            echo "skipped arrays: $(cat out/md/skipped.txt 2>/dev/null | tr '\n' ' ')"
+          } > out/artifact/PROVENANCE.txt
+          cat out/artifact/PROVENANCE.txt
+          if [ -d out/md ]; then
+            (cd out/md && find . -name '*.toml' -o -name '*.txt' | tar -cf ../../out/artifact/md-parameters.tar -T -)
+          fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: raid-md-oracle
+          path: out/artifact
+          retention-days: 30
+          if-no-files-found: warn
