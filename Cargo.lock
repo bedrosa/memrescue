@@ -233,6 +233,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mr-changes"
+version = "0.2.0"
+dependencies = [
+ "crc32fast",
+ "hex",
+ "mr-io",
+ "sha2",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "mr-common"
 version = "0.2.0"
 dependencies = [
