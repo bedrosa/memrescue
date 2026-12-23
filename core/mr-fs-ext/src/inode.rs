@@ -239,9 +239,7 @@ pub fn parse_inode(sb: &Superblock, ino: u32, raw: &[u8]) -> Inode {
     let extra_isize = if large { le16(raw, 0x80) } else { 0 };
     // Un campo ampliado existe si cabe dentro de `128 + extra_isize` y del inodo.
     let fits = |off: usize, len: usize| {
-        large
-            && off + len <= GOOD_OLD_INODE_SIZE + usize::from(extra_isize)
-            && off + len <= isz
+        large && off + len <= GOOD_OLD_INODE_SIZE + usize::from(extra_isize) && off + len <= isz
     };
     let time = |lo: usize, extra: usize| {
         let base = i64::from(le32(raw, lo) as i32);
@@ -342,11 +340,7 @@ mod tests {
             "2023-11-14 22:13:20"
         );
         assert_eq!(
-            ExtTime {
-                secs: -1,
-                nanos: 0
-            }
-            .to_string(),
+            ExtTime { secs: -1, nanos: 0 }.to_string(),
             "1969-12-31 23:59:59"
         );
         // Ampliación de época: 2^32 s después de 1970 = 2106-02-07 06:28:16.

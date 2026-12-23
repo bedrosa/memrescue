@@ -79,9 +79,16 @@ pub struct Run {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MapIssue {
     /// Cabecera de extents no válida (firma, recuentos o profundidad).
-    ExtentHeader { block: Option<u64>, reason: &'static str },
+    ExtentHeader {
+        block: Option<u64>,
+        reason: &'static str,
+    },
     /// Extent o índice que apunta fuera del volumen o con longitud nula.
-    ExtentOutside { logical: u64, physical: u64, len: u64 },
+    ExtentOutside {
+        logical: u64,
+        physical: u64,
+        len: u64,
+    },
     /// Extents desordenados o solapados.
     ExtentOrder { logical: u64 },
     /// Suma de un bloque del árbol (`metadata_csum`) incorrecta.
@@ -251,11 +258,13 @@ fn finish(found: Vec<Run>, p: &MapParams<'_>, issues: &mut Vec<MapIssue>) -> Vec
         if end <= start {
             continue;
         }
-        if start > pos && !acc.push(Run {
-            logical: pos,
-            len: start - pos,
-            kind: gap,
-        }) {
+        if start > pos
+            && !acc.push(Run {
+                logical: pos,
+                len: start - pos,
+                kind: gap,
+            })
+        {
             break;
         }
         let kind = match r.kind {
@@ -368,7 +377,10 @@ pub(crate) fn map_extents(
     let mut meta = 0u64;
     match header(root, 4) {
         Err(reason) => {
-            issues.push(MapIssue::ExtentHeader { block: None, reason });
+            issues.push(MapIssue::ExtentHeader {
+                block: None,
+                reason,
+            });
             found.push(Run {
                 logical: 0,
                 len: p.blocks,

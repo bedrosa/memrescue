@@ -103,7 +103,10 @@ impl fmt::Display for SbProbe {
 pub enum SuperSource {
     Primary,
     /// Copia del grupo `group` (en el byte `offset`).
-    Backup { group: u32, offset: u64 },
+    Backup {
+        group: u32,
+        offset: u64,
+    },
 }
 
 /// Estado de la copia del superbloque del grupo 1.
@@ -113,9 +116,13 @@ pub enum BackupState {
     Absent,
     Matches,
     /// Describe otro volumen (campos distintos).
-    Differs { fields: Vec<&'static str> },
+    Differs {
+        fields: Vec<&'static str>,
+    },
     Invalid(SuperError),
-    Unreadable { lbas: Vec<u64> },
+    Unreadable {
+        lbas: Vec<u64>,
+    },
     OutsideSource,
     /// Es la que se usa.
     InUse,
@@ -168,10 +175,18 @@ pub enum JournalState {
     /// Sin `has_journal`.
     None,
     /// Diario en otro dispositivo.
-    External { device: u32, uuid: [u8; 16] },
+    External {
+        device: u32,
+        uuid: [u8; 16],
+    },
     Internal(JournalInfo),
-    Invalid { inode: u32, reason: String },
-    Unreadable { inode: u32 },
+    Invalid {
+        inode: u32,
+        reason: String,
+    },
+    Unreadable {
+        inode: u32,
+    },
 }
 
 impl JournalState {
@@ -190,25 +205,51 @@ impl JournalState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExtAnomaly {
     SuperPrimaryInvalid(SuperError),
-    SuperPrimaryUnreadable { lbas: Vec<u64> },
+    SuperPrimaryUnreadable {
+        lbas: Vec<u64>,
+    },
     SuperPrimaryOutsideSource,
     SuperBackupInvalid(SuperError),
-    SuperBackupUnreadable { lbas: Vec<u64> },
-    SuperBackupDiffers { fields: Vec<&'static str> },
+    SuperBackupUnreadable {
+        lbas: Vec<u64>,
+    },
+    SuperBackupDiffers {
+        fields: Vec<&'static str>,
+    },
     Super(SuperNote),
-    VolumeTruncated { volume_bytes: u64, source_bytes: u64 },
+    VolumeTruncated {
+        volume_bytes: u64,
+        source_bytes: u64,
+    },
     /// Descriptor principal ilegible o con suma incorrecta: se usa la copia de reserva.
-    GroupDescFromBackup { group: u32 },
+    GroupDescFromBackup {
+        group: u32,
+    },
     /// Descriptor con suma incorrecta y sin copia útil: se usa con cautela.
-    GroupDescChecksum { group: u32 },
-    GroupDescUnreadable { group: u32, lbas: Vec<u64> },
-    GroupDescInvalid { group: u32, problem: GroupProblem },
+    GroupDescChecksum {
+        group: u32,
+    },
+    GroupDescUnreadable {
+        group: u32,
+        lbas: Vec<u64>,
+    },
+    GroupDescInvalid {
+        group: u32,
+        problem: GroupProblem,
+    },
     /// Más anomalías de grupo de las que se guardan.
-    GroupAnomaliesTruncated { more: u64 },
+    GroupAnomaliesTruncated {
+        more: u64,
+    },
     JournalExternal,
-    JournalInvalid { reason: String },
+    JournalInvalid {
+        reason: String,
+    },
     JournalUnreadable,
-    JournalPending { start: u32, sequence: u32 },
+    JournalPending {
+        start: u32,
+        sequence: u32,
+    },
 }
 
 impl ExtAnomaly {
@@ -360,7 +401,9 @@ impl VolumeInfo {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InodeRead {
     Ok(Inode),
-    Unreadable { lbas: Vec<u64> },
+    Unreadable {
+        lbas: Vec<u64>,
+    },
     OutsideSource,
     /// El descriptor de su grupo no es utilizable.
     NoGroup,
@@ -487,16 +530,34 @@ pub enum ListingIssue {
     NotADirectory,
     InodeUnavailable,
     Layout(LayoutIssue),
-    Block { logical: u64, issue: BlockIssue },
-    BlockUnreadable { logical: u64, lbas: Vec<u64> },
-    BlockOutside { logical: u64 },
-    BlockUnmapped { logical: u64, blocks: u64 },
+    Block {
+        logical: u64,
+        issue: BlockIssue,
+    },
+    BlockUnreadable {
+        logical: u64,
+        lbas: Vec<u64>,
+    },
+    BlockOutside {
+        logical: u64,
+    },
+    BlockUnmapped {
+        logical: u64,
+        blocks: u64,
+    },
     /// Directorio borrado: bloque asignado hoy a otro fichero (no se interpreta).
-    BlockReused { logical: u64 },
-    HtreeInvalid { reason: &'static str },
+    BlockReused {
+        logical: u64,
+    },
+    HtreeInvalid {
+        reason: &'static str,
+    },
     TooManyEntries,
     /// Entrada viva cuyo inodo está libre según su mapa de bits.
-    LiveEntryFreeInode { name: Vec<u8>, inode: u32 },
+    LiveEntryFreeInode {
+        name: Vec<u8>,
+        inode: u32,
+    },
 }
 
 impl ListingIssue {
@@ -742,7 +803,8 @@ impl ExtVolume {
                             if d.is_empty() {
                                 BackupState::Matches
                             } else {
-                                anomalies.push(ExtAnomaly::SuperBackupDiffers { fields: d.clone() });
+                                anomalies
+                                    .push(ExtAnomaly::SuperBackupDiffers { fields: d.clone() });
                                 BackupState::Differs { fields: d }
                             }
                         }
@@ -751,7 +813,8 @@ impl ExtVolume {
                             BackupState::Invalid(e)
                         }
                         Err(SbProbe::Unreadable { lbas }) => {
-                            anomalies.push(ExtAnomaly::SuperBackupUnreadable { lbas: lbas.clone() });
+                            anomalies
+                                .push(ExtAnomaly::SuperBackupUnreadable { lbas: lbas.clone() });
                             BackupState::Unreadable { lbas }
                         }
                         Err(_) => BackupState::OutsideSource,
@@ -899,12 +962,18 @@ impl ExtVolume {
                 };
                 match (backup, &primary) {
                     (Some(d), _) => {
-                        note(ExtAnomaly::GroupDescFromBackup { group: g }, &mut group_anomalies);
+                        note(
+                            ExtAnomaly::GroupDescFromBackup { group: g },
+                            &mut group_anomalies,
+                        );
                         self.info.groups_from_backup += 1;
                         chosen = Some(d);
                     }
                     (None, Ok(_)) => {
-                        note(ExtAnomaly::GroupDescChecksum { group: g }, &mut group_anomalies);
+                        note(
+                            ExtAnomaly::GroupDescChecksum { group: g },
+                            &mut group_anomalies,
+                        );
                     }
                     (None, Err(lbas)) => {
                         note(
@@ -927,7 +996,10 @@ impl ExtVolume {
                             ExtAnomaly::GroupDescInvalid { group: g, problem },
                             &mut group_anomalies,
                         );
-                        GroupState::Invalid { desc: d, reason: problem }
+                        GroupState::Invalid {
+                            desc: d,
+                            reason: problem,
+                        }
                     }
                     None => GroupState::Ok(d),
                 },
@@ -988,7 +1060,10 @@ impl ExtVolume {
         let d = &chunk.data;
         let be = |o: usize| u32::from_be_bytes([d[o], d[o + 1], d[o + 2], d[o + 3]]);
         if be(0) != 0xC03B_3998 {
-            return invalid(self, format!("firma 0x{:08X} (se espera 0xC03B3998)", be(0)));
+            return invalid(
+                self,
+                format!("firma 0x{:08X} (se espera 0xC03B3998)", be(0)),
+            );
         }
         let version = be(4);
         if version != 3 && version != 4 {
@@ -1252,7 +1327,8 @@ impl ExtVolume {
         layout
             .issues
             .extend(map.issues.iter().cloned().map(LayoutIssue::Map));
-        let (mut free, mut used, mut unknown, mut needed, mut mapped) = (0u64, 0u64, 0u64, 0u64, 0u64);
+        let (mut free, mut used, mut unknown, mut needed, mut mapped) =
+            (0u64, 0u64, 0u64, 0u64, 0u64);
         for r in &map.runs {
             match r.kind {
                 RunKind::Hole => layout.extents.push(Extent {
@@ -1405,7 +1481,11 @@ impl ExtVolume {
         Ok(c.all_trustworthy().then_some(c.data))
     }
 
-    fn classify(&self, raw: &crate::dir::RawEntry, in_deleted_dir: bool) -> Result<DirEntry, ExtError> {
+    fn classify(
+        &self,
+        raw: &crate::dir::RawEntry,
+        in_deleted_dir: bool,
+    ) -> Result<DirEntry, ExtError> {
         let dirent_type = if self.info.sb.filetype() {
             FileType::from_dirent(raw.file_type)
         } else {
@@ -1505,14 +1585,20 @@ impl ExtVolume {
             let p = parse_block(&inode.block[4..], &o);
             raws.extend(p.entries);
             for i in p.issues {
-                l.issues.push(ListingIssue::Block { logical: 0, issue: i });
+                l.issues.push(ListingIssue::Block {
+                    logical: 0,
+                    issue: i,
+                });
             }
             if let Some(x) = inode.inline_xattr_data() {
                 if !x.is_empty() {
                     let p = parse_block(x, &o);
                     raws.extend(p.entries);
                     for i in p.issues {
-                        l.issues.push(ListingIssue::Block { logical: 1, issue: i });
+                        l.issues.push(ListingIssue::Block {
+                            logical: 1,
+                            issue: i,
+                        });
                     }
                 }
             }
@@ -1536,7 +1622,8 @@ impl ExtVolume {
                             let data = match self.read_block(phys + k)? {
                                 BlockData::Ok(d) => d,
                                 BlockData::Unreadable(lbas) => {
-                                    l.issues.push(ListingIssue::BlockUnreadable { logical, lbas });
+                                    l.issues
+                                        .push(ListingIssue::BlockUnreadable { logical, lbas });
                                     continue;
                                 }
                                 BlockData::Outside => {
@@ -1682,14 +1769,23 @@ impl ExtVolume {
         let mut seen: HashSet<(u32, bool)> = HashSet::new();
         seen.insert((start, start_deleted));
         // Pila: (inodo, borrado, ruta, índice del padre, profundidad).
-        let mut stack: Vec<(u32, bool, String, Option<usize>, usize)> =
-            vec![(start, start_deleted, base.trim_end_matches('/').to_string(), None, 0)];
+        let mut stack: Vec<(u32, bool, String, Option<usize>, usize)> = vec![(
+            start,
+            start_deleted,
+            base.trim_end_matches('/').to_string(),
+            None,
+            0,
+        )];
         let mut index = 0usize;
         while let Some((ino, del, path, parent, depth)) = stack.pop() {
             let l = self.list_dir_ext(ino, del)?;
             if !l.issues.is_empty() {
                 s.problems.push(DirProblem {
-                    path: if path.is_empty() { "/".into() } else { path.clone() },
+                    path: if path.is_empty() {
+                        "/".into()
+                    } else {
+                        path.clone()
+                    },
                     issues: l.issues.clone(),
                 });
             }

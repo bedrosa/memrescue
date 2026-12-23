@@ -191,17 +191,43 @@ impl SuperMode {
 /// Defecto que impide interpretar el superbloque (en cualquier modo).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SuperError {
-    Magic { found: u16 },
-    BlockSize { log: u32 },
-    ClusterSize { log_block: u32, log_cluster: u32 },
-    BlocksPerGroup { value: u32, max: u32 },
-    InodesPerGroup { value: u32, max: u32 },
-    InodeSize { value: u16 },
-    FirstDataBlock { value: u32 },
-    NoBlocks { blocks: u64, first_data_block: u32 },
-    TooManyGroups { groups: u64 },
-    DescSize { value: u16 },
-    FirstInode { value: u32 },
+    Magic {
+        found: u16,
+    },
+    BlockSize {
+        log: u32,
+    },
+    ClusterSize {
+        log_block: u32,
+        log_cluster: u32,
+    },
+    BlocksPerGroup {
+        value: u32,
+        max: u32,
+    },
+    InodesPerGroup {
+        value: u32,
+        max: u32,
+    },
+    InodeSize {
+        value: u16,
+    },
+    FirstDataBlock {
+        value: u32,
+    },
+    NoBlocks {
+        blocks: u64,
+        first_data_block: u32,
+    },
+    TooManyGroups {
+        groups: u64,
+    },
+    DescSize {
+        value: u16,
+    },
+    FirstInode {
+        value: u32,
+    },
     /// Es un diario externo (`journal_dev`), no un sistema de archivos.
     JournalDevice,
     /// Rechazo del modo estricto.
@@ -285,20 +311,43 @@ impl fmt::Display for SuperError {
 /// superbloque en modo estricto; en tolerante son anomalías sospechosas.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SuperNote {
-    RevLevel { value: u32 },
-    InodesCount { declared: u32, expected: u64 },
-    FirstDataBlockUnexpected { value: u32, expected: u32 },
-    UnknownIncompat { bits: u32 },
+    RevLevel {
+        value: u32,
+    },
+    InodesCount {
+        declared: u32,
+        expected: u64,
+    },
+    FirstDataBlockUnexpected {
+        value: u32,
+        expected: u32,
+    },
+    UnknownIncompat {
+        bits: u32,
+    },
     /// `compression` o `dirdata`: los datos o los directorios no se interpretan bien.
-    UnsupportedIncompat { name: &'static str },
-    Checksum { stored: u32, computed: u32 },
-    ChecksumType { value: u8 },
+    UnsupportedIncompat {
+        name: &'static str,
+    },
+    Checksum {
+        stored: u32,
+        computed: u32,
+    },
+    ChecksumType {
+        value: u8,
+    },
     // Informativas.
-    NotClean { state: u16 },
-    ErrorsRecorded { count: u32 },
+    NotClean {
+        state: u16,
+    },
+    ErrorsRecorded {
+        count: u32,
+    },
     NeedsRecovery,
     OrphansPending,
-    UnknownRoCompat { bits: u32 },
+    UnknownRoCompat {
+        bits: u32,
+    },
     Encrypted,
     Casefold,
     Mmp,
@@ -538,8 +587,12 @@ pub fn parse_superblock(raw: &[u8], mode: SuperMode) -> Result<Superblock, Super
         });
     }
     let bit64 = fi & incompat::BIT64 != 0;
-    let blocks_count =
-        u64::from(le32(raw, 0x04)) | if bit64 { u64::from(le32(raw, 0x150)) << 32 } else { 0 };
+    let blocks_count = u64::from(le32(raw, 0x04))
+        | if bit64 {
+            u64::from(le32(raw, 0x150)) << 32
+        } else {
+            0
+        };
     if blocks_count <= u64::from(first_data_block) {
         return Err(SuperError::NoBlocks {
             blocks: blocks_count,
@@ -654,9 +707,17 @@ pub fn parse_superblock(raw: &[u8], mode: SuperMode) -> Result<Superblock, Super
         inodes_count,
         blocks_count,
         r_blocks_count: u64::from(le32(raw, 0x08))
-            | if bit64 { u64::from(le32(raw, 0x154)) << 32 } else { 0 },
+            | if bit64 {
+                u64::from(le32(raw, 0x154)) << 32
+            } else {
+                0
+            },
         free_blocks_count: u64::from(le32(raw, 0x0C))
-            | if bit64 { u64::from(le32(raw, 0x158)) << 32 } else { 0 },
+            | if bit64 {
+                u64::from(le32(raw, 0x158)) << 32
+            } else {
+                0
+            },
         free_inodes_count: le32(raw, 0x10),
         first_data_block,
         log_block_size,
@@ -867,7 +928,8 @@ pub(crate) mod tests {
     /// Superbloque mínimo válido (bloques de 1 KiB, 1 grupo).
     pub fn minimal() -> Vec<u8> {
         let mut b = vec![0u8; 1024];
-        let put32 = |b: &mut Vec<u8>, o: usize, v: u32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        let put32 =
+            |b: &mut Vec<u8>, o: usize, v: u32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
         put32(&mut b, 0x00, 128); // inodos
         put32(&mut b, 0x04, 4096); // bloques
         put32(&mut b, 0x14, 1);
@@ -892,7 +954,9 @@ pub(crate) mod tests {
         let mut b = minimal();
         b[0x38] = 0;
         assert_eq!(
-            parse_superblock(&b, SuperMode::Tolerant).unwrap_err().code(),
+            parse_superblock(&b, SuperMode::Tolerant)
+                .unwrap_err()
+                .code(),
             "sb_magic"
         );
         // Recuento de inodos incoherente: estricto lo rechaza, tolerante lo informa.

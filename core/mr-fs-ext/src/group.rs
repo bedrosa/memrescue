@@ -76,8 +76,20 @@ pub fn desc_checksum(sb: &Superblock, g: u32, raw: &[u8]) -> Option<u16> {
 /// Interpreta el descriptor del grupo `g`.
 pub fn parse_desc(sb: &Superblock, g: u32, raw: &[u8], from_backup: bool) -> GroupDesc {
     let wide = sb.is_64bit() && raw.len() >= 64;
-    let hi32 = |o: usize| if wide { u64::from(le32(raw, o)) << 32 } else { 0 };
-    let hi16 = |o: usize| if wide { u32::from(le16(raw, o)) << 16 } else { 0 };
+    let hi32 = |o: usize| {
+        if wide {
+            u64::from(le32(raw, o)) << 32
+        } else {
+            0
+        }
+    };
+    let hi16 = |o: usize| {
+        if wide {
+            u32::from(le16(raw, o)) << 16
+        } else {
+            0
+        }
+    };
     let checksum = le16(raw, 0x1E);
     let checksum_ok = desc_checksum(sb, g, raw).map(|c| c == checksum);
     GroupDesc {
@@ -100,9 +112,14 @@ pub fn parse_desc(sb: &Superblock, g: u32, raw: &[u8], from_backup: bool) -> Gro
 pub enum GroupState {
     Ok(GroupDesc),
     /// Ni la copia principal ni la de reserva se pudieron leer.
-    Unreadable { lbas: Vec<u64> },
+    Unreadable {
+        lbas: Vec<u64>,
+    },
     /// Ubicaciones fuera del volumen (descriptor dañado).
-    Invalid { desc: GroupDesc, reason: GroupProblem },
+    Invalid {
+        desc: GroupDesc,
+        reason: GroupProblem,
+    },
 }
 
 impl GroupState {
@@ -133,7 +150,9 @@ pub enum GroupProblem {
 impl fmt::Display for GroupProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            GroupProblem::BlockBitmapOutside => "el mapa de bits de bloques queda fuera del volumen",
+            GroupProblem::BlockBitmapOutside => {
+                "el mapa de bits de bloques queda fuera del volumen"
+            }
             GroupProblem::InodeBitmapOutside => "el mapa de bits de inodos queda fuera del volumen",
             GroupProblem::InodeTableOutside => "la tabla de inodos queda fuera del volumen",
         })

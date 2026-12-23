@@ -136,7 +136,7 @@ pub fn parse_block(data: &[u8], o: &BlockOptions) -> ParsedBlock {
         } else {
             (usize::from(le16(data, off + 6)), 0)
         };
-        if rl < 8 || rl % 4 != 0 || off + rl > end || 8 + name_len > rl {
+        if rl < 8 || !rl.is_multiple_of(4) || off + rl > end || 8 + name_len > rl {
             out.issues.push(BlockIssue::BadEntry {
                 offset: off as u32,
                 rec_len: rl as u32,
@@ -201,7 +201,7 @@ fn scan_slack(data: &[u8], from: usize, to: usize, o: &BlockOptions, out: &mut P
             && name_len >= 1
             && p + 8 + name_len <= to
             && rl >= 8 + name_len
-            && rl % 4 == 0
+            && rl.is_multiple_of(4)
             && p + rl <= data.len()
             && (!o.filetype || (1..=7).contains(&ft))
             && name_ok(&data[p + 8..p + 8 + name_len])

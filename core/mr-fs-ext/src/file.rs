@@ -150,9 +150,13 @@ pub enum LayoutIssue {
     /// Fichero comprimido (característica no soportada).
     Compressed,
     /// Borrado: bloques asignados hoy a otro fichero.
-    BlocksAllocated { blocks: u64 },
+    BlocksAllocated {
+        blocks: u64,
+    },
     /// Borrado: bloques con el mapa de bits ilegible.
-    AllocationUnknown { blocks: u64 },
+    AllocationUnknown {
+        blocks: u64,
+    },
 }
 
 impl LayoutIssue {
