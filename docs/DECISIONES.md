@@ -1032,3 +1032,49 @@ modificación; los borrados íntegros dan su SHA-256 con estado `integro_no_veri
 sobrescritos se omiten por defecto y con la opción y los bytes reasignados reproducen
 `recovered_sha256`; los sectores ilegibles simulados quedan con relleno y su LBA en el diario. Código de
 salida de la CLI: 0 solo si todo es `integro`, 3 si algo no lo es, 1 con errores.
+
+## ADR-043 · Interfaz en español e inglés, temas claro y oscuro propios y textos solo en recursos (Aceptada, 2026-12-23)
+
+**Contexto.** Issue #99 (M10; PARIDAD UX-06, UX-07 y UX-08). La interfaz WPF tenía todos los textos
+escritos en el XAML y en el código, en español, y un único aspecto claro con colores fijos. Hace falta
+inglés además de español, un tema oscuro, seguir la configuración de Windows sin obligar a nada y
+que ningún texto nuevo se escape de los recursos. Las pruebas de UI Automation existentes comprueban
+textos en español.
+
+**Decisión** (detalle en `formatos/interfaz-idiomas-temas.md`):
+1. **Recursos .resx con el español como idioma neutro** (`NeutralLanguage = es`) y un satélite `en`,
+   en dos juegos: el de la aplicación (`Strings`) y el de la capa de interop (`InteropStrings`, para
+   las etiquetas de estados y enumeraciones del motor). El texto español se conserva tal cual estaba,
+   así que nada cambia para quien ya usaba la aplicación.
+2. **Cambio de idioma en caliente** con un objeto `Loc` (indexador con notificación de cambio) y la
+   extensión `{l:Tr Clave}` en XAML; el código usa `Loc.T`/`Loc.F` y rehace sus textos al recibir
+   `LanguageChanged`. La capa de interop recibe la misma cultura (`InteropText.Culture`); fuera de la
+   aplicación sigue en español (CLI y pruebas de interop no cambian).
+3. **Preferencias** `language` y `theme` con valor `system` por defecto (idioma de Windows si es
+   español o inglés, si no español; *Modo de aplicación* de Windows) y `show_hints`, en el mismo
+   `settings.json` sin subir su versión. `--lang` y `--theme` fuerzan una sesión sin guardar nada; las
+   pruebas de UI Automation lanzan la aplicación con `--lang es`.
+4. **Temas propios** en diccionarios de recursos (paleta intercambiable más estilos y plantillas de
+   controles con `DynamicResource`), sin paquetes de terceros. El contraste alto de Windows manda
+   sobre la preferencia y usa los colores del sistema.
+5. **Colores de estado con contraste medido**: seis pinceles de estado comprobados en los dos temas
+   (≥ 4,5:1 sobre sus fondos y separados entre sí por ΔE ≥ 20), siempre acompañados del texto del
+   estado; el visor de sectores tiene variante oscura con ≥ 7:1.
+6. **Ningún texto visible fuera de los recursos**, vigilado por una prueba que recorre el XAML y los
+   literales C# de la aplicación y de la capa de interop, con una lista corta de excepciones
+   justificadas. Las pruebas de idiomas y temas cargan las ventanas reales en proceso y viven en el
+   proyecto de pruebas que ejecuta la CI.
+
+**Alternativas.** Reiniciar la aplicación para cambiar de idioma (más simple, pero pierde el trabajo
+abierto); claves con el propio texto español (más legibles, pero cualquier corrección rompería la
+traducción); temas de terceros como ModernWpf o los Fluent de .NET 9+ (dependencias o cambios de
+aspecto que no controlamos y sin garantía de contraste para los colores de estado); inglés como idioma
+neutro (habría cambiado los textos de todos los usuarios actuales y las pruebas existentes); mover
+también al inglés las descripciones que da el motor (exige textos por idioma en el núcleo y la ABI,
+fuera de este issue).
+
+**Consecuencias.** Las descripciones y errores que devuelve el motor siguen en español hasta que el
+núcleo tenga textos por idioma; el registro de actividad no se traduce hacia atrás. Añadir un texto a
+la interfaz obliga a crear la clave en los dos .resx (la prueba falla si no). Añadir otro idioma es
+añadir un .resx satélite y su código en `Loc.SupportedCultures`. Las pruebas de UI Automation dependen
+de `--lang es`. Numeración provisional: puede cambiar al integrar las ramas paralelas.
