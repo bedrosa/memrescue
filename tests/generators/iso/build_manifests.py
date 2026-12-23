@@ -25,8 +25,8 @@ def run(*args: str) -> bytes:
     return subprocess.run(args, check=True, capture_output=True).stdout
 
 
-def text(*args: str) -> str:
-    return run(*args).decode("utf-8", "surrogateescape")
+def text(*args: str, charset: str = "utf-8") -> str:
+    return run(*args).decode(charset, "surrogateescape")
 
 
 def strip_version(path: str) -> str:
@@ -62,11 +62,12 @@ def info(img: pathlib.Path) -> dict:
 
 
 def paths(img: pathlib.Path, flag: str | None) -> list:
-    # Joliet: isoinfo convierte a ISO-8859-1 salvo que se pida UTF-8.
-    extra = ["-j", "utf-8"] if flag == "-J" else []
-    args = ["isoinfo", "-f", "-i", str(img)] + ([flag] if flag else []) + extra
+    # Joliet: isoinfo escribe los nombres UCS-2 en ISO-8859-1 (los nombres del árbol de prueba
+    # caben en ese juego); Rock Ridge y el espacio ISO salen como bytes, UTF-8 en el ejecutor.
+    charset = "latin-1" if flag == "-J" else "utf-8"
+    args = ["isoinfo", "-f", "-i", str(img)] + ([flag] if flag else [])
     out = set()
-    for line in text(*args).splitlines():
+    for line in text(*args, charset=charset).splitlines():
         line = line.strip()
         if not line or line in ("/.", "/.."):
             continue
