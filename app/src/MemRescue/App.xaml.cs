@@ -19,6 +19,46 @@ public partial class App : Application
     /// </summary>
     internal static SelfTestOptions? SelfTest { get; private set; }
 
+    /// <summary>Preferencias cargadas al arrancar y actualizadas al guardarlas desde la ventana.</summary>
+    internal static UserSettings? Settings { get; set; }
+
+    /// <summary>Aviso de la carga de preferencias (fichero dañado o valores desconocidos), si lo hubo.</summary>
+    internal static string? SettingsWarning { get; private set; }
+
+    /// <summary>
+    /// Idioma de esta sesión forzado con <c>--lang es|en</c> (pruebas de interfaz, capturas): manda sobre la
+    /// preferencia guardada y no se guarda.
+    /// </summary>
+    private static string? s_sessionLanguage;
+
+    /// <summary>Tema de esta sesión forzado con <c>--theme light|dark</c>; tampoco se guarda.</summary>
+    private static UiTheme? s_sessionTheme;
+
+    /// <summary>Aplica el idioma elegido (o el forzado para la sesión) a toda la interfaz, sin reiniciar.</summary>
+    internal static void ApplyLanguage(UiLanguage preference) =>
+        Loc.Apply(s_sessionLanguage ?? Loc.Resolve(preference, Loc.SystemUiCulture));
+
+    /// <summary>Aplica el tema elegido (o el forzado para la sesión).</summary>
+    internal static void ApplyTheme(UiTheme preference) => ThemeManager.Apply(s_sessionTheme ?? preference);
+
+    /// <summary>Lee <c>--lang</c> y <c>--theme</c>; los valores desconocidos se ignoran.</summary>
+    private static void ParseSessionOverrides(IReadOnlyList<string> args)
+    {
+        for (var k = 0; k + 1 < args.Count; k++)
+        {
+            switch (args[k])
+            {
+                case "--lang" when UiPreferenceCodes.TryParseLanguage(args[k + 1], out var language)
+                                   && language != UiLanguage.System:
+                    s_sessionLanguage = Loc.Resolve(language, Loc.SystemUiCulture);
+                    break;
+                case "--theme" when UiPreferenceCodes.TryParseTheme(args[k + 1], out var theme):
+                    s_sessionTheme = theme;
+                    break;
+            }
+        }
+    }
+
     private static SelfTestOptions? ParseSelfTest(IReadOnlyList<string> args)
     {
         var i = args.ToList().IndexOf("--selftest");
@@ -70,7 +110,7 @@ public partial class App : Application
                     requested = true;
                     if (k + 1 >= args.Count)
                     {
-                        throw new ArgumentException("Falta la ruta de la imagen tras --open.");
+                        throw new ArgumentException(Loc.T("App_OpenMissingPath"));
                     }
                     path = args[++k];
                     break;
@@ -79,7 +119,7 @@ public partial class App : Application
                         || !uint.TryParse(args[++k], NumberStyles.None, CultureInfo.InvariantCulture, out ss)
                         || ss is not (512 or 1024 or 2048 or 4096))
                     {
-                        throw new ArgumentException("--sector-size debe ser 512, 1024, 2048 o 4096.");
+                        throw new ArgumentException(Loc.T("App_InvalidSectorSize"));
                     }
                     break;
             }
@@ -91,6 +131,11 @@ public partial class App : Application
     {
         base.OnStartup(e);
         SelfTest = ParseSelfTest(e.Args);
+        ParseSessionOverrides(e.Args);
+        Settings = SettingsStore.ForCurrentUser().Load(out var settingsWarning);
+        SettingsWarning = settingsWarning;
+        ApplyLanguage(Settings.Language);
+        ApplyTheme(Settings.Theme);
         OpenOnStartup? open = null;
         if (SelfTest is null)
         {
@@ -100,8 +145,8 @@ public partial class App : Application
             }
             catch (ArgumentException ex)
             {
-                MessageBox.Show($"Argumentos no válidos: {ex.Message}\n\nUso: MemRescue.exe --open <imagen> [--sector-size N]",
-                    "MemRescue", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(Loc.F("App_InvalidArguments", ex.Message), MemRescue.MainWindow.AppName,
+                    MessageBoxButton.OK, MessageBoxImage.Error);
                 Shutdown(2);
                 return;
             }
@@ -113,14 +158,14 @@ public partial class App : Application
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or EngineException)
         {
-            var msg = $"No se pudo cargar el motor de MemRescue (memrescue_core.dll):\n\n{ex.Message}";
+            var msg = Loc.F("App_EngineLoadFailed", ex.Message);
             if (SelfTest is not null)
             {
                 System.IO.File.WriteAllText(SelfTest.Output, $"ERROR\n{msg}\n");
             }
             else
             {
-                MessageBox.Show(msg, "MemRescue", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(msg, MemRescue.MainWindow.AppName, MessageBoxButton.OK, MessageBoxImage.Error);
             }
             Shutdown(1);
             return;

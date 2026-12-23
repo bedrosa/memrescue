@@ -1,0 +1,1243 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:import namespace="http://www.w3.org/XML/1998/namespace" />
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" msdata:Ordinal="1" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="resheader">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Menu_Disk" xml:space="preserve">
+    <value>_Disco</value>
+  </data>
+  <data name="Menu_Disk_OpenImage" xml:space="preserve">
+    <value>_Abrir imagen de disco…</value>
+  </data>
+  <data name="Menu_Disk_Close" xml:space="preserve">
+    <value>_Cerrar origen</value>
+  </data>
+  <data name="Menu_Disk_OpenRange" xml:space="preserve">
+    <value>Abrir _rango de sectores como dispositivo…</value>
+  </data>
+  <data name="Gesture_CtrlShiftR" xml:space="preserve">
+    <value>Ctrl+Mayús+R</value>
+  </data>
+  <data name="Tip_Disk_OpenRange" xml:space="preserve">
+    <value>Presenta un tramo de sectores del origen seleccionado (p. ej. una partición) como un origen independiente</value>
+  </data>
+  <data name="Menu_Disk_PhysicalDisk" xml:space="preserve">
+    <value>_Seleccionar disco físico…</value>
+  </data>
+  <data name="Tip_Pending_M9_PhysicalDisks" xml:space="preserve">
+    <value>Pendiente: acceso a discos físicos (hito M9)</value>
+  </data>
+  <data name="Menu_Disk_Raid" xml:space="preserve">
+    <value>Construir _RAID virtual…</value>
+  </data>
+  <data name="Tip_Pending_M5_Raid" xml:space="preserve">
+    <value>Pendiente: RAID virtual (hito M5)</value>
+  </data>
+  <data name="Menu_Disk_Partitions" xml:space="preserve">
+    <value>_Particiones…</value>
+  </data>
+  <data name="Tip_Disk_Partitions" xml:space="preserve">
+    <value>Tabla de particiones del origen seleccionado (MBR/EBR) con su confianza y anomalías; cada partición se puede abrir como dispositivo</value>
+  </data>
+  <data name="Menu_Disk_OpenFileSystem" xml:space="preserve">
+    <value>Abrir sistema de _archivos NTFS del origen</value>
+  </data>
+  <data name="Tip_Disk_OpenFileSystem" xml:space="preserve">
+    <value>Abre el sistema de archivos NTFS que empieza en el origen seleccionado (imagen sin tabla, partición o volumen abiertos como dispositivo): árbol de directorios y ficheros</value>
+  </data>
+  <data name="Menu_Disk_LockVolumes" xml:space="preserve">
+    <value>_Bloquear volúmenes…</value>
+  </data>
+  <data name="Tip_Pending_M9" xml:space="preserve">
+    <value>Pendiente (hito M9)</value>
+  </data>
+  <data name="Menu_Disk_IoParameters" xml:space="preserve">
+    <value>Parámetros de _E/S…</value>
+  </data>
+  <data name="Tip_Pending_M9_Io" xml:space="preserve">
+    <value>Pendiente: política de errores en dispositivos reales (hito M9)</value>
+  </data>
+  <data name="Menu_Disk_ReadOnly" xml:space="preserve">
+    <value>Modo global de solo _lectura</value>
+  </data>
+  <data name="Tip_Disk_ReadOnly" xml:space="preserve">
+    <value>Siempre activo: en esta versión MemRescue no puede escribir en ningún origen</value>
+  </data>
+  <data name="Menu_Disk_UndoRedo" xml:space="preserve">
+    <value>Deshacer / rehacer / aplicar cambios</value>
+  </data>
+  <data name="Tip_Pending_M11_Changes" xml:space="preserve">
+    <value>Pendiente: capa de cambios diferidos (hitos M11–M12)</value>
+  </data>
+  <data name="Menu_Disk_Exit" xml:space="preserve">
+    <value>_Salir</value>
+  </data>
+  <data name="Menu_Tools" xml:space="preserve">
+    <value>_Herramientas</value>
+  </data>
+  <data name="Menu_Tools_Hashes" xml:space="preserve">
+    <value>Calcular _hashes del origen…</value>
+  </data>
+  <data name="Menu_Tools_Readability" xml:space="preserve">
+    <value>Comprobar _legibilidad (leer todos los sectores)…</value>
+  </data>
+  <data name="Menu_Tools_FillPatterns" xml:space="preserve">
+    <value>_Patrones de relleno de sectores no fiables…</value>
+  </data>
+  <data name="Tip_Tools_FillPatterns" xml:space="preserve">
+    <value>Patrones de 4 bytes con que se rellenan los sectores ilegibles y saltados (nunca son datos del origen)</value>
+  </data>
+  <data name="Menu_Tools_FullScan" xml:space="preserve">
+    <value>_Escaneo completo…</value>
+  </data>
+  <data name="Tip_Pending_M6" xml:space="preserve">
+    <value>Pendiente (hito M6)</value>
+  </data>
+  <data name="Menu_Tools_AllFound" xml:space="preserve">
+    <value>Todo lo encontrado / _FS virtual…</value>
+  </data>
+  <data name="Menu_Tools_SearchByName" xml:space="preserve">
+    <value>Buscar en carpetas por _nombre…</value>
+  </data>
+  <data name="Tip_Pending_M4" xml:space="preserve">
+    <value>Pendiente (hito M4)</value>
+  </data>
+  <data name="Menu_Tools_Recover" xml:space="preserve">
+    <value>_Recuperar ficheros y carpetas…</value>
+  </data>
+  <data name="Tip_Tools_Recover" xml:space="preserve">
+    <value>Recupera ficheros y carpetas del árbol virtual (vivos, borrados y huérfanos) a una carpeta de destino, con diario por fichero</value>
+  </data>
+  <data name="Menu_Tools_RawSearch" xml:space="preserve">
+    <value>Búsqueda RAW por _firmas…</value>
+  </data>
+  <data name="Tip_Pending_M7" xml:space="preserve">
+    <value>Pendiente (hito M7)</value>
+  </data>
+  <data name="Menu_Tools_ClusterMap" xml:space="preserve">
+    <value>_Mapa de clusters</value>
+  </data>
+  <data name="Tip_Pending_M11" xml:space="preserve">
+    <value>Pendiente (hito M11)</value>
+  </data>
+  <data name="Menu_Tools_CopySectors" xml:space="preserve">
+    <value>_Copiar sectores (imagen/clon)…</value>
+  </data>
+  <data name="Menu_Tools_FindString" xml:space="preserve">
+    <value>Buscar cadena / sector especial…</value>
+  </data>
+  <data name="Menu_Tools_NtfsTools" xml:space="preserve">
+    <value>Herramientas _NTFS</value>
+  </data>
+  <data name="Tip_Pending_M12_SafeWrite" xml:space="preserve">
+    <value>Pendiente: requiere escritura segura (hito M12)</value>
+  </data>
+  <data name="Menu_Windows" xml:space="preserve">
+    <value>_Ventanas</value>
+  </data>
+  <data name="Menu_Windows_Log" xml:space="preserve">
+    <value>_Registro de actividad</value>
+  </data>
+  <data name="Menu_Windows_DirectoryTree" xml:space="preserve">
+    <value>Árbol de _directorios</value>
+  </data>
+  <data name="Tip_Windows_DirectoryTree" xml:space="preserve">
+    <value>Pestaña «Sistema de archivos»: árbol de directorios y ficheros del volumen NTFS abierto</value>
+  </data>
+  <data name="Menu_Windows_FilePanel" xml:space="preserve">
+    <value>_Panel de ficheros</value>
+  </data>
+  <data name="Tip_Pending_M10" xml:space="preserve">
+    <value>Pendiente (hito M10)</value>
+  </data>
+  <data name="Menu_Windows_SearchPanel" xml:space="preserve">
+    <value>Panel de _búsqueda</value>
+  </data>
+  <data name="Menu_Editor" xml:space="preserve">
+    <value>_Editor</value>
+  </data>
+  <data name="Menu_Editor_GoToSector" xml:space="preserve">
+    <value>Ir a _sector…</value>
+  </data>
+  <data name="Menu_Editor_GoToOffset" xml:space="preserve">
+    <value>Ir a _desplazamiento…</value>
+  </data>
+  <data name="Gesture_CtrlShiftG" xml:space="preserve">
+    <value>Ctrl+Mayús+G</value>
+  </data>
+  <data name="Menu_Editor_PrevSector" xml:space="preserve">
+    <value>Sector _anterior</value>
+  </data>
+  <data name="Gesture_PageUp" xml:space="preserve">
+    <value>RePág</value>
+  </data>
+  <data name="Menu_Editor_NextSector" xml:space="preserve">
+    <value>Sector s_iguiente</value>
+  </data>
+  <data name="Gesture_PageDown" xml:space="preserve">
+    <value>AvPág</value>
+  </data>
+  <data name="Menu_Editor_FirstSector" xml:space="preserve">
+    <value>_Primer sector</value>
+  </data>
+  <data name="Gesture_CtrlHome" xml:space="preserve">
+    <value>Ctrl+Inicio</value>
+  </data>
+  <data name="Menu_Editor_LastSector" xml:space="preserve">
+    <value>Ú_ltimo sector</value>
+  </data>
+  <data name="Gesture_CtrlEnd" xml:space="preserve">
+    <value>Ctrl+Fin</value>
+  </data>
+  <data name="Menu_Editor_GoToCluster" xml:space="preserve">
+    <value>Ir a cluster / registro…</value>
+  </data>
+  <data name="Tip_Pending_M3_FileSystems" xml:space="preserve">
+    <value>Pendiente: requiere sistemas de archivos (hito M3)</value>
+  </data>
+  <data name="Menu_Mode" xml:space="preserve">
+    <value>_Modo</value>
+  </data>
+  <data name="Menu_Mode_Hex" xml:space="preserve">
+    <value>_Hexadecimal / texto</value>
+  </data>
+  <data name="Tip_Mode_Hex" xml:space="preserve">
+    <value>Vista actual del editor</value>
+  </data>
+  <data name="Menu_Mode_PartitionTable" xml:space="preserve">
+    <value>Tabla de _particiones (MBR/GPT)</value>
+  </data>
+  <data name="Tip_Pending_M2" xml:space="preserve">
+    <value>Pendiente (hito M2)</value>
+  </data>
+  <data name="Menu_Mode_BootSector" xml:space="preserve">
+    <value>_Boot sector / superbloque</value>
+  </data>
+  <data name="Tip_Pending_M3" xml:space="preserve">
+    <value>Pendiente (hito M3)</value>
+  </data>
+  <data name="Menu_Mode_Templates" xml:space="preserve">
+    <value>Plan_tillas de estructuras…</value>
+  </data>
+  <data name="Menu_Edit" xml:space="preserve">
+    <value>Edi_ción</value>
+  </data>
+  <data name="Menu_Edit_CopyHex" xml:space="preserve">
+    <value>_Copiar volcado hexadecimal</value>
+  </data>
+  <data name="Gesture_CtrlShiftC" xml:space="preserve">
+    <value>Ctrl+Mayús+C</value>
+  </data>
+  <data name="Menu_Edit_EditMode" xml:space="preserve">
+    <value>Modo _edición</value>
+  </data>
+  <data name="Tip_Pending_M12_Write" xml:space="preserve">
+    <value>Pendiente: escritura segura (hito M12)</value>
+  </data>
+  <data name="Menu_Help" xml:space="preserve">
+    <value>A_yuda</value>
+  </data>
+  <data name="Menu_Help_About" xml:space="preserve">
+    <value>_Acerca de MemRescue</value>
+  </data>
+  <data name="Toolbar_OpenImage" xml:space="preserve">
+    <value>Abrir imagen…</value>
+  </data>
+  <data name="Tip_Toolbar_OpenImage" xml:space="preserve">
+    <value>Abrir un fichero de imagen de disco en solo lectura (Ctrl+O)</value>
+  </data>
+  <data name="Toolbar_SectorSize" xml:space="preserve">
+    <value>Sector al abrir:</value>
+  </data>
+  <data name="Tip_Toolbar_SectorSize" xml:space="preserve">
+    <value>Tamaño de sector lógico con el que se interpretará la próxima imagen que se abra (Automático: el nativo del contenedor; 512 en RAW)</value>
+  </data>
+  <data name="Toolbar_SectorSize_Auto" xml:space="preserve">
+    <value>Automático</value>
+  </data>
+  <data name="Toolbar_Partitions" xml:space="preserve">
+    <value>Particiones</value>
+  </data>
+  <data name="Tip_Toolbar_Partitions" xml:space="preserve">
+    <value>Ver la tabla de particiones del origen seleccionado</value>
+  </data>
+  <data name="Toolbar_FullScan" xml:space="preserve">
+    <value>Escaneo completo</value>
+  </data>
+  <data name="Toolbar_Recover" xml:space="preserve">
+    <value>Recuperar</value>
+  </data>
+  <data name="Tip_Toolbar_Recover" xml:space="preserve">
+    <value>Recuperar ficheros y carpetas del sistema de archivos del origen seleccionado</value>
+  </data>
+  <data name="Status_EngineUnknown" xml:space="preserve">
+    <value>Motor: -</value>
+  </data>
+  <data name="Status_ReadOnly" xml:space="preserve">
+    <value>Solo lectura</value>
+  </data>
+  <data name="Main_Status_Ready" xml:space="preserve">
+    <value>Listo</value>
+  </data>
+  <data name="Sources_Header" xml:space="preserve">
+    <value>Orígenes abiertos</value>
+  </data>
+  <data name="Tab_Sectors" xml:space="preserve">
+    <value>Sectores</value>
+  </data>
+  <data name="Tip_FirstSector" xml:space="preserve">
+    <value>Primer sector (Ctrl+Inicio)</value>
+  </data>
+  <data name="Tip_PrevSector" xml:space="preserve">
+    <value>Sector anterior (RePág)</value>
+  </data>
+  <data name="Sectors_LbaLabel" xml:space="preserve">
+    <value>LBA:</value>
+  </data>
+  <data name="Tip_LbaBox" xml:space="preserve">
+    <value>Número de sector (decimal, 0x… o …h). Intro para ir.</value>
+  </data>
+  <data name="Common_Go" xml:space="preserve">
+    <value>Ir</value>
+  </data>
+  <data name="Tip_NextSector" xml:space="preserve">
+    <value>Sector siguiente (AvPág)</value>
+  </data>
+  <data name="Tip_LastSector" xml:space="preserve">
+    <value>Último sector (Ctrl+Fin)</value>
+  </data>
+  <data name="Sectors_PerPage" xml:space="preserve">
+    <value>Sectores por página:</value>
+  </data>
+  <data name="Sectors_Legend" xml:space="preserve">
+    <value>Leyenda:</value>
+  </data>
+  <data name="Sectors_NoSource" xml:space="preserve">
+    <value>Abra una imagen de disco (Disco → Abrir imagen…, Ctrl+O) para ver sus sectores.</value>
+  </data>
+  <data name="Tip_LbaScrollBar" xml:space="preserve">
+    <value>Posición en el origen (arrastre para recorrer imágenes grandes)</value>
+  </data>
+  <data name="Tab_Partitions" xml:space="preserve">
+    <value>Particiones</value>
+  </data>
+  <data name="Partitions_NoSource" xml:space="preserve">
+    <value>Abra una imagen de disco para ver su tabla de particiones.</value>
+  </data>
+  <data name="Common_OpenInViewer" xml:space="preserve">
+    <value>Abrir en el visor</value>
+  </data>
+  <data name="Tip_Partitions_OpenInViewer" xml:space="preserve">
+    <value>Abre la partición seleccionada como un origen independiente (solo lectura) y muestra su primer sector</value>
+  </data>
+  <data name="Common_OpenFileSystem" xml:space="preserve">
+    <value>Abrir sistema de archivos</value>
+  </data>
+  <data name="Tip_Partitions_OpenFileSystem" xml:space="preserve">
+    <value>Abre la partición seleccionada como origen y muestra su sistema de archivos NTFS (árbol de directorios y ficheros)</value>
+  </data>
+  <data name="Partitions_Reload" xml:space="preserve">
+    <value>Volver a leer</value>
+  </data>
+  <data name="Tip_Partitions_Reload" xml:space="preserve">
+    <value>Vuelve a leer la tabla de particiones del origen seleccionado</value>
+  </data>
+  <data name="Partitions_Anomalies" xml:space="preserve">
+    <value>Anomalías:</value>
+  </data>
+  <data name="Column_Number" xml:space="preserve">
+    <value>N</value>
+  </data>
+  <data name="Column_Origin" xml:space="preserve">
+    <value>Origen</value>
+  </data>
+  <data name="Column_Active" xml:space="preserve">
+    <value>Activa</value>
+  </data>
+  <data name="Column_StartLba" xml:space="preserve">
+    <value>LBA inicial</value>
+  </data>
+  <data name="Column_EndLba" xml:space="preserve">
+    <value>LBA final</value>
+  </data>
+  <data name="Column_Size" xml:space="preserve">
+    <value>Tamaño</value>
+  </data>
+  <data name="Column_Type" xml:space="preserve">
+    <value>Tipo</value>
+  </data>
+  <data name="Column_Name" xml:space="preserve">
+    <value>Nombre</value>
+  </data>
+  <data name="Column_Confidence" xml:space="preserve">
+    <value>Confianza</value>
+  </data>
+  <data name="Search_Find" xml:space="preserve">
+    <value>Buscar particiones perdidas</value>
+  </data>
+  <data name="Tip_Search_Find" xml:space="preserve">
+    <value>Búsqueda exprés acotada (nunca recorre el disco): sondea las posiciones declaradas, las rejillas de alineación y los huecos, y reconoce NTFS, FAT y exFAT con sus copias</value>
+  </data>
+  <data name="Search_Cancel" xml:space="preserve">
+    <value>Cancelar búsqueda</value>
+  </data>
+  <data name="Search_OpenVolume" xml:space="preserve">
+    <value>Abrir volumen en el visor</value>
+  </data>
+  <data name="Tip_Search_OpenVolume" xml:space="preserve">
+    <value>Abre el volumen encontrado seleccionado como un origen independiente (solo lectura)</value>
+  </data>
+  <data name="Tip_Search_OpenFileSystem" xml:space="preserve">
+    <value>Abre el volumen NTFS encontrado seleccionado como origen y muestra su sistema de archivos</value>
+  </data>
+  <data name="Search_ProgressName" xml:space="preserve">
+    <value>Progreso de la búsqueda (lecturas respecto al presupuesto)</value>
+  </data>
+  <data name="Search_NotSearched" xml:space="preserve">
+    <value>Volúmenes encontrados: pulse «Buscar particiones perdidas» (la búsqueda solo se hace a petición).</value>
+  </data>
+  <data name="Search_IndicatorsLegend" xml:space="preserve">
+    <value>Indicadores: E entrada de tabla, P principal, C copia coherente, S estructuras, U inicio declarado, A alineación. + sí · x no o dañada · ? no verificable (sector ilegible, nunca se interpreta su relleno) · o fuera de la imagen · - no aplica.</value>
+  </data>
+  <data name="Search_FoundVolumes" xml:space="preserve">
+    <value>Volúmenes encontrados</value>
+  </data>
+  <data name="Column_State" xml:space="preserve">
+    <value>Estado</value>
+  </data>
+  <data name="Column_FileSystem" xml:space="preserve">
+    <value>FS</value>
+  </data>
+  <data name="Column_Indicators" xml:space="preserve">
+    <value>Indicadores</value>
+  </data>
+  <data name="Tab_FileSystem" xml:space="preserve">
+    <value>Sistema de archivos</value>
+  </data>
+  <data name="Fs_NoVolume" xml:space="preserve">
+    <value>Abra el sistema de archivos NTFS de un origen (Disco → Abrir sistema de archivos NTFS del origen, o desde la pestaña Particiones).</value>
+  </data>
+  <data name="Tip_Fs_OpenInViewer" xml:space="preserve">
+    <value>Abre el fichero seleccionado como un origen de solo lectura en el visor de sectores (los tramos no fiables se muestran como ilegibles)</value>
+  </data>
+  <data name="Fs_SaveAs" xml:space="preserve">
+    <value>Guardar como…</value>
+  </data>
+  <data name="Tip_Fs_SaveAs" xml:space="preserve">
+    <value>Copia el fichero seleccionado a otro lugar (nunca sobre el origen; si el destino existe se pide confirmación; escritura atómica)</value>
+  </data>
+  <data name="Fs_Recover" xml:space="preserve">
+    <value>Recuperar…</value>
+  </data>
+  <data name="Tip_Fs_Recover" xml:space="preserve">
+    <value>Recupera el fichero borrado seleccionado (nunca sobre el origen; si el destino existe se pide confirmación; escritura atómica; informa de los tramos posiblemente sobrescritos)</value>
+  </data>
+  <data name="Fs_ShowDeleted" xml:space="preserve">
+    <value>Mostrar borrados</value>
+  </data>
+  <data name="Tip_Fs_ShowDeleted" xml:space="preserve">
+    <value>Añade al árbol y a la lista los ficheros borrados de la MFT y las entradas residuales de los índices de directorio, con su recuperabilidad</value>
+  </data>
+  <data name="Fs_PathLabel" xml:space="preserve">
+    <value>Ruta:</value>
+  </data>
+  <data name="Tip_Fs_PathBox" xml:space="preserve">
+    <value>Ruta desde la raíz del volumen (sin distinguir mayúsculas). Intro para ir.</value>
+  </data>
+  <data name="Fs_RecoverFolder" xml:space="preserve">
+    <value>Recuperar esta carpeta…</value>
+  </data>
+  <data name="Tip_Fs_RecoverFolder" xml:space="preserve">
+    <value>Abre la recuperación con la carpeta mostrada ya seleccionada</value>
+  </data>
+  <data name="Fs_TreeName" xml:space="preserve">
+    <value>Árbol de directorios</value>
+  </data>
+  <data name="Fs_FileListName" xml:space="preserve">
+    <value>Ficheros del directorio</value>
+  </data>
+  <data name="Column_Modified" xml:space="preserve">
+    <value>Modificado (UTC)</value>
+  </data>
+  <data name="Column_Created" xml:space="preserve">
+    <value>Creado (UTC)</value>
+  </data>
+  <data name="Column_Record" xml:space="preserve">
+    <value>Registro</value>
+  </data>
+  <data name="Column_Recoverable" xml:space="preserve">
+    <value>Recuperable</value>
+  </data>
+  <data name="Tab_Recover" xml:space="preserve">
+    <value>Recuperación</value>
+  </data>
+  <data name="Recover_NoTree" xml:space="preserve">
+    <value>Seleccione un origen con un sistema de archivos NTFS y pulse «Cargar árbol».</value>
+  </data>
+  <data name="Recover_LoadTree" xml:space="preserve">
+    <value>Cargar árbol</value>
+  </data>
+  <data name="Tip_Recover_LoadTree" xml:space="preserve">
+    <value>Construye el árbol virtual del volumen: vivos, borrados (en su carpeta), huérfanos y metadatos con el estado de sus datos</value>
+  </data>
+  <data name="Recover_DestLabel" xml:space="preserve">
+    <value>Destino:</value>
+  </data>
+  <data name="Common_Browse" xml:space="preserve">
+    <value>Examinar…</value>
+  </data>
+  <data name="Tip_Recover_Dest" xml:space="preserve">
+    <value>Carpeta de destino (se crea si no existe). Nunca puede ser el origen ni estar dentro de él.</value>
+  </data>
+  <data name="Recover_ConflictLabel" xml:space="preserve">
+    <value>Si el nombre ya existe:</value>
+  </data>
+  <data name="Recover_Conflict_Ask" xml:space="preserve">
+    <value>Preguntar</value>
+  </data>
+  <data name="Recover_Conflict_Rename" xml:space="preserve">
+    <value>Renombrar («nombre (2)»)</value>
+  </data>
+  <data name="Recover_Conflict_Skip" xml:space="preserve">
+    <value>Omitir</value>
+  </data>
+  <data name="Recover_Conflict_SkipIdentical" xml:space="preserve">
+    <value>Omitir si es idéntico (reanudar)</value>
+  </data>
+  <data name="Recover_Conflict_Overwrite" xml:space="preserve">
+    <value>Sustituir (pide confirmación)</value>
+  </data>
+  <data name="Recover_MasksLabel" xml:space="preserve">
+    <value>Filtro de nombres:</value>
+  </data>
+  <data name="Tip_Recover_Masks" xml:space="preserve">
+    <value>Reglas «*.txt;*.doc;!tmp*»: gana la primera que coincide, «!» excluye; vacío = todos</value>
+  </data>
+  <data name="Recover_CategoriesLabel" xml:space="preserve">
+    <value>Categorías:</value>
+  </data>
+  <data name="Recover_Cat_Live" xml:space="preserve">
+    <value>Vivos</value>
+  </data>
+  <data name="Recover_Cat_Deleted" xml:space="preserve">
+    <value>Borrados</value>
+  </data>
+  <data name="Recover_Cat_Orphan" xml:space="preserve">
+    <value>Huérfanos</value>
+  </data>
+  <data name="Recover_Cat_Metadata" xml:space="preserve">
+    <value>Metadatos</value>
+  </data>
+  <data name="Recover_IncludeOverwritten" xml:space="preserve">
+    <value>Incluir sobrescritos (con relleno)</value>
+  </data>
+  <data name="Tip_Recover_IncludeOverwritten" xml:space="preserve">
+    <value>Por defecto, los ficheros cuyos clústeres están todos ocupados por otros ficheros no se escriben</value>
+  </data>
+  <data name="Recover_IncludeReallocated" xml:space="preserve">
+    <value>Bytes posiblemente sobrescritos del disco</value>
+  </data>
+  <data name="Tip_Recover_IncludeReallocated" xml:space="preserve">
+    <value>Escribe los bytes actuales del disco en lugar del relleno en los tramos posiblemente sobrescritos (siguen marcados como no fiables)</value>
+  </data>
+  <data name="Recover_Start" xml:space="preserve">
+    <value>Recuperar</value>
+  </data>
+  <data name="Common_Cancel" xml:space="preserve">
+    <value>Cancelar</value>
+  </data>
+  <data name="Recover_ProgressName" xml:space="preserve">
+    <value>Progreso de la recuperación (bytes)</value>
+  </data>
+  <data name="Recover_JournalLabel" xml:space="preserve">
+    <value>Diario:</value>
+  </data>
+  <data name="Recover_OpenDestination" xml:space="preserve">
+    <value>Abrir destino</value>
+  </data>
+  <data name="Recover_OpenJournal" xml:space="preserve">
+    <value>Abrir diario</value>
+  </data>
+  <data name="Recover_TreeName" xml:space="preserve">
+    <value>Árbol virtual: marque los ficheros y carpetas que quiere recuperar</value>
+  </data>
+  <data name="Tab_Properties" xml:space="preserve">
+    <value>Propiedades</value>
+  </data>
+  <data name="Props_NoSource" xml:space="preserve">
+    <value>Abra una imagen de disco (Disco → Abrir imagen…, Ctrl+O). Se abre siempre en solo lectura.</value>
+  </data>
+  <data name="Props_Path" xml:space="preserve">
+    <value>Ruta</value>
+  </data>
+  <data name="Props_Format" xml:space="preserve">
+    <value>Formato</value>
+  </data>
+  <data name="Props_Size" xml:space="preserve">
+    <value>Tamaño</value>
+  </data>
+  <data name="Props_SectorSize" xml:space="preserve">
+    <value>Tamaño de sector</value>
+  </data>
+  <data name="Props_Sectors" xml:space="preserve">
+    <value>Sectores</value>
+  </data>
+  <data name="Props_Trailing" xml:space="preserve">
+    <value>Bytes sobrantes</value>
+  </data>
+  <data name="Props_Access" xml:space="preserve">
+    <value>Acceso</value>
+  </data>
+  <data name="Props_AccessValue" xml:space="preserve">
+    <value>Solo lectura (fichero de imagen)</value>
+  </data>
+  <data name="Props_Details" xml:space="preserve">
+    <value>Detalles</value>
+  </data>
+  <data name="Tab_Checks" xml:space="preserve">
+    <value>Comprobaciones</value>
+  </data>
+  <data name="Checks_HashesHeader" xml:space="preserve">
+    <value>Hashes del origen</value>
+  </data>
+  <data name="Checks_HashesHelp" xml:space="preserve">
+    <value>Lee el fichero completo en solo lectura. Cualquier error de lectura aborta el cálculo (un hash con datos de relleno no representaría el origen).</value>
+  </data>
+  <data name="Checks_RecordJob" xml:space="preserve">
+    <value>Registrar el trabajo en la base de datos de trabajo (SQLite)</value>
+  </data>
+  <data name="Checks_Compute" xml:space="preserve">
+    <value>Calcular</value>
+  </data>
+  <data name="Checks_ReadabilityHeader" xml:space="preserve">
+    <value>Comprobación de legibilidad</value>
+  </data>
+  <data name="Checks_ReadabilityHelp" xml:space="preserve">
+    <value>Lee todos los sectores completos. Si un bloque falla, relee sector a sector con los reintentos indicados. Cada sector queda clasificado como leído, recuperado, ilegible, saltado o disperso; ilegibles y saltados contienen un patrón de relleno, nunca datos.</value>
+  </data>
+  <data name="Checks_Retries" xml:space="preserve">
+    <value>Reintentos por sector:</value>
+  </data>
+  <data name="Checks_Jump" xml:space="preserve">
+    <value>Tras un ilegible, saltar:</value>
+  </data>
+  <data name="Tip_Checks_Jump" xml:space="preserve">
+    <value>Sectores que se marcan como saltados (sin leerlos) tras cada sector ilegible, para no castigar zonas dañadas</value>
+  </data>
+  <data name="Checks_ReadBack" xml:space="preserve">
+    <value>Leer hacia atrás tras el salto</value>
+  </data>
+  <data name="Tip_Checks_ReadBack" xml:space="preserve">
+    <value>Tras saltar, lee desde el final del salto hacia atrás hasta el siguiente error para recuperar los sectores legibles</value>
+  </data>
+  <data name="Checks_Verify" xml:space="preserve">
+    <value>Comprobar</value>
+  </data>
+  <data name="Checks_IgnoreErrors" xml:space="preserve">
+    <value>Ignorar todos los errores (sin reintentos)</value>
+  </data>
+  <data name="Tip_Checks_IgnoreErrors" xml:space="preserve">
+    <value>Ningún sector se reintenta: al primer fallo queda ilegible (patrón de relleno, nunca datos). Útil en discos muy dañados</value>
+  </data>
+  <data name="Checks_SkipCodes" xml:space="preserve">
+    <value>No reintentar los códigos de error:</value>
+  </data>
+  <data name="Tip_Checks_SkipCodes" xml:space="preserve">
+    <value>Códigos de error del sistema separados por comas, p. ej. 23 (error de CRC), 1117 (error de E/S del dispositivo). Un sector que falla con uno de ellos queda ilegible sin reintentos</value>
+  </data>
+  <data name="Menu_Windows_Language" xml:space="preserve">
+    <value>_Idioma</value>
+  </data>
+  <data name="Menu_Language_System" xml:space="preserve">
+    <value>Del _sistema</value>
+  </data>
+  <data name="Tip_Language_System" xml:space="preserve">
+    <value>Español o inglés según el idioma de Windows; con otros idiomas, español</value>
+  </data>
+  <data name="Menu_Language_Spanish" xml:space="preserve">
+    <value>_Español</value>
+  </data>
+  <data name="Menu_Language_English" xml:space="preserve">
+    <value>_English</value>
+  </data>
+  <data name="Menu_Windows_Theme" xml:space="preserve">
+    <value>_Tema</value>
+  </data>
+  <data name="Menu_Theme_System" xml:space="preserve">
+    <value>Del _sistema</value>
+  </data>
+  <data name="Tip_Theme_System" xml:space="preserve">
+    <value>Claro u oscuro según el modo de aplicaciones de Windows (se sigue al cambiarlo)</value>
+  </data>
+  <data name="Menu_Theme_Light" xml:space="preserve">
+    <value>_Claro</value>
+  </data>
+  <data name="Menu_Theme_Dark" xml:space="preserve">
+    <value>_Oscuro</value>
+  </data>
+  <data name="Menu_Windows_Hints" xml:space="preserve">
+    <value>Mostrar _pistas para principiantes</value>
+  </data>
+  <data name="Tip_Windows_Hints" xml:space="preserve">
+    <value>Una línea de ayuda al principio de cada pestaña</value>
+  </data>
+  <data name="Hint_Sectors" xml:space="preserve">
+    <value>Pista: abra una imagen con Disco → Abrir imagen (Ctrl+O). Todo se abre en solo lectura. Los bloques con barra gruesa y «!! SECTOR NO FIABLE» contienen un relleno de MemRescue, no datos del disco.</value>
+  </data>
+  <data name="Hint_Partitions" xml:space="preserve">
+    <value>Pista: elija una partición y pulse «Abrir sistema de archivos» para ver sus ficheros. Si la tabla falta o está dañada, «Buscar particiones perdidas» busca volúmenes sin recorrer todo el disco.</value>
+  </data>
+  <data name="Hint_FileSystem" xml:space="preserve">
+    <value>Pista: navegue por el árbol de la izquierda. Active «Mostrar borrados» para ver también los ficheros eliminados; su columna «Recuperable» indica qué se puede rescatar.</value>
+  </data>
+  <data name="Hint_Recover" xml:space="preserve">
+    <value>Pista: pulse «Cargar árbol», marque lo que quiera rescatar y elija una carpeta de destino en OTRO disco. El diario anota el estado de cada fichero recuperado.</value>
+  </data>
+  <data name="Hint_Checks" xml:space="preserve">
+    <value>Pista: «Comprobar» lee todo el origen e informa de los sectores ilegibles. Los hashes solo se calculan si se leen todos los sectores sin errores.</value>
+  </data>
+  <data name="Log_LanguageChanged" xml:space="preserve">
+    <value>Idioma de la interfaz: {0}.</value>
+  </data>
+  <data name="Language_Name" xml:space="preserve">
+    <value>español</value>
+  </data>
+  <data name="Log_ThemeChanged" xml:space="preserve">
+    <value>Tema de la interfaz: {0}.</value>
+  </data>
+  <data name="Theme_Name_Light" xml:space="preserve">
+    <value>claro</value>
+  </data>
+  <data name="Theme_Name_Dark" xml:space="preserve">
+    <value>oscuro</value>
+  </data>
+  <data name="Theme_Name_HighContrast" xml:space="preserve">
+    <value>alto contraste del sistema</value>
+  </data>
+  <data name="Source_TolerantSuffix" xml:space="preserve">
+    <value> · MODO TOLERANTE</value>
+  </data>
+  <data name="Common_Yes" xml:space="preserve">
+    <value>sí</value>
+  </data>
+  <data name="Partition_Row_Name" xml:space="preserve">
+    <value>Partición {0}: {1}, LBA {2}–{3}, {4} sectores, {5}, {6}{7}confianza {8}</value>
+  </data>
+  <data name="Partition_Row_GptName" xml:space="preserve">
+    <value>«{0}», </value>
+  </data>
+  <data name="Partition_Row_Active" xml:space="preserve">
+    <value>activa, </value>
+  </data>
+  <data name="FoundVolume_Row_Name" xml:space="preserve">
+    <value>Volumen {0}: {1}, {2}, LBA {3}–{4}, {5} sectores, indicadores {6}, principal {7}, copia {8}, confianza {9}</value>
+  </data>
+  <data name="Status_Engine" xml:space="preserve">
+    <value>Motor {0} · ABI {1}</value>
+  </data>
+  <data name="Log_EngineLoaded" xml:space="preserve">
+    <value>Motor cargado: versión {0}, ABI {1}.</value>
+  </data>
+  <data name="Log_SettingsWarning" xml:space="preserve">
+    <value>Aviso: {0} ({1})</value>
+  </data>
+  <data name="Log_FillPatterns" xml:space="preserve">
+    <value>Patrones de relleno: ilegibles {0}, saltados {1}.</value>
+  </data>
+  <data name="Log_EngineError" xml:space="preserve">
+    <value>{0}: [{1}] {2}</value>
+  </data>
+  <data name="Error_Hint_Corrupt" xml:space="preserve">
+    <value>La estructura del contenedor está dañada o es incoherente; no se interpreta para no mostrar datos erróneos.</value>
+  </data>
+  <data name="Error_Hint_ExternalReference" xml:space="preserve">
+    <value>El contenedor depende de otro fichero (disco padre o extensión). Por seguridad MemRescue no abre ficheros referenciados automáticamente: en un disco diferencial, elija usted la cadena de padres completa.</value>
+  </data>
+  <data name="Error_Hint_ExternalMismatch" xml:space="preserve">
+    <value>El fichero elegido no corresponde a lo que espera el contenedor (otro disco, otro tamaño o una cadena incorrecta). Elija el padre correcto; solo si está seguro, marque la opción de abrir aunque el identificador no coincida.</value>
+  </data>
+  <data name="Error_Hint_Unsupported" xml:space="preserve">
+    <value>Esta variante del formato todavía no está soportada.</value>
+  </data>
+  <data name="Open_DialogTitle" xml:space="preserve">
+    <value>Abrir imagen de disco (solo lectura)</value>
+  </data>
+  <data name="Open_DialogFilter" xml:space="preserve">
+    <value>Imágenes de disco (*.img;*.ima;*.bin;*.raw;*.dd;*.iso;*.vhd;*.vhdx;*.vmdk;*.001;*.000)|*.img;*.ima;*.bin;*.raw;*.dd;*.iso;*.vhd;*.vhdx;*.vmdk;*.001;*.000|Todos los ficheros (*.*)|*.*</value>
+  </data>
+  <data name="Status_OpeningImage" xml:space="preserve">
+    <value>Abriendo imagen…</value>
+  </data>
+  <data name="Log_SplitEnumFailed" xml:space="preserve">
+    <value>No se pudo enumerar la imagen dividida: [{0}] {1}</value>
+  </data>
+  <data name="Split_More" xml:space="preserve">
+    <value>… y {0} más</value>
+  </data>
+  <data name="Split_Question" xml:space="preserve">
+    <value>«{0}» parece el primer segmento de una imagen dividida en {1} ficheros:
+
+{2}
+
+¿Abrir el conjunto como un único disco (solo lectura)? Si responde No, se abrirá solo este fichero.</value>
+  </data>
+  <data name="Split_Title" xml:space="preserve">
+    <value>Imagen dividida</value>
+  </data>
+  <data name="Log_FormatNoReader" xml:space="preserve">
+    <value>Formato detectado en {0}: {1} (sin lector todavía).</value>
+  </data>
+  <data name="Unsupported_Question" xml:space="preserve">
+    <value>El fichero parece un contenedor {0}. MemRescue todavía no interpreta este formato.
+
+¿Abrirlo de todas formas como volcado RAW sector a sector? Solo es correcto si sabe que el fichero es un volcado sin cabeceras.</value>
+  </data>
+  <data name="Unsupported_Title" xml:space="preserve">
+    <value>Formato no soportado</value>
+  </data>
+  <data name="Log_ParentHintsFailed" xml:space="preserve">
+    <value>No se pudieron leer las indicaciones del padre de {0}: [{1}] {2}</value>
+  </data>
+  <data name="Log_Differencing" xml:space="preserve">
+    <value>{0} es un disco diferencial; su padre según el fichero (no se abre): {1}.</value>
+  </data>
+  <data name="Log_NoParentChain" xml:space="preserve">
+    <value>No se abrió {0}: no se eligió la cadena de padres.</value>
+  </data>
+  <data name="Log_SourceOpened" xml:space="preserve">
+    <value>Origen abierto en solo lectura: {0}, {1} ({2:N0} bytes, {3:N0} sectores de {4} B).</value>
+  </data>
+  <data name="Log_ParentChosen" xml:space="preserve">
+    <value>Padre {0} (elegido por el usuario, solo lectura): {1}</value>
+  </data>
+  <data name="Log_ParentMismatchAccepted" xml:space="preserve">
+    <value>AVISO: se aceptó un padre cuyo identificador no coincide; los datos pueden no corresponder al disco original.</value>
+  </data>
+  <data name="Log_TrailingBytes" xml:space="preserve">
+    <value>Aviso: {0} bytes finales no completan un sector de {1} B.</value>
+  </data>
+  <data name="Error_OpenImage" xml:space="preserve">
+    <value>No se pudo abrir la imagen</value>
+  </data>
+  <data name="Log_OpenFailed" xml:space="preserve">
+    <value>No se pudo abrir {0}: [{1}] {2}</value>
+  </data>
+  <data name="Log_VmdkDescriptor" xml:space="preserve">
+    <value>Descriptor VMDK {0}: {1}; no se ha abierto ninguna extensión.</value>
+  </data>
+  <data name="Log_VmdkNeedsConfirmation" xml:space="preserve">
+    <value>No se abre {0}: sus extensiones requieren la confirmación explícita del usuario.</value>
+  </data>
+  <data name="Log_VmdkNotConfirmed" xml:space="preserve">
+    <value>No se abrió {0}: extensiones no confirmadas.</value>
+  </data>
+  <data name="Log_VmdkExtentApproved" xml:space="preserve">
+    <value>Extensión aprobada por el usuario: «{0}» → {1}</value>
+  </data>
+  <data name="Log_StrictRejected" xml:space="preserve">
+    <value>Apertura estricta rechazada ({0}); el modo tolerante podría abrirla: {1}.</value>
+  </data>
+  <data name="Tolerant_Question" xml:space="preserve">
+    <value>«{0}» tiene estructuras de asignación dañadas:
+
+{1}
+
+Puede abrirse en MODO TOLERANTE ({2}).
+
+En ese modo solo se leen los bloques cuya ubicación es inequívoca. Los bloques descartados se muestran como ILEGIBLES (patrón de relleno), nunca como datos; los hashes de la imagen completa fallarán y la comprobación los contará como no fiables. El fichero no se modifica.
+
+¿Abrir la imagen en modo tolerante?</value>
+  </data>
+  <data name="Tolerant_Title" xml:space="preserve">
+    <value>Modo tolerante</value>
+  </data>
+  <data name="Log_TolerantDeclined" xml:space="preserve">
+    <value>No se abrió {0} en modo tolerante.</value>
+  </data>
+  <data name="Log_TolerantAccepted" xml:space="preserve">
+    <value>AVISO: {0} abierto en modo tolerante por decisión del usuario.</value>
+  </data>
+  <data name="Range_Title" xml:space="preserve">
+    <value>Abrir rango de sectores</value>
+  </data>
+  <data name="Range_Start" xml:space="preserve">
+    <value>LBA inicial del rango:</value>
+  </data>
+  <data name="Range_Count" xml:space="preserve">
+    <value>Número de sectores (1 – {0:N0}) desde la LBA {1:N0}:</value>
+  </data>
+  <data name="Log_RangeOpened" xml:space="preserve">
+    <value>Rango abierto como dispositivo: {0} ({1:N0} sectores).</value>
+  </data>
+  <data name="Error_OpenRange" xml:space="preserve">
+    <value>No se pudo abrir el rango</value>
+  </data>
+  <data name="Log_SourceClosed" xml:space="preserve">
+    <value>Origen cerrado: {0}.</value>
+  </data>
+  <data name="Banner_Tolerant" xml:space="preserve">
+    <value>MODO TOLERANTE: {0}. Los bloques descartados se muestran como ilegibles (patrón de relleno), nunca como datos.</value>
+  </data>
+  <data name="Props_Details_Range" xml:space="preserve">
+    <value>Rango del origen padre desde la LBA {0:N0}</value>
+  </data>
+  <data name="Props_Details_ForcedRaw" xml:space="preserve">
+    <value>Leído como RAW por decisión del usuario (firmas de {0})</value>
+  </data>
+  <data name="Props_Details_Detected" xml:space="preserve">
+    <value>Formato detectado: {0}</value>
+  </data>
+  <data name="Props_SizeValue" xml:space="preserve">
+    <value>{0:N0} bytes ({1})</value>
+  </data>
+  <data name="Props_SectorSizeValue" xml:space="preserve">
+    <value>{0} bytes</value>
+  </data>
+  <data name="Partitions_Reading" xml:space="preserve">
+    <value>Leyendo la tabla de particiones…</value>
+  </data>
+  <data name="Log_Partitions" xml:space="preserve">
+    <value>Particiones de {0}: {1}, {2} particiones, confianza {3}, {4} anomalías.</value>
+  </data>
+  <data name="Log_PartitionsFailed" xml:space="preserve">
+    <value>No se pudo leer la tabla de particiones de {0}: [{1}] {2}</value>
+  </data>
+  <data name="Partitions_Failed" xml:space="preserve">
+    <value>No se pudo leer la tabla de particiones: {0}</value>
+  </data>
+  <data name="Partitions_Gpt_Primary" xml:space="preserve">
+    <value> · copia GPT: primaria</value>
+  </data>
+  <data name="Partitions_Gpt_Backup" xml:space="preserve">
+    <value> · COPIA GPT DE RESPALDO EN USO (la primaria no es utilizable)</value>
+  </data>
+  <data name="Partitions_Gpt_None" xml:space="preserve">
+    <value> · ninguna copia GPT es utilizable</value>
+  </data>
+  <data name="Partitions_Shift" xml:space="preserve">
+    <value> · IMAGEN DESPLAZADA {0} sectores (LBA disco = LBA imagen + {0}; las LBA mostradas son del disco)</value>
+  </data>
+  <data name="Partitions_Scheme" xml:space="preserve">
+    <value>Esquema: {0} · {1} particiones · confianza del conjunto: {2}</value>
+  </data>
+  <data name="Partitions_Anomaly_Table" xml:space="preserve">
+    <value>Tabla: {0}</value>
+  </data>
+  <data name="Partitions_Anomaly_Partition" xml:space="preserve">
+    <value>Partición {0}: {1}</value>
+  </data>
+  <data name="Partitions_Anomaly_None" xml:space="preserve">
+    <value>(ninguna)</value>
+  </data>
+  <data name="Shift_PartitionQuestion" xml:space="preserve">
+    <value>La imagen está desplazada {0} sectores respecto al disco original (LBA disco = LBA imagen + {0}).
+
+La partición {1} declara la LBA {2:N0} del disco, que corresponde a la LBA {3:N0} de la imagen.
+
+¿Abrirla aplicando ese desplazamiento? La descripción del nuevo origen lo indicará.</value>
+  </data>
+  <data name="Shift_Title" xml:space="preserve">
+    <value>Imagen desplazada</value>
+  </data>
+  <data name="Log_PartitionShiftDeclined" xml:space="preserve">
+    <value>No se abrió la partición {0}: la imagen está desplazada y no se aplicó el desplazamiento.</value>
+  </data>
+  <data name="Source_PartitionLabel" xml:space="preserve">
+    <value>{0} [partición {1}: LBA {2:N0}–{3:N0}{4}]</value>
+  </data>
+  <data name="Source_PartitionShift" xml:space="preserve">
+    <value> del disco, desplazamiento {0}</value>
+  </data>
+  <data name="Log_PartitionOpened" xml:space="preserve">
+    <value>Partición {0} abierta como dispositivo: {1} ({2:N0} sectores, confianza {3}).</value>
+  </data>
+  <data name="Error_OpenPartition" xml:space="preserve">
+    <value>No se pudo abrir la partición</value>
+  </data>
+  <data name="Search_NoSource" xml:space="preserve">
+    <value>Volúmenes encontrados: abra una imagen de disco.</value>
+  </data>
+  <data name="Search_Shift" xml:space="preserve">
+    <value> · IMAGEN DESPLAZADA {0} sectores (hipótesis con dos evidencias; no se aplica en silencio)</value>
+  </data>
+  <data name="Search_Result" xml:space="preserve">
+    <value>Búsqueda {0}: {1} volúmenes ({2} fuera de la tabla) · {3} de {4} lecturas</value>
+  </data>
+  <data name="Search_Unverifiable" xml:space="preserve">
+    <value> · {0} sectores no verificables</value>
+  </data>
+  <data name="Search_Running" xml:space="preserve">
+    <value>Buscando particiones perdidas…</value>
+  </data>
+  <data name="Search_Progress" xml:space="preserve">
+    <value>Buscando particiones perdidas… {0:N0} de {1:N0} lecturas</value>
+  </data>
+  <data name="Log_Search" xml:space="preserve">
+    <value>Búsqueda de particiones en {0}: {1} ({2}), {3} volúmenes, {4} de {5} lecturas.</value>
+  </data>
+  <data name="Log_SearchFailed" xml:space="preserve">
+    <value>No se pudo buscar particiones en {0}: [{1}] {2}</value>
+  </data>
+  <data name="Search_Failed" xml:space="preserve">
+    <value>No se pudo completar la búsqueda: {0}</value>
+  </data>
+  <data name="Log_VolumePartial" xml:space="preserve">
+    <value>El volumen {0} empieza antes del inicio de la imagen: es parcial y no se puede abrir.</value>
+  </data>
+  <data name="Shift_VolumeQuestion" xml:space="preserve">
+    <value>La búsqueda detectó que la imagen está desplazada {0} sectores respecto al disco original.
+
+El volumen {1} declara empezar en la LBA {2:N0} del disco y está en la LBA {3:N0} de la imagen.
+
+¿Abrirlo aplicando ese desplazamiento? La descripción del nuevo origen lo indicará.</value>
+  </data>
+  <data name="Log_VolumeShiftDeclined" xml:space="preserve">
+    <value>No se abrió el volumen {0}: depende del desplazamiento detectado y no se aplicó.</value>
+  </data>
+  <data name="Source_FoundVolumeLabel" xml:space="preserve">
+    <value>{0} [volumen encontrado {1}: {2} LBA {3:N0}–{4:N0}]</value>
+  </data>
+  <data name="Log_FoundVolumeOpened" xml:space="preserve">
+    <value>Volumen encontrado {0} abierto como dispositivo: {1} (indicadores {2}, confianza {3}).</value>
+  </data>
+  <data name="Error_OpenFoundVolume" xml:space="preserve">
+    <value>No se pudo abrir el volumen encontrado</value>
+  </data>
+  <data name="Viewer_NoFullSector" xml:space="preserve">
+    <value>(la imagen tiene menos de un sector completo)</value>
+  </data>
+  <data name="Viewer_UntrustedCount" xml:space="preserve">
+    <value> · {0} NO FIABLES</value>
+  </data>
+  <data name="Viewer_Info_One" xml:space="preserve">
+    <value>LBA {0:N0} de {1:N0} · desplazamiento {2:N0} (0x{2:X}) · sector de {3} B</value>
+  </data>
+  <data name="Viewer_Info_Many" xml:space="preserve">
+    <value>LBA {0:N0} – {1:N0} de {2:N0} · desplazamiento {3:N0} (0x{3:X}) · {4} sectores de {5} B</value>
+  </data>
+  <data name="Banner_Untrusted" xml:space="preserve">
+    <value>{0} de {1} sectores de esta página no se pudieron leer: su contenido es un patrón de relleno («{2}»/«{3}»), no datos del origen.</value>
+  </data>
+  <data name="Log_ReadError" xml:space="preserve">
+    <value>Error leyendo LBA {0}: [{1}] {2}</value>
+  </data>
+  <data name="Viewer_ReadError" xml:space="preserve">
+    <value>No se pudo leer la LBA {0:N0}:
+{1}</value>
+  </data>
+  <data name="Viewer_State" xml:space="preserve">
+    <value>Estado:</value>
+  </data>
+  <data name="Viewer_States" xml:space="preserve">
+    <value>Estados:</value>
+  </data>
+  <data name="Viewer_SectorHeader" xml:space="preserve">
+    <value>── LBA {0:N0} · desplazamiento {1:N0} (0x{1:X}) · {2} ──</value>
+  </data>
+  <data name="Viewer_UntrustedWarning" xml:space="preserve">
+    <value>!! SECTOR NO FIABLE: los bytes siguientes son un PATRÓN DE RELLENO {0} generado por MemRescue, NO datos del origen.</value>
+  </data>
+  <data name="Legend_Fills" xml:space="preserve">
+    <value>Relleno (nunca son datos): ilegibles {0}, saltados {1}</value>
+  </data>
+  <data name="Log_SettingsSaveFailed" xml:space="preserve">
+    <value>No se pudieron guardar las preferencias: {0}</value>
+  </data>
+  <data name="Settings_SaveFailed" xml:space="preserve">
+    <value>No se pudieron guardar las preferencias:
+
+{0}</value>
+  </data>
+  <data name="Log_FillPatternsSaved" xml:space="preserve">
+    <value>Patrones de relleno guardados: ilegibles {0}, saltados {1}.</value>
+  </data>
+  <data name="GoTo_SectorTitle" xml:space="preserve">
+    <value>Ir a sector</value>
+  </data>
+  <data name="GoTo_SectorPrompt" xml:space="preserve">
+    <value>Número de sector (LBA):</value>
+  </data>
+  <data name="GoTo_OffsetTitle" xml:space="preserve">
+    <value>Ir a desplazamiento</value>
+  </data>
+  <data name="GoTo_OffsetPrompt" xml:space="preserve">
+    <value>Desplazamiento en bytes desde el inicio del origen:</value>
+  </data>
+  <data name="Status_InvalidLba" xml:space="preserve">
+    <value>LBA no válida (0 – {0:N0})</value>
+  </data>
+  <data name="Log_HexCopied" xml:space="preserve">
+    <value>Volcado hexadecimal copiado al portapapeles.</value>
+  </data>
+  <data name="Checks_NoSource" xml:space="preserve">
+    <value>Primero abra y seleccione una imagen.</value>
+  </data>
+  <data name="Checks_NoAlgorithm" xml:space="preserve">
+    <value>Seleccione al menos un algoritmo.</value>
+  </data>
+  <data name="Log_HashCancelRequested" xml:space="preserve">
+    <value>Cancelación del cálculo de hashes solicitada.</value>
+  </data>
+  <data name="Log_HashStart" xml:space="preserve">
+    <value>Calculando {0} de {1}{2}…</value>
+  </data>
+  <data name="Log_HashRecorded" xml:space="preserve">
+    <value> (registrado en {0})</value>
+  </data>
+  <data name="Checks_HashProgress" xml:space="preserve">
+    <value>{0:P1}, {1:N0} de {2:N0} bytes</value>
+  </data>
+  <data name="Log_HashCancelled" xml:space="preserve">
+    <value>Cálculo de hashes cancelado.</value>
+  </data>
+  <data name="Checks_Cancelled" xml:space="preserve">
+    <value>Cancelado</value>
+  </data>
+  <data name="Log_HashDone" xml:space="preserve">
+    <value>Hashes calculados en {0:0.00} s.</value>
+  </data>
+  <data name="Log_HashError" xml:space="preserve">
+    <value>Error en el cálculo de hashes: [{0}] {1}</value>
+  </data>
+  <data name="Checks_Error" xml:space="preserve">
+    <value>Error: {0}</value>
+  </data>
+  <data name="Log_VerifyCancelRequested" xml:space="preserve">
+    <value>Cancelación de la comprobación de legibilidad solicitada.</value>
+  </data>
+  <data name="Verify_Policy_IgnoreAll" xml:space="preserve">
+    <value>ignorar todos los errores (sin reintentos)</value>
+  </data>
+  <data name="Verify_Policy_SkipCodes" xml:space="preserve">
+    <value>sin reintentos para los códigos {0}</value>
+  </data>
+  <data name="Log_VerifyStart" xml:space="preserve">
+    <value>Comprobando la legibilidad de {0} ({1:N0} sectores, {2} reintentos{3}{4})…</value>
+  </data>
+  <data name="Log_VerifyJump" xml:space="preserve">
+    <value>, salto de {0} sectores{1}</value>
+  </data>
+  <data name="Log_VerifyReadBack" xml:space="preserve">
+    <value> con lectura hacia atrás</value>
+  </data>
+  <data name="Log_VerifyPolicy" xml:space="preserve">
+    <value>, política de errores: {0}</value>
+  </data>
+  <data name="Checks_VerifyProgress" xml:space="preserve">
+    <value>{0:P1}, {1:N0} de {2:N0} sectores</value>
+  </data>
+  <data name="Log_VerifyCancelled" xml:space="preserve">
+    <value>Comprobación cancelada.</value>
+  </data>
+  <data name="Checks_CancelledFeminine" xml:space="preserve">
+    <value>Cancelada</value>
+  </data>
+  <data name="Verify_Trustworthy" xml:space="preserve">
+    <value>Sectores fiables: {0:N0} de {1:N0}</value>
+  </data>
+  <data name="Verify_Read" xml:space="preserve">
+    <value>  leídos             {0:N0}</value>
+  </data>
+  <data name="Verify_Recovered" xml:space="preserve">
+    <value>  recuperados        {0:N0}</value>
+  </data>
+  <data name="Verify_Sparse" xml:space="preserve">
+    <value>  dispersos (ceros)  {0:N0}</value>
+  </data>
+  <data name="Verify_UntrustedHeader" xml:space="preserve">
+    <value>Sectores NO fiables (contenido = patrón de relleno):</value>
+  </data>
+  <data name="Verify_Unreadable" xml:space="preserve">
+    <value>  ilegibles          {0:N0}</value>
+  </data>
+  <data name="Verify_Skipped" xml:space="preserve">
+    <value>  saltados           {0:N0}</value>
+  </data>
+  <data name="Verify_Retries" xml:space="preserve">
+    <value>Lecturas repetidas:  {0:N0}</value>
+  </data>
+  <data name="Verify_Policy" xml:space="preserve">
+    <value>Política de errores: {0}</value>
+  </data>
+  <data name="Verify_Omitted" xml:space="preserve">
+    <value>  errores omitidos (ilegibles sin reintentar)  {0:N0}</value>
+  </data>
+  <data name="Verify_ErrorCode" xml:space="preserve">
+    <value>  código de error {0}: {1:N0} sectores ilegibles</value>
+  </data>
+  <data name="Verify_Range" xml:space="preserve">
+    <value>  LBA {0:N0} – {1:N0} ({2:N0} sectores, {3})</value>
+  </data>
+  <data name="Verify_Truncated" xml:space="preserve">
+    <value>  (lista de tramos truncada; los recuentos son exactos)</value>
+  </data>
+  <data name="Log_VerifyDone" xml:space="preserve">
+    <value>Comprobación terminada en {0:0.00} s: {1:N0} ilegibles, {2:N0} saltados.</value>
+  </data>
+  <data name="Log_VerifyError" xml:space="preserve">
+    <value>Error en la comprobación: [{0}] {1}</value>
+  </data>
+  <data name="About_Text" xml:space="preserve">
+    <value>MemRescue {0}
+Motor {1} (ABI {2})
+
+Herramienta de recuperación de datos y edición de disco, en desarrollo.
+Abre imágenes RAW, VHD, VHDX y VMDK en solo lectura; muestra particiones, volúmenes perdidos y sistemas de archivos NTFS; visor de sectores con estado de validez, hashes, comprobación de legibilidad y recuperación de ficheros.
+Interfaz en español e inglés con tema claro y oscuro.</value>
+  </data>
+  <data name="About_Title" xml:space="preserve">
+    <value>Acerca de MemRescue</value>
+  </data>
+  <data name="App_OpenMissingPath" xml:space="preserve">
+    <value>Falta la ruta de la imagen tras --open.</value>
+  </data>
+  <data name="App_InvalidSectorSize" xml:space="preserve">
+    <value>--sector-size debe ser 512, 1024, 2048 o 4096.</value>
+  </data>
+  <data name="App_InvalidArguments" xml:space="preserve">
+    <value>Argumentos no válidos: {0}
+
+Uso: MemRescue.exe --open &lt;imagen&gt; [--sector-size N] [--lang es|en] [--theme light|dark]</value>
+  </data>
+  <data name="App_EngineLoadFailed" xml:space="preserve">
+    <value>No se pudo cargar el motor de MemRescue (memrescue_core.dll):
+
+{0}</value>
+  </data>
+</root>

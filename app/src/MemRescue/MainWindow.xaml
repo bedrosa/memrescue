@@ -2,10 +2,12 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:MemRescue"
+        xmlns:l="clr-namespace:MemRescue"
         Title="MemRescue" Height="760" Width="1180" MinHeight="460" MinWidth="780"
         Icon="Assets/MemRescue.ico"
         WindowStartupLocation="CenterScreen"
-        FontSize="12">
+        FontSize="12"
+        Background="{DynamicResource WindowBackgroundBrush}" Foreground="{DynamicResource WindowTextBrush}">
     <Window.CommandBindings>
         <CommandBinding Command="Open" Executed="OpenImage_Executed" />
         <CommandBinding Command="Close" Executed="CloseSource_Executed" CanExecute="HasSource_CanExecute" />
@@ -27,108 +29,127 @@
             el hito del roadmap en que se implementa; nada simula funcionar.
         -->
         <Menu DockPanel.Dock="Top" Padding="2">
-            <MenuItem Header="_Disco" AutomationProperties.AutomationId="DiskMenu">
-                <MenuItem Header="_Abrir imagen de disco…" Command="Open" InputGestureText="Ctrl+O" />
-                <MenuItem Header="_Cerrar origen" Command="Close" InputGestureText="Ctrl+F4" />
-                <MenuItem Header="Abrir _rango de sectores como dispositivo…" AutomationProperties.AutomationId="OpenRangeMenuItem"
-                          Command="local:Commands.OpenRange" InputGestureText="Ctrl+Mayús+R"
-                          ToolTip="Presenta un tramo de sectores del origen seleccionado (p. ej. una partición) como un origen independiente" />
+            <MenuItem Header="{l:Tr Menu_Disk}" AutomationProperties.AutomationId="DiskMenu">
+                <MenuItem Header="{l:Tr Menu_Disk_OpenImage}" Command="Open" InputGestureText="Ctrl+O" />
+                <MenuItem Header="{l:Tr Menu_Disk_Close}" Command="Close" InputGestureText="Ctrl+F4" />
+                <MenuItem Header="{l:Tr Menu_Disk_OpenRange}" AutomationProperties.AutomationId="OpenRangeMenuItem"
+                          Command="local:Commands.OpenRange" InputGestureText="{l:Tr Gesture_CtrlShiftR}"
+                          ToolTip="{l:Tr Tip_Disk_OpenRange}" />
                 <Separator />
-                <MenuItem Header="_Seleccionar disco físico…" IsEnabled="False" InputGestureText="(M9)" ToolTip="Pendiente: acceso a discos físicos (hito M9)" />
-                <MenuItem Header="Construir _RAID virtual…" IsEnabled="False" InputGestureText="(M5)" ToolTip="Pendiente: RAID virtual (hito M5)" />
-                <MenuItem Header="_Particiones…" AutomationProperties.AutomationId="PartitionsMenuItem" Click="ShowPartitionsTab_Click"
-                          ToolTip="Tabla de particiones del origen seleccionado (MBR/EBR) con su confianza y anomalías; cada partición se puede abrir como dispositivo" />
-                <MenuItem Header="Abrir sistema de _archivos NTFS del origen" AutomationProperties.AutomationId="OpenFileSystemMenuItem"
+                <MenuItem Header="{l:Tr Menu_Disk_PhysicalDisk}" IsEnabled="False" InputGestureText="(M9)" ToolTip="{l:Tr Tip_Pending_M9_PhysicalDisks}" />
+                <MenuItem Header="{l:Tr Menu_Disk_Raid}" IsEnabled="False" InputGestureText="(M5)" ToolTip="{l:Tr Tip_Pending_M5_Raid}" />
+                <MenuItem Header="{l:Tr Menu_Disk_Partitions}" AutomationProperties.AutomationId="PartitionsMenuItem" Click="ShowPartitionsTab_Click"
+                          ToolTip="{l:Tr Tip_Disk_Partitions}" />
+                <MenuItem Header="{l:Tr Menu_Disk_OpenFileSystem}" AutomationProperties.AutomationId="OpenFileSystemMenuItem"
                           Command="local:Commands.OpenFileSystem"
-                          ToolTip="Abre el sistema de archivos NTFS que empieza en el origen seleccionado (imagen sin tabla, partición o volumen abiertos como dispositivo): árbol de directorios y ficheros" />
-                <MenuItem Header="_Bloquear volúmenes…" IsEnabled="False" InputGestureText="(M9)" ToolTip="Pendiente (hito M9)" />
-                <MenuItem Header="Parámetros de _E/S…" IsEnabled="False" InputGestureText="(M9)" ToolTip="Pendiente: política de errores en dispositivos reales (hito M9)" />
+                          ToolTip="{l:Tr Tip_Disk_OpenFileSystem}" />
+                <MenuItem Header="{l:Tr Menu_Disk_LockVolumes}" IsEnabled="False" InputGestureText="(M9)" ToolTip="{l:Tr Tip_Pending_M9}" />
+                <MenuItem Header="{l:Tr Menu_Disk_IoParameters}" IsEnabled="False" InputGestureText="(M9)" ToolTip="{l:Tr Tip_Pending_M9_Io}" />
                 <Separator />
-                <MenuItem Header="Modo global de solo _lectura" IsCheckable="True" IsChecked="True" IsEnabled="False"
-                          ToolTip="Siempre activo: en esta versión MemRescue no puede escribir en ningún origen" />
-                <MenuItem Header="Deshacer / rehacer / aplicar cambios" IsEnabled="False" InputGestureText="(M11)" ToolTip="Pendiente: capa de cambios diferidos (hitos M11–M12)" />
+                <MenuItem Header="{l:Tr Menu_Disk_ReadOnly}" IsCheckable="True" IsChecked="True" IsEnabled="False"
+                          ToolTip="{l:Tr Tip_Disk_ReadOnly}" />
+                <MenuItem Header="{l:Tr Menu_Disk_UndoRedo}" IsEnabled="False" InputGestureText="(M11)" ToolTip="{l:Tr Tip_Pending_M11_Changes}" />
                 <Separator />
-                <MenuItem Header="_Salir" Click="Exit_Click" InputGestureText="Alt+F4" />
+                <MenuItem Header="{l:Tr Menu_Disk_Exit}" Click="Exit_Click" InputGestureText="Alt+F4" />
             </MenuItem>
-            <MenuItem Header="_Herramientas" AutomationProperties.AutomationId="ToolsMenu">
-                <MenuItem Header="Calcular _hashes del origen…" Click="ShowChecksTab_Click" />
-                <MenuItem Header="Comprobar _legibilidad (leer todos los sectores)…" Click="ShowChecksTab_Click" />
-                <MenuItem Header="_Patrones de relleno de sectores no fiables…" AutomationProperties.AutomationId="FillPatternsMenuItem"
+            <MenuItem Header="{l:Tr Menu_Tools}" AutomationProperties.AutomationId="ToolsMenu">
+                <MenuItem Header="{l:Tr Menu_Tools_Hashes}" Click="ShowChecksTab_Click" />
+                <MenuItem Header="{l:Tr Menu_Tools_Readability}" Click="ShowChecksTab_Click" />
+                <MenuItem Header="{l:Tr Menu_Tools_FillPatterns}" AutomationProperties.AutomationId="FillPatternsMenuItem"
                           Click="FillPatterns_Click"
-                          ToolTip="Patrones de 4 bytes con que se rellenan los sectores ilegibles y saltados (nunca son datos del origen)" />
+                          ToolTip="{l:Tr Tip_Tools_FillPatterns}" />
                 <Separator />
-                <MenuItem Header="_Escaneo completo…" IsEnabled="False" InputGestureText="(M6)" ToolTip="Pendiente (hito M6)" />
-                <MenuItem Header="Todo lo encontrado / _FS virtual…" IsEnabled="False" InputGestureText="(M6)" ToolTip="Pendiente (hito M6)" />
-                <MenuItem Header="Buscar en carpetas por _nombre…" IsEnabled="False" InputGestureText="(M4)" ToolTip="Pendiente (hito M4)" />
-                <MenuItem Header="_Recuperar ficheros y carpetas…" AutomationProperties.AutomationId="RecoverMenuItem" Click="ShowRecoverTab_Click"
-                          ToolTip="Recupera ficheros y carpetas del árbol virtual (vivos, borrados y huérfanos) a una carpeta de destino, con diario por fichero" />
-                <MenuItem Header="Búsqueda RAW por _firmas…" IsEnabled="False" InputGestureText="(M7)" ToolTip="Pendiente (hito M7)" />
-                <MenuItem Header="_Mapa de clusters" IsEnabled="False" InputGestureText="(M11)" ToolTip="Pendiente (hito M11)" />
-                <MenuItem Header="_Copiar sectores (imagen/clon)…" IsEnabled="False" InputGestureText="(M9)" ToolTip="Pendiente (hito M9)" />
-                <MenuItem Header="Buscar cadena / sector especial…" IsEnabled="False" InputGestureText="(M11)" ToolTip="Pendiente (hito M11)" />
-                <MenuItem Header="Herramientas _NTFS" IsEnabled="False" InputGestureText="(M12)" ToolTip="Pendiente: requiere escritura segura (hito M12)" />
+                <MenuItem Header="{l:Tr Menu_Tools_FullScan}" IsEnabled="False" InputGestureText="(M6)" ToolTip="{l:Tr Tip_Pending_M6}" />
+                <MenuItem Header="{l:Tr Menu_Tools_AllFound}" IsEnabled="False" InputGestureText="(M6)" ToolTip="{l:Tr Tip_Pending_M6}" />
+                <MenuItem Header="{l:Tr Menu_Tools_SearchByName}" IsEnabled="False" InputGestureText="(M4)" ToolTip="{l:Tr Tip_Pending_M4}" />
+                <MenuItem Header="{l:Tr Menu_Tools_Recover}" AutomationProperties.AutomationId="RecoverMenuItem" Click="ShowRecoverTab_Click"
+                          ToolTip="{l:Tr Tip_Tools_Recover}" />
+                <MenuItem Header="{l:Tr Menu_Tools_RawSearch}" IsEnabled="False" InputGestureText="(M7)" ToolTip="{l:Tr Tip_Pending_M7}" />
+                <MenuItem Header="{l:Tr Menu_Tools_ClusterMap}" IsEnabled="False" InputGestureText="(M11)" ToolTip="{l:Tr Tip_Pending_M11}" />
+                <MenuItem Header="{l:Tr Menu_Tools_CopySectors}" IsEnabled="False" InputGestureText="(M9)" ToolTip="{l:Tr Tip_Pending_M9}" />
+                <MenuItem Header="{l:Tr Menu_Tools_FindString}" IsEnabled="False" InputGestureText="(M11)" ToolTip="{l:Tr Tip_Pending_M11}" />
+                <MenuItem Header="{l:Tr Menu_Tools_NtfsTools}" IsEnabled="False" InputGestureText="(M12)" ToolTip="{l:Tr Tip_Pending_M12_SafeWrite}" />
             </MenuItem>
-            <MenuItem Header="_Ventanas">
-                <MenuItem x:Name="LogMenuItem" Header="_Registro de actividad" IsCheckable="True" IsChecked="True" Click="ToggleLog_Click" />
-                <MenuItem Header="Árbol de _directorios" AutomationProperties.AutomationId="FileSystemMenuItem" Click="ShowFileSystemTab_Click"
-                          ToolTip="Pestaña «Sistema de archivos»: árbol de directorios y ficheros del volumen NTFS abierto" />
-                <MenuItem Header="_Panel de ficheros" IsEnabled="False" InputGestureText="(M10)" ToolTip="Pendiente (hito M10)" />
-                <MenuItem Header="Panel de _búsqueda" IsEnabled="False" InputGestureText="(M10)" ToolTip="Pendiente (hito M10)" />
-            </MenuItem>
-            <MenuItem Header="_Editor" AutomationProperties.AutomationId="EditorMenu">
-                <MenuItem Header="Ir a _sector…" AutomationProperties.AutomationId="GoToSectorMenuItem" Command="local:Commands.GoToSector" InputGestureText="Ctrl+G" />
-                <MenuItem Header="Ir a _desplazamiento…" Command="local:Commands.GoToOffset" InputGestureText="Ctrl+Mayús+G" />
+            <MenuItem Header="{l:Tr Menu_Windows}">
+                <MenuItem x:Name="LogMenuItem" Header="{l:Tr Menu_Windows_Log}" IsCheckable="True" IsChecked="True" Click="ToggleLog_Click" />
+                <MenuItem Header="{l:Tr Menu_Windows_DirectoryTree}" AutomationProperties.AutomationId="FileSystemMenuItem" Click="ShowFileSystemTab_Click"
+                          ToolTip="{l:Tr Tip_Windows_DirectoryTree}" />
+                <MenuItem Header="{l:Tr Menu_Windows_FilePanel}" IsEnabled="False" InputGestureText="(M10)" ToolTip="{l:Tr Tip_Pending_M10}" />
+                <MenuItem Header="{l:Tr Menu_Windows_SearchPanel}" IsEnabled="False" InputGestureText="(M10)" ToolTip="{l:Tr Tip_Pending_M10}" />
                 <Separator />
-                <MenuItem Header="Sector _anterior" Command="local:Commands.PrevSector" InputGestureText="RePág" />
-                <MenuItem Header="Sector s_iguiente" Command="local:Commands.NextSector" InputGestureText="AvPág" />
-                <MenuItem Header="_Primer sector" Command="local:Commands.FirstSector" InputGestureText="Ctrl+Inicio" />
-                <MenuItem Header="Ú_ltimo sector" Command="local:Commands.LastSector" InputGestureText="Ctrl+Fin" />
+                <MenuItem Header="{l:Tr Menu_Windows_Language}" AutomationProperties.AutomationId="LanguageMenu">
+                    <MenuItem x:Name="LanguageSystemMenuItem" Header="{l:Tr Menu_Language_System}" IsCheckable="True" Tag="System" Click="Language_Click"
+                              AutomationProperties.AutomationId="LanguageSystemMenuItem" ToolTip="{l:Tr Tip_Language_System}" />
+                    <MenuItem x:Name="LanguageSpanishMenuItem" Header="{l:Tr Menu_Language_Spanish}" IsCheckable="True" Tag="Spanish" Click="Language_Click"
+                              AutomationProperties.AutomationId="LanguageSpanishMenuItem" />
+                    <MenuItem x:Name="LanguageEnglishMenuItem" Header="{l:Tr Menu_Language_English}" IsCheckable="True" Tag="English" Click="Language_Click"
+                              AutomationProperties.AutomationId="LanguageEnglishMenuItem" />
+                </MenuItem>
+                <MenuItem Header="{l:Tr Menu_Windows_Theme}" AutomationProperties.AutomationId="ThemeMenu">
+                    <MenuItem x:Name="ThemeSystemMenuItem" Header="{l:Tr Menu_Theme_System}" IsCheckable="True" Tag="System" Click="Theme_Click"
+                              AutomationProperties.AutomationId="ThemeSystemMenuItem" ToolTip="{l:Tr Tip_Theme_System}" />
+                    <MenuItem x:Name="ThemeLightMenuItem" Header="{l:Tr Menu_Theme_Light}" IsCheckable="True" Tag="Light" Click="Theme_Click"
+                              AutomationProperties.AutomationId="ThemeLightMenuItem" />
+                    <MenuItem x:Name="ThemeDarkMenuItem" Header="{l:Tr Menu_Theme_Dark}" IsCheckable="True" Tag="Dark" Click="Theme_Click"
+                              AutomationProperties.AutomationId="ThemeDarkMenuItem" />
+                </MenuItem>
+                <MenuItem x:Name="HintsMenuItem" Header="{l:Tr Menu_Windows_Hints}" IsCheckable="True" Click="Hints_Click"
+                          AutomationProperties.AutomationId="HintsMenuItem" ToolTip="{l:Tr Tip_Windows_Hints}" />
+            </MenuItem>
+            <MenuItem Header="{l:Tr Menu_Editor}" AutomationProperties.AutomationId="EditorMenu">
+                <MenuItem Header="{l:Tr Menu_Editor_GoToSector}" AutomationProperties.AutomationId="GoToSectorMenuItem" Command="local:Commands.GoToSector" InputGestureText="Ctrl+G" />
+                <MenuItem Header="{l:Tr Menu_Editor_GoToOffset}" Command="local:Commands.GoToOffset" InputGestureText="{l:Tr Gesture_CtrlShiftG}" />
                 <Separator />
-                <MenuItem Header="Ir a cluster / registro…" AutomationProperties.AutomationId="GoToClusterMenuItem" IsEnabled="False" InputGestureText="(M3)" ToolTip="Pendiente: requiere sistemas de archivos (hito M3)" />
+                <MenuItem Header="{l:Tr Menu_Editor_PrevSector}" Command="local:Commands.PrevSector" InputGestureText="{l:Tr Gesture_PageUp}" />
+                <MenuItem Header="{l:Tr Menu_Editor_NextSector}" Command="local:Commands.NextSector" InputGestureText="{l:Tr Gesture_PageDown}" />
+                <MenuItem Header="{l:Tr Menu_Editor_FirstSector}" Command="local:Commands.FirstSector" InputGestureText="{l:Tr Gesture_CtrlHome}" />
+                <MenuItem Header="{l:Tr Menu_Editor_LastSector}" Command="local:Commands.LastSector" InputGestureText="{l:Tr Gesture_CtrlEnd}" />
+                <Separator />
+                <MenuItem Header="{l:Tr Menu_Editor_GoToCluster}" AutomationProperties.AutomationId="GoToClusterMenuItem" IsEnabled="False" InputGestureText="(M3)" ToolTip="{l:Tr Tip_Pending_M3_FileSystems}" />
             </MenuItem>
-            <MenuItem Header="_Modo">
-                <MenuItem Header="_Hexadecimal / texto" IsCheckable="True" IsChecked="True" ToolTip="Vista actual del editor" />
-                <MenuItem Header="Tabla de _particiones (MBR/GPT)" IsEnabled="False" InputGestureText="(M2)" ToolTip="Pendiente (hito M2)" />
-                <MenuItem Header="_Boot sector / superbloque" IsEnabled="False" InputGestureText="(M3)" ToolTip="Pendiente (hito M3)" />
-                <MenuItem Header="Plan_tillas de estructuras…" IsEnabled="False" InputGestureText="(M11)" ToolTip="Pendiente (hito M11)" />
+            <MenuItem Header="{l:Tr Menu_Mode}">
+                <MenuItem Header="{l:Tr Menu_Mode_Hex}" IsCheckable="True" IsChecked="True" ToolTip="{l:Tr Tip_Mode_Hex}" />
+                <MenuItem Header="{l:Tr Menu_Mode_PartitionTable}" IsEnabled="False" InputGestureText="(M2)" ToolTip="{l:Tr Tip_Pending_M2}" />
+                <MenuItem Header="{l:Tr Menu_Mode_BootSector}" IsEnabled="False" InputGestureText="(M3)" ToolTip="{l:Tr Tip_Pending_M3}" />
+                <MenuItem Header="{l:Tr Menu_Mode_Templates}" IsEnabled="False" InputGestureText="(M11)" ToolTip="{l:Tr Tip_Pending_M11}" />
             </MenuItem>
-            <MenuItem Header="Edi_ción">
-                <MenuItem Header="_Copiar volcado hexadecimal" Command="local:Commands.CopyHex" InputGestureText="Ctrl+Mayús+C" />
-                <MenuItem Header="Modo _edición" IsEnabled="False" InputGestureText="(M12)" ToolTip="Pendiente: escritura segura (hito M12)" />
+            <MenuItem Header="{l:Tr Menu_Edit}">
+                <MenuItem Header="{l:Tr Menu_Edit_CopyHex}" Command="local:Commands.CopyHex" InputGestureText="{l:Tr Gesture_CtrlShiftC}" />
+                <MenuItem Header="{l:Tr Menu_Edit_EditMode}" IsEnabled="False" InputGestureText="(M12)" ToolTip="{l:Tr Tip_Pending_M12_Write}" />
             </MenuItem>
-            <MenuItem Header="A_yuda">
-                <MenuItem Header="_Acerca de MemRescue" Click="About_Click" />
+            <MenuItem Header="{l:Tr Menu_Help}">
+                <MenuItem Header="{l:Tr Menu_Help_About}" Click="About_Click" />
             </MenuItem>
         </Menu>
 
         <ToolBarTray DockPanel.Dock="Top" IsLocked="True">
             <ToolBar>
-                <Button Command="Open" Content="Abrir imagen…" ToolTip="Abrir un fichero de imagen de disco en solo lectura (Ctrl+O)" />
-                <TextBlock Text="Sector al abrir:" VerticalAlignment="Center" Margin="6,0,4,0" />
+                <Button Command="Open" Content="{l:Tr Toolbar_OpenImage}" ToolTip="{l:Tr Tip_Toolbar_OpenImage}" />
+                <TextBlock Text="{l:Tr Toolbar_SectorSize}" VerticalAlignment="Center" Margin="6,0,4,0" />
                 <ComboBox x:Name="SectorSizeBox" Width="90" SelectedIndex="0" AutomationProperties.AutomationId="SectorSizeBox"
-                          ToolTip="Tamaño de sector lógico con el que se interpretará la próxima imagen que se abra (Automático: el nativo del contenedor; 512 en RAW)">
-                    <ComboBoxItem Content="Automático" />
+                          ToolTip="{l:Tr Tip_Toolbar_SectorSize}">
+                    <ComboBoxItem Content="{l:Tr Toolbar_SectorSize_Auto}" />
                     <ComboBoxItem Content="512" />
                     <ComboBoxItem Content="1024" />
                     <ComboBoxItem Content="2048" />
                     <ComboBoxItem Content="4096" />
                 </ComboBox>
                 <Separator />
-                <Button Content="Particiones" AutomationProperties.AutomationId="PartitionsToolbarButton" Click="ShowPartitionsTab_Click"
-                        ToolTip="Ver la tabla de particiones del origen seleccionado" />
-                <Button Content="Escaneo completo" IsEnabled="False" ToolTip="Pendiente (hito M6)" />
-                <Button Content="Recuperar" AutomationProperties.AutomationId="RecoverToolbarButton" Click="ShowRecoverTab_Click"
-                        ToolTip="Recuperar ficheros y carpetas del sistema de archivos del origen seleccionado" />
+                <Button Content="{l:Tr Toolbar_Partitions}" AutomationProperties.AutomationId="PartitionsToolbarButton" Click="ShowPartitionsTab_Click"
+                        ToolTip="{l:Tr Tip_Toolbar_Partitions}" />
+                <Button Content="{l:Tr Toolbar_FullScan}" IsEnabled="False" ToolTip="{l:Tr Tip_Pending_M6}" />
+                <Button Content="{l:Tr Toolbar_Recover}" AutomationProperties.AutomationId="RecoverToolbarButton" Click="ShowRecoverTab_Click"
+                        ToolTip="{l:Tr Tip_Toolbar_Recover}" />
             </ToolBar>
         </ToolBarTray>
 
         <StatusBar DockPanel.Dock="Bottom">
             <StatusBarItem>
-                <TextBlock x:Name="EngineStatusText" Text="Motor: -" />
+                <TextBlock x:Name="EngineStatusText" Text="{l:Tr Status_EngineUnknown}" />
             </StatusBarItem>
             <Separator />
             <StatusBarItem>
-                <TextBlock Text="Solo lectura" Foreground="{StaticResource BrandBrush}" FontWeight="SemiBold" />
+                <TextBlock Text="{l:Tr Status_ReadOnly}" Foreground="{DynamicResource BrandBrush}" FontWeight="SemiBold" />
             </StatusBarItem>
             <Separator />
             <StatusBarItem>
@@ -136,7 +157,7 @@
             </StatusBarItem>
             <Separator />
             <StatusBarItem>
-                <TextBlock x:Name="StatusText" Text="Listo" />
+                <TextBlock x:Name="StatusText" Text="{l:Tr Main_Status_Ready}" />
             </StatusBarItem>
         </StatusBar>
 
@@ -153,37 +174,40 @@
             </Grid.ColumnDefinitions>
 
             <!-- Orígenes abiertos -->
-            <DockPanel Grid.Row="0" Grid.Column="0" Background="{StaticResource PanelBrush}">
-                <TextBlock DockPanel.Dock="Top" Text="Orígenes abiertos" Style="{StaticResource SectionHeader}" Margin="8,6,8,4" />
+            <DockPanel Grid.Row="0" Grid.Column="0" Background="{DynamicResource PanelBrush}">
+                <TextBlock DockPanel.Dock="Top" Text="{l:Tr Sources_Header}" Style="{StaticResource SectionHeader}" Margin="8,6,8,4" />
                 <ListBox x:Name="SourcesList" BorderThickness="0" Background="Transparent"
                          SelectionChanged="SourcesList_SelectionChanged">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
                             <StackPanel Margin="2">
                                 <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" />
-                                <TextBlock Text="{Binding Summary}" Foreground="{StaticResource MutedBrush}" FontSize="11" />
+                                <TextBlock Text="{Binding Summary}" Foreground="{DynamicResource MutedBrush}" FontSize="11" />
                             </StackPanel>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
             </DockPanel>
 
-            <GridSplitter Grid.Row="0" Grid.Column="1" Width="4" HorizontalAlignment="Stretch" Background="{StaticResource BorderBrush}" />
+            <GridSplitter Grid.Row="0" Grid.Column="1" Width="4" HorizontalAlignment="Stretch" Background="{DynamicResource BorderBrush}" />
 
             <TabControl x:Name="MainTabs" Grid.Row="0" Grid.Column="2" Margin="4">
                 <!-- Visor de sectores -->
-                <TabItem x:Name="SectorsTab" Header="Sectores">
+                <TabItem x:Name="SectorsTab" Header="{l:Tr Tab_Sectors}">
                     <DockPanel Margin="6">
+                        <Border x:Name="HintSectors" DockPanel.Dock="Top" Style="{StaticResource HintBorder}">
+                            <TextBlock Text="{l:Tr Hint_Sectors}" Style="{StaticResource HintText}" AutomationProperties.AutomationId="HintSectorsText" />
+                        </Border>
                         <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
-                            <Button Content="|◀" AutomationProperties.AutomationId="FirstSectorButton" Command="local:Commands.FirstSector" ToolTip="Primer sector (Ctrl+Inicio)" />
-                            <Button Content="◀" AutomationProperties.AutomationId="PrevSectorButton" Command="local:Commands.PrevSector" ToolTip="Sector anterior (RePág)" />
-                            <TextBlock Text="LBA:" VerticalAlignment="Center" Margin="6,0,4,0" />
+                            <Button Content="|◀" AutomationProperties.AutomationId="FirstSectorButton" Command="local:Commands.FirstSector" ToolTip="{l:Tr Tip_FirstSector}" />
+                            <Button Content="◀" AutomationProperties.AutomationId="PrevSectorButton" Command="local:Commands.PrevSector" ToolTip="{l:Tr Tip_PrevSector}" />
+                            <TextBlock Text="{l:Tr Sectors_LbaLabel}" VerticalAlignment="Center" Margin="6,0,4,0" />
                             <TextBox x:Name="LbaBox" Width="140" FontFamily="Consolas" VerticalContentAlignment="Center"
-                                     KeyDown="LbaBox_KeyDown" ToolTip="Número de sector (decimal, 0x… o …h). Intro para ir." />
-                            <Button Content="Ir" AutomationProperties.AutomationId="GoLbaButton" Click="GoLba_Click" />
-                            <Button Content="▶" AutomationProperties.AutomationId="NextSectorButton" Command="local:Commands.NextSector" ToolTip="Sector siguiente (AvPág)" />
-                            <Button Content="▶|" AutomationProperties.AutomationId="LastSectorButton" Command="local:Commands.LastSector" ToolTip="Último sector (Ctrl+Fin)" />
-                            <TextBlock Text="Sectores por página:" VerticalAlignment="Center" Margin="12,0,4,0" />
+                                     KeyDown="LbaBox_KeyDown" ToolTip="{l:Tr Tip_LbaBox}" />
+                            <Button Content="{l:Tr Common_Go}" AutomationProperties.AutomationId="GoLbaButton" Click="GoLba_Click" />
+                            <Button Content="▶" AutomationProperties.AutomationId="NextSectorButton" Command="local:Commands.NextSector" ToolTip="{l:Tr Tip_NextSector}" />
+                            <Button Content="▶|" AutomationProperties.AutomationId="LastSectorButton" Command="local:Commands.LastSector" ToolTip="{l:Tr Tip_LastSector}" />
+                            <TextBlock Text="{l:Tr Sectors_PerPage}" VerticalAlignment="Center" Margin="12,0,4,0" />
                             <ComboBox x:Name="PageSizeBox" Width="50" SelectedIndex="0" SelectionChanged="PageSizeBox_SelectionChanged">
                                 <ComboBoxItem Content="1" />
                                 <ComboBoxItem Content="2" />
@@ -192,30 +216,30 @@
                             </ComboBox>
                         </WrapPanel>
                         <TextBlock x:Name="SectorInfoText" DockPanel.Dock="Top" Margin="0,0,0,4" FontFamily="Consolas"
-                                   Foreground="{StaticResource BrandBrush}" />
+                                   Foreground="{DynamicResource BrandBrush}" />
                         <Border x:Name="TolerantBanner" DockPanel.Dock="Top" Visibility="Collapsed" Margin="0,0,0,4" Padding="6,3"
-                                Background="#FFFFF4E0" BorderBrush="#FFE65100" BorderThickness="1">
-                            <TextBlock x:Name="TolerantBannerText" Foreground="#FFBF360C" FontWeight="SemiBold" TextWrapping="Wrap"
+                                Background="{DynamicResource WarningBannerBackgroundBrush}" BorderBrush="{DynamicResource WarningBannerBorderBrush}" BorderThickness="1">
+                            <TextBlock x:Name="TolerantBannerText" Foreground="{DynamicResource WarningBannerTextBrush}" FontWeight="SemiBold" TextWrapping="Wrap"
                                        AutomationProperties.AutomationId="TolerantBannerText" />
                         </Border>
                         <Border x:Name="UntrustedBanner" DockPanel.Dock="Top" Visibility="Collapsed" Margin="0,0,0,4" Padding="6,3"
-                                Background="#FFFCE4E4" BorderBrush="#FFC62828" BorderThickness="1">
-                            <TextBlock x:Name="UntrustedBannerText" Foreground="#FFB71C1C" FontWeight="SemiBold" TextWrapping="Wrap"
+                                Background="{DynamicResource DangerBannerBackgroundBrush}" BorderBrush="{DynamicResource DangerBannerBorderBrush}" BorderThickness="1">
+                            <TextBlock x:Name="UntrustedBannerText" Foreground="{DynamicResource DangerBannerTextBrush}" FontWeight="SemiBold" TextWrapping="Wrap"
                                        AutomationProperties.AutomationId="UntrustedBannerText" />
                         </Border>
                         <!-- Estado de cada sector de la página (texto + color; también para UI Automation). -->
                         <WrapPanel x:Name="SectorStatesPanel" DockPanel.Dock="Top" Margin="0,0,0,4" />
                         <!-- Leyenda de colores y patrones de relleno en uso. -->
                         <WrapPanel x:Name="StateLegend" DockPanel.Dock="Bottom" Margin="0,4,0,0">
-                            <TextBlock Text="Leyenda:" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{StaticResource MutedBrush}" />
+                            <TextBlock Text="{l:Tr Sectors_Legend}" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{DynamicResource MutedBrush}" />
                         </WrapPanel>
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock x:Name="NoSourceSectorsText" Text="Abra una imagen de disco (Disco → Abrir imagen…, Ctrl+O) para ver sus sectores."
-                                       Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="4" />
+                            <TextBlock x:Name="NoSourceSectorsText" Text="{l:Tr Sectors_NoSource}"
+                                       Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="4" />
                             <!--
                                 Volcado con un bloque coloreado por sector según su estado (ver SectorStatePalette).
                                 El color nunca es la única señal: cada bloque conserva su cabecera con el estado y
@@ -223,7 +247,7 @@
                             -->
                             <RichTextBox x:Name="HexView" IsReadOnly="True" IsReadOnlyCaretVisible="True" FontFamily="Consolas" FontSize="13"
                                          AutomationProperties.AutomationId="HexView" BorderThickness="1"
-                                         BorderBrush="{StaticResource BorderBrush}"
+                                         BorderBrush="{DynamicResource BorderBrush}"
                                          HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
                                          PreviewKeyDown="HexView_PreviewKeyDown" Visibility="Collapsed">
                                 <FlowDocument PagePadding="2" />
@@ -231,31 +255,34 @@
                             <ScrollBar x:Name="LbaScrollBar" Grid.Column="1" Orientation="Vertical" Minimum="0" Maximum="0"
                                        SmallChange="1" Visibility="Collapsed" Margin="2,0,0,0"
                                        AutomationProperties.AutomationId="LbaScrollBar"
-                                       ToolTip="Posición en el origen (arrastre para recorrer imágenes grandes)"
+                                       ToolTip="{l:Tr Tip_LbaScrollBar}"
                                        ValueChanged="LbaScrollBar_ValueChanged" />
                         </Grid>
                     </DockPanel>
                 </TabItem>
 
                 <!-- Tabla de particiones del origen seleccionado (MBR/EBR; MBR protector o híbrido de GPT). -->
-                <TabItem x:Name="PartitionsTab" Header="Particiones">
+                <TabItem x:Name="PartitionsTab" Header="{l:Tr Tab_Partitions}">
                     <DockPanel Margin="6">
+                        <Border x:Name="HintPartitions" DockPanel.Dock="Top" Style="{StaticResource HintBorder}">
+                            <TextBlock Text="{l:Tr Hint_Partitions}" Style="{StaticResource HintText}" AutomationProperties.AutomationId="HintPartitionsText" />
+                        </Border>
                         <TextBlock x:Name="PartitionSchemeText" DockPanel.Dock="Top" Margin="0,0,0,4" TextWrapping="Wrap"
-                                   Text="Abra una imagen de disco para ver su tabla de particiones."
+                                   Text="{l:Tr Partitions_NoSource}"
                                    AutomationProperties.AutomationId="PartitionSchemeText" />
                         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
-                            <Button x:Name="OpenPartitionButton" Content="Abrir en el visor" IsEnabled="False"
+                            <Button x:Name="OpenPartitionButton" Content="{l:Tr Common_OpenInViewer}" IsEnabled="False"
                                     AutomationProperties.AutomationId="OpenPartitionButton" Click="OpenPartition_Click"
-                                    ToolTip="Abre la partición seleccionada como un origen independiente (solo lectura) y muestra su primer sector" />
-                            <Button x:Name="OpenPartitionFileSystemButton" Content="Abrir sistema de archivos" IsEnabled="False" Margin="6,0,0,0"
+                                    ToolTip="{l:Tr Tip_Partitions_OpenInViewer}" />
+                            <Button x:Name="OpenPartitionFileSystemButton" Content="{l:Tr Common_OpenFileSystem}" IsEnabled="False" Margin="6,0,0,0"
                                     AutomationProperties.AutomationId="OpenPartitionFileSystemButton" Click="OpenPartitionFileSystem_Click"
-                                    ToolTip="Abre la partición seleccionada como origen y muestra su sistema de archivos NTFS (árbol de directorios y ficheros)" />
-                            <Button x:Name="RefreshPartitionsButton" Content="Volver a leer" Margin="6,0,0,0"
+                                    ToolTip="{l:Tr Tip_Partitions_OpenFileSystem}" />
+                            <Button x:Name="RefreshPartitionsButton" Content="{l:Tr Partitions_Reload}" Margin="6,0,0,0"
                                     AutomationProperties.AutomationId="RefreshPartitionsButton" Click="RefreshPartitions_Click"
-                                    ToolTip="Vuelve a leer la tabla de particiones del origen seleccionado" />
+                                    ToolTip="{l:Tr Tip_Partitions_Reload}" />
                         </StackPanel>
-                        <TextBlock x:Name="PartitionAnomaliesHeader" DockPanel.Dock="Bottom" Text="Anomalías:" Margin="0,6,0,2"
-                                   Foreground="{StaticResource MutedBrush}" />
+                        <TextBlock x:Name="PartitionAnomaliesHeader" DockPanel.Dock="Bottom" Text="{l:Tr Partitions_Anomalies}" Margin="0,6,0,2"
+                                   Foreground="{DynamicResource MutedBrush}" />
                         <ListBox x:Name="PartitionAnomaliesList" DockPanel.Dock="Bottom" Height="110"
                                  AutomationProperties.AutomationId="PartitionAnomaliesList"
                                  AutomationProperties.LabeledBy="{Binding ElementName=PartitionAnomaliesHeader}" />
@@ -275,45 +302,45 @@
                                 </ListView.ItemContainerStyle>
                                 <ListView.View>
                                     <GridView>
-                                        <GridViewColumn Header="N" Width="32" DisplayMemberBinding="{Binding Number}" />
-                                        <GridViewColumn Header="Origen" Width="130" DisplayMemberBinding="{Binding Origin}" />
-                                        <GridViewColumn Header="Activa" Width="48" DisplayMemberBinding="{Binding ActiveText}" />
-                                        <GridViewColumn Header="LBA inicial" Width="90" DisplayMemberBinding="{Binding StartText}" />
-                                        <GridViewColumn Header="LBA final" Width="90" DisplayMemberBinding="{Binding EndText}" />
-                                        <GridViewColumn Header="Tamaño" Width="80" DisplayMemberBinding="{Binding SizeText}" />
-                                        <GridViewColumn Header="Tipo" Width="190" DisplayMemberBinding="{Binding Type}" />
-                                        <GridViewColumn Header="Nombre" Width="110" DisplayMemberBinding="{Binding Name}" />
-                                        <GridViewColumn Header="Confianza" Width="100" DisplayMemberBinding="{Binding ConfidenceText}" />
+                                        <GridViewColumn Header="{l:Tr Column_Number}" Width="32" DisplayMemberBinding="{Binding Number}" />
+                                        <GridViewColumn Header="{l:Tr Column_Origin}" Width="130" DisplayMemberBinding="{Binding Origin}" />
+                                        <GridViewColumn Header="{l:Tr Column_Active}" Width="48" DisplayMemberBinding="{Binding ActiveText}" />
+                                        <GridViewColumn Header="{l:Tr Column_StartLba}" Width="90" DisplayMemberBinding="{Binding StartText}" />
+                                        <GridViewColumn Header="{l:Tr Column_EndLba}" Width="90" DisplayMemberBinding="{Binding EndText}" />
+                                        <GridViewColumn Header="{l:Tr Column_Size}" Width="80" DisplayMemberBinding="{Binding SizeText}" />
+                                        <GridViewColumn Header="{l:Tr Column_Type}" Width="190" DisplayMemberBinding="{Binding Type}" />
+                                        <GridViewColumn Header="{l:Tr Column_Name}" Width="110" DisplayMemberBinding="{Binding Name}" />
+                                        <GridViewColumn Header="{l:Tr Column_Confidence}" Width="100" DisplayMemberBinding="{Binding ConfidenceText}" />
                                     </GridView>
                                 </ListView.View>
                             </ListView>
                             <!-- Búsqueda exprés de particiones perdidas (#15): solo a petición, con progreso y cancelación. -->
                             <DockPanel Grid.Row="1" Margin="0,8,0,0">
                                 <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,4">
-                                    <Button x:Name="FindPartitionsButton" Content="Buscar particiones perdidas" IsEnabled="False"
+                                    <Button x:Name="FindPartitionsButton" Content="{l:Tr Search_Find}" IsEnabled="False"
                                             AutomationProperties.AutomationId="FindPartitionsButton" Click="FindPartitions_Click"
-                                            ToolTip="Búsqueda exprés acotada (nunca recorre el disco): sondea las posiciones declaradas, las rejillas de alineación y los huecos, y reconoce NTFS, FAT y exFAT con sus copias" />
-                                    <Button x:Name="CancelSearchButton" Content="Cancelar búsqueda" Margin="6,0,0,0" IsEnabled="False"
+                                            ToolTip="{l:Tr Tip_Search_Find}" />
+                                    <Button x:Name="CancelSearchButton" Content="{l:Tr Search_Cancel}" Margin="6,0,0,0" IsEnabled="False"
                                             AutomationProperties.AutomationId="CancelSearchButton" Click="CancelSearch_Click" />
-                                    <Button x:Name="OpenFoundVolumeButton" Content="Abrir volumen en el visor" Margin="6,0,0,0" IsEnabled="False"
+                                    <Button x:Name="OpenFoundVolumeButton" Content="{l:Tr Search_OpenVolume}" Margin="6,0,0,0" IsEnabled="False"
                                             AutomationProperties.AutomationId="OpenFoundVolumeButton" Click="OpenFoundVolume_Click"
-                                            ToolTip="Abre el volumen encontrado seleccionado como un origen independiente (solo lectura)" />
-                                    <Button x:Name="OpenFoundFileSystemButton" Content="Abrir sistema de archivos" Margin="6,0,0,0" IsEnabled="False"
+                                            ToolTip="{l:Tr Tip_Search_OpenVolume}" />
+                                    <Button x:Name="OpenFoundFileSystemButton" Content="{l:Tr Common_OpenFileSystem}" Margin="6,0,0,0" IsEnabled="False"
                                             AutomationProperties.AutomationId="OpenFoundFileSystemButton" Click="OpenFoundFileSystem_Click"
-                                            ToolTip="Abre el volumen NTFS encontrado seleccionado como origen y muestra su sistema de archivos" />
+                                            ToolTip="{l:Tr Tip_Search_OpenFileSystem}" />
                                     <ProgressBar x:Name="SearchProgressBar" Width="140" Height="14" Margin="10,0,0,0" Minimum="0" Maximum="100"
                                                  AutomationProperties.AutomationId="SearchProgressBar"
-                                                 AutomationProperties.Name="Progreso de la búsqueda (lecturas respecto al presupuesto)" />
+                                                 AutomationProperties.Name="{l:Tr Search_ProgressName}" />
                                 </StackPanel>
                                 <TextBlock x:Name="SearchStatusText" DockPanel.Dock="Top" Margin="0,0,0,4" TextWrapping="Wrap"
-                                           Text="Volúmenes encontrados: pulse «Buscar particiones perdidas» (la búsqueda solo se hace a petición)."
+                                           Text="{l:Tr Search_NotSearched}"
                                            AutomationProperties.AutomationId="SearchStatusText" />
                                 <TextBlock x:Name="IndicatorsLegendText" DockPanel.Dock="Bottom" Margin="0,2,0,0" TextWrapping="Wrap"
-                                           Foreground="{StaticResource MutedBrush}" AutomationProperties.AutomationId="IndicatorsLegendText"
-                                           Text="Indicadores: E entrada de tabla, P principal, C copia coherente, S estructuras, U inicio declarado, A alineación. + sí · x no o dañada · ? no verificable (sector ilegible, nunca se interpreta su relleno) · o fuera de la imagen · - no aplica." />
+                                           Foreground="{DynamicResource MutedBrush}" AutomationProperties.AutomationId="IndicatorsLegendText"
+                                           Text="{l:Tr Search_IndicatorsLegend}" />
                                 <ListView x:Name="FoundVolumesList" MinHeight="60" SelectionMode="Single" VirtualizingPanel.IsVirtualizing="False"
                                           AutomationProperties.AutomationId="FoundVolumesList"
-                                          AutomationProperties.Name="Volúmenes encontrados"
+                                          AutomationProperties.Name="{l:Tr Search_FoundVolumes}"
                                           SelectionChanged="FoundVolumesList_SelectionChanged" MouseDoubleClick="FoundVolumesList_MouseDoubleClick">
                                     <ListView.ItemContainerStyle>
                                         <Style TargetType="ListViewItem">
@@ -324,15 +351,15 @@
                                     </ListView.ItemContainerStyle>
                                     <ListView.View>
                                         <GridView>
-                                            <GridViewColumn Header="N" Width="32" DisplayMemberBinding="{Binding Number}" />
-                                            <GridViewColumn Header="Estado" Width="80" DisplayMemberBinding="{Binding State}" />
-                                            <GridViewColumn Header="FS" Width="55" DisplayMemberBinding="{Binding FileSystem}" />
-                                            <GridViewColumn Header="LBA inicial" Width="90" DisplayMemberBinding="{Binding StartText}" />
-                                            <GridViewColumn Header="LBA final" Width="90" DisplayMemberBinding="{Binding EndText}" />
-                                            <GridViewColumn Header="Tamaño" Width="80" DisplayMemberBinding="{Binding SizeText}" />
-                                            <GridViewColumn Header="Indicadores" Width="130" DisplayMemberBinding="{Binding Indicators}" />
-                                            <GridViewColumn Header="Confianza" Width="100" DisplayMemberBinding="{Binding ConfidenceText}" />
-                                            <GridViewColumn Header="Origen" Width="300" DisplayMemberBinding="{Binding Origin}" />
+                                            <GridViewColumn Header="{l:Tr Column_Number}" Width="32" DisplayMemberBinding="{Binding Number}" />
+                                            <GridViewColumn Header="{l:Tr Column_State}" Width="80" DisplayMemberBinding="{Binding State}" />
+                                            <GridViewColumn Header="{l:Tr Column_FileSystem}" Width="55" DisplayMemberBinding="{Binding FileSystem}" />
+                                            <GridViewColumn Header="{l:Tr Column_StartLba}" Width="90" DisplayMemberBinding="{Binding StartText}" />
+                                            <GridViewColumn Header="{l:Tr Column_EndLba}" Width="90" DisplayMemberBinding="{Binding EndText}" />
+                                            <GridViewColumn Header="{l:Tr Column_Size}" Width="80" DisplayMemberBinding="{Binding SizeText}" />
+                                            <GridViewColumn Header="{l:Tr Column_Indicators}" Width="130" DisplayMemberBinding="{Binding Indicators}" />
+                                            <GridViewColumn Header="{l:Tr Column_Confidence}" Width="100" DisplayMemberBinding="{Binding ConfidenceText}" />
+                                            <GridViewColumn Header="{l:Tr Column_Origin}" Width="300" DisplayMemberBinding="{Binding Origin}" />
                                         </GridView>
                                     </ListView.View>
                                 </ListView>
@@ -342,34 +369,37 @@
                 </TabItem>
 
                 <!-- Sistema de archivos NTFS del origen seleccionado (#22): árbol de directorios y ficheros. -->
-                <TabItem x:Name="FileSystemTab" Header="Sistema de archivos">
+                <TabItem x:Name="FileSystemTab" Header="{l:Tr Tab_FileSystem}">
                     <DockPanel Margin="6">
+                        <Border x:Name="HintFileSystem" DockPanel.Dock="Top" Style="{StaticResource HintBorder}">
+                            <TextBlock Text="{l:Tr Hint_FileSystem}" Style="{StaticResource HintText}" AutomationProperties.AutomationId="HintFileSystemText" />
+                        </Border>
                         <TextBlock x:Name="FsVolumeText" DockPanel.Dock="Top" Margin="0,0,0,4" TextWrapping="Wrap"
-                                   Text="Abra el sistema de archivos NTFS de un origen (Disco → Abrir sistema de archivos NTFS del origen, o desde la pestaña Particiones)."
+                                   Text="{l:Tr Fs_NoVolume}"
                                    AutomationProperties.AutomationId="FsVolumeText" />
                         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
-                            <Button x:Name="FsOpenInViewerButton" Content="Abrir en el visor" IsEnabled="False"
+                            <Button x:Name="FsOpenInViewerButton" Content="{l:Tr Common_OpenInViewer}" IsEnabled="False"
                                     AutomationProperties.AutomationId="FsOpenInViewerButton" Click="FsOpenInViewer_Click"
-                                    ToolTip="Abre el fichero seleccionado como un origen de solo lectura en el visor de sectores (los tramos no fiables se muestran como ilegibles)" />
-                            <Button x:Name="FsSaveAsButton" Content="Guardar como…" IsEnabled="False"
+                                    ToolTip="{l:Tr Tip_Fs_OpenInViewer}" />
+                            <Button x:Name="FsSaveAsButton" Content="{l:Tr Fs_SaveAs}" IsEnabled="False"
                                     AutomationProperties.AutomationId="FsSaveAsButton" Click="FsSaveAs_Click"
-                                    ToolTip="Copia el fichero seleccionado a otro lugar (nunca sobre el origen; si el destino existe se pide confirmación; escritura atómica)" />
-                            <Button x:Name="FsRecoverButton" Content="Recuperar…" IsEnabled="False" Margin="4,0,0,0"
+                                    ToolTip="{l:Tr Tip_Fs_SaveAs}" />
+                            <Button x:Name="FsRecoverButton" Content="{l:Tr Fs_Recover}" IsEnabled="False" Margin="4,0,0,0"
                                     AutomationProperties.AutomationId="FsRecoverButton" Click="FsRecover_Click"
-                                    ToolTip="Recupera el fichero borrado seleccionado (nunca sobre el origen; si el destino existe se pide confirmación; escritura atómica; informa de los tramos posiblemente sobrescritos)" />
-                            <CheckBox x:Name="FsShowDeletedToggle" Content="Mostrar borrados" Margin="12,0,0,0" VerticalAlignment="Center" IsEnabled="False"
+                                    ToolTip="{l:Tr Tip_Fs_Recover}" />
+                            <CheckBox x:Name="FsShowDeletedToggle" Content="{l:Tr Fs_ShowDeleted}" Margin="12,0,0,0" VerticalAlignment="Center" IsEnabled="False"
                                       AutomationProperties.AutomationId="FsShowDeletedToggle" Checked="FsShowDeleted_Changed" Unchecked="FsShowDeleted_Changed"
-                                      ToolTip="Añade al árbol y a la lista los ficheros borrados de la MFT y las entradas residuales de los índices de directorio, con su recuperabilidad" />
-                            <TextBlock x:Name="FsPathLabel" Text="Ruta:" VerticalAlignment="Center" Margin="12,0,4,0" />
+                                      ToolTip="{l:Tr Tip_Fs_ShowDeleted}" />
+                            <TextBlock x:Name="FsPathLabel" Text="{l:Tr Fs_PathLabel}" VerticalAlignment="Center" Margin="12,0,4,0" />
                             <TextBox x:Name="FsPathBox" Width="260" VerticalContentAlignment="Center" KeyDown="FsPathBox_KeyDown"
                                      AutomationProperties.AutomationId="FsPathBox"
                                      AutomationProperties.LabeledBy="{Binding ElementName=FsPathLabel}"
-                                     ToolTip="Ruta desde la raíz del volumen (sin distinguir mayúsculas). Intro para ir." />
-                            <Button x:Name="FsGoButton" Content="Ir" Margin="4,0,0,0" IsEnabled="False"
+                                     ToolTip="{l:Tr Tip_Fs_PathBox}" />
+                            <Button x:Name="FsGoButton" Content="{l:Tr Common_Go}" Margin="4,0,0,0" IsEnabled="False"
                                     AutomationProperties.AutomationId="FsGoButton" Click="FsGo_Click" />
-                            <Button x:Name="FsRecoverFolderButton" Content="Recuperar esta carpeta…" Margin="12,0,0,0" IsEnabled="False"
+                            <Button x:Name="FsRecoverFolderButton" Content="{l:Tr Fs_RecoverFolder}" Margin="12,0,0,0" IsEnabled="False"
                                     AutomationProperties.AutomationId="FsRecoverFolderButton" Click="FsRecoverFolder_Click"
-                                    ToolTip="Abre la recuperación con la carpeta mostrada ya seleccionada" />
+                                    ToolTip="{l:Tr Tip_Fs_RecoverFolder}" />
                         </StackPanel>
                         <TextBlock x:Name="FsStatusText" DockPanel.Dock="Bottom" Margin="0,4,0,0" TextWrapping="Wrap"
                                    AutomationProperties.AutomationId="FsStatusText" />
@@ -380,11 +410,11 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TreeView x:Name="FsTree" Grid.Column="0" AutomationProperties.AutomationId="FsTree"
-                                      AutomationProperties.Name="Árbol de directorios"
+                                      AutomationProperties.Name="{l:Tr Fs_TreeName}"
                                       SelectedItemChanged="FsTree_SelectedItemChanged" />
-                            <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Stretch" Background="{StaticResource BorderBrush}" />
+                            <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Stretch" Background="{DynamicResource BorderBrush}" />
                             <ListView x:Name="FsFileList" Grid.Column="2" SelectionMode="Single" VirtualizingPanel.IsVirtualizing="False"
-                                      AutomationProperties.AutomationId="FsFileList" AutomationProperties.Name="Ficheros del directorio"
+                                      AutomationProperties.AutomationId="FsFileList" AutomationProperties.Name="{l:Tr Fs_FileListName}"
                                       SelectionChanged="FsFileList_SelectionChanged" MouseDoubleClick="FsFileList_MouseDoubleClick">
                                 <ListView.ItemContainerStyle>
                                     <Style TargetType="ListViewItem">
@@ -395,13 +425,13 @@
                                 </ListView.ItemContainerStyle>
                                 <ListView.View>
                                     <GridView>
-                                        <GridViewColumn Header="Nombre" Width="230" DisplayMemberBinding="{Binding Name}" />
-                                        <GridViewColumn Header="Tamaño" Width="90" DisplayMemberBinding="{Binding SizeText}" />
-                                        <GridViewColumn Header="Modificado (UTC)" Width="130" DisplayMemberBinding="{Binding ModifiedText}" />
-                                        <GridViewColumn Header="Creado (UTC)" Width="130" DisplayMemberBinding="{Binding CreatedText}" />
-                                        <GridViewColumn Header="Registro" Width="80" DisplayMemberBinding="{Binding RecordText}" />
-                                        <GridViewColumn Header="Estado" Width="170" DisplayMemberBinding="{Binding StateText}" />
-                                        <GridViewColumn Header="Recuperable" Width="90" DisplayMemberBinding="{Binding RecoverableText}" />
+                                        <GridViewColumn Header="{l:Tr Column_Name}" Width="230" DisplayMemberBinding="{Binding Name}" />
+                                        <GridViewColumn Header="{l:Tr Column_Size}" Width="90" DisplayMemberBinding="{Binding SizeText}" />
+                                        <GridViewColumn Header="{l:Tr Column_Modified}" Width="130" DisplayMemberBinding="{Binding ModifiedText}" />
+                                        <GridViewColumn Header="{l:Tr Column_Created}" Width="130" DisplayMemberBinding="{Binding CreatedText}" />
+                                        <GridViewColumn Header="{l:Tr Column_Record}" Width="80" DisplayMemberBinding="{Binding RecordText}" />
+                                        <GridViewColumn Header="{l:Tr Column_State}" Width="170" DisplayMemberBinding="{Binding StateText}" />
+                                        <GridViewColumn Header="{l:Tr Column_Recoverable}" Width="90" DisplayMemberBinding="{Binding RecoverableText}" />
                                     </GridView>
                                 </ListView.View>
                             </ListView>
@@ -410,77 +440,80 @@
                 </TabItem>
 
                 <!-- Recuperación (#26): selección en el árbol virtual, destino, opciones, progreso y resumen. -->
-                <TabItem x:Name="RecoverTab" Header="Recuperación" AutomationProperties.AutomationId="RecoverTab">
+                <TabItem x:Name="RecoverTab" Header="{l:Tr Tab_Recover}" AutomationProperties.AutomationId="RecoverTab">
                     <DockPanel Margin="6">
+                        <Border x:Name="HintRecover" DockPanel.Dock="Top" Style="{StaticResource HintBorder}">
+                            <TextBlock Text="{l:Tr Hint_Recover}" Style="{StaticResource HintText}" AutomationProperties.AutomationId="HintRecoverText" />
+                        </Border>
                         <TextBlock x:Name="RecoverVolumeText" DockPanel.Dock="Top" Margin="0,0,0,4" TextWrapping="Wrap"
-                                   Text="Seleccione un origen con un sistema de archivos NTFS y pulse «Cargar árbol»."
+                                   Text="{l:Tr Recover_NoTree}"
                                    AutomationProperties.AutomationId="RecoverVolumeText" />
                         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
-                            <Button x:Name="RecoverLoadTreeButton" Content="Cargar árbol" IsEnabled="False"
+                            <Button x:Name="RecoverLoadTreeButton" Content="{l:Tr Recover_LoadTree}" IsEnabled="False"
                                     AutomationProperties.AutomationId="RecoverLoadTreeButton" Click="RecoverLoadTree_Click"
-                                    ToolTip="Construye el árbol virtual del volumen: vivos, borrados (en su carpeta), huérfanos y metadatos con el estado de sus datos" />
+                                    ToolTip="{l:Tr Tip_Recover_LoadTree}" />
                             <TextBlock x:Name="RecoverTreeText" Margin="8,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap"
                                        AutomationProperties.AutomationId="RecoverTreeText" />
                         </StackPanel>
                         <!-- Destino y opciones -->
                         <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
                             <DockPanel Margin="0,0,0,4">
-                                <TextBlock x:Name="RecoverDestLabel" Text="Destino:" VerticalAlignment="Center" Margin="0,0,4,0" />
-                                <Button x:Name="RecoverBrowseButton" DockPanel.Dock="Right" Content="Examinar…" Margin="4,0,0,0"
+                                <TextBlock x:Name="RecoverDestLabel" Text="{l:Tr Recover_DestLabel}" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                <Button x:Name="RecoverBrowseButton" DockPanel.Dock="Right" Content="{l:Tr Common_Browse}" Margin="4,0,0,0"
                                         AutomationProperties.AutomationId="RecoverBrowseButton" Click="RecoverBrowse_Click" />
                                 <TextBox x:Name="RecoverDestBox" VerticalContentAlignment="Center"
                                          AutomationProperties.AutomationId="RecoverDestBox"
                                          AutomationProperties.LabeledBy="{Binding ElementName=RecoverDestLabel}"
-                                         ToolTip="Carpeta de destino (se crea si no existe). Nunca puede ser el origen ni estar dentro de él." />
+                                         ToolTip="{l:Tr Tip_Recover_Dest}" />
                             </DockPanel>
                             <WrapPanel Margin="0,0,0,4">
-                                <TextBlock x:Name="RecoverConflictLabel" Text="Si el nombre ya existe:" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                <TextBlock x:Name="RecoverConflictLabel" Text="{l:Tr Recover_ConflictLabel}" VerticalAlignment="Center" Margin="0,0,4,0" />
                                 <ComboBox x:Name="RecoverConflictBox" Width="220" SelectedIndex="0"
                                           AutomationProperties.AutomationId="RecoverConflictBox"
                                           AutomationProperties.LabeledBy="{Binding ElementName=RecoverConflictLabel}">
-                                    <ComboBoxItem Content="Preguntar" AutomationProperties.AutomationId="RecoverConflictAsk" />
-                                    <ComboBoxItem Content="Renombrar («nombre (2)»)" AutomationProperties.AutomationId="RecoverConflictRename" />
-                                    <ComboBoxItem Content="Omitir" AutomationProperties.AutomationId="RecoverConflictSkip" />
-                                    <ComboBoxItem Content="Omitir si es idéntico (reanudar)" AutomationProperties.AutomationId="RecoverConflictSkipIdentical" />
-                                    <ComboBoxItem Content="Sustituir (pide confirmación)" AutomationProperties.AutomationId="RecoverConflictOverwrite" />
+                                    <ComboBoxItem Content="{l:Tr Recover_Conflict_Ask}" AutomationProperties.AutomationId="RecoverConflictAsk" />
+                                    <ComboBoxItem Content="{l:Tr Recover_Conflict_Rename}" AutomationProperties.AutomationId="RecoverConflictRename" />
+                                    <ComboBoxItem Content="{l:Tr Recover_Conflict_Skip}" AutomationProperties.AutomationId="RecoverConflictSkip" />
+                                    <ComboBoxItem Content="{l:Tr Recover_Conflict_SkipIdentical}" AutomationProperties.AutomationId="RecoverConflictSkipIdentical" />
+                                    <ComboBoxItem Content="{l:Tr Recover_Conflict_Overwrite}" AutomationProperties.AutomationId="RecoverConflictOverwrite" />
                                 </ComboBox>
-                                <TextBlock x:Name="RecoverMasksLabel" Text="Filtro de nombres:" VerticalAlignment="Center" Margin="12,0,4,0" />
+                                <TextBlock x:Name="RecoverMasksLabel" Text="{l:Tr Recover_MasksLabel}" VerticalAlignment="Center" Margin="12,0,4,0" />
                                 <TextBox x:Name="RecoverMasksBox" Width="160" VerticalContentAlignment="Center"
                                          AutomationProperties.AutomationId="RecoverMasksBox"
                                          AutomationProperties.LabeledBy="{Binding ElementName=RecoverMasksLabel}"
-                                         ToolTip="Reglas «*.txt;*.doc;!tmp*»: gana la primera que coincide, «!» excluye; vacío = todos" />
+                                         ToolTip="{l:Tr Tip_Recover_Masks}" />
                             </WrapPanel>
                             <WrapPanel Margin="0,0,0,4">
-                                <TextBlock Text="Categorías:" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                <CheckBox x:Name="RecoverCatLive" Content="Vivos" IsChecked="True" Margin="0,0,10,0" AutomationProperties.AutomationId="RecoverCatLive" />
-                                <CheckBox x:Name="RecoverCatDeleted" Content="Borrados" IsChecked="True" Margin="0,0,10,0" AutomationProperties.AutomationId="RecoverCatDeleted" />
-                                <CheckBox x:Name="RecoverCatOrphan" Content="Huérfanos" IsChecked="True" Margin="0,0,10,0" AutomationProperties.AutomationId="RecoverCatOrphan" />
-                                <CheckBox x:Name="RecoverCatMetadata" Content="Metadatos" Margin="0,0,16,0" AutomationProperties.AutomationId="RecoverCatMetadata" />
-                                <CheckBox x:Name="RecoverIncludeOverwritten" Content="Incluir sobrescritos (con relleno)" Margin="0,0,10,0"
+                                <TextBlock Text="{l:Tr Recover_CategoriesLabel}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <CheckBox x:Name="RecoverCatLive" Content="{l:Tr Recover_Cat_Live}" IsChecked="True" Margin="0,0,10,0" AutomationProperties.AutomationId="RecoverCatLive" />
+                                <CheckBox x:Name="RecoverCatDeleted" Content="{l:Tr Recover_Cat_Deleted}" IsChecked="True" Margin="0,0,10,0" AutomationProperties.AutomationId="RecoverCatDeleted" />
+                                <CheckBox x:Name="RecoverCatOrphan" Content="{l:Tr Recover_Cat_Orphan}" IsChecked="True" Margin="0,0,10,0" AutomationProperties.AutomationId="RecoverCatOrphan" />
+                                <CheckBox x:Name="RecoverCatMetadata" Content="{l:Tr Recover_Cat_Metadata}" Margin="0,0,16,0" AutomationProperties.AutomationId="RecoverCatMetadata" />
+                                <CheckBox x:Name="RecoverIncludeOverwritten" Content="{l:Tr Recover_IncludeOverwritten}" Margin="0,0,10,0"
                                           AutomationProperties.AutomationId="RecoverIncludeOverwritten"
-                                          ToolTip="Por defecto, los ficheros cuyos clústeres están todos ocupados por otros ficheros no se escriben" />
-                                <CheckBox x:Name="RecoverIncludeReallocated" Content="Bytes posiblemente sobrescritos del disco" Margin="0,0,10,0"
+                                          ToolTip="{l:Tr Tip_Recover_IncludeOverwritten}" />
+                                <CheckBox x:Name="RecoverIncludeReallocated" Content="{l:Tr Recover_IncludeReallocated}" Margin="0,0,10,0"
                                           AutomationProperties.AutomationId="RecoverIncludeReallocated"
-                                          ToolTip="Escribe los bytes actuales del disco en lugar del relleno en los tramos posiblemente sobrescritos (siguen marcados como no fiables)" />
+                                          ToolTip="{l:Tr Tip_Recover_IncludeReallocated}" />
                             </WrapPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                <Button x:Name="RecoverStartButton" Content="Recuperar" IsEnabled="False"
+                                <Button x:Name="RecoverStartButton" Content="{l:Tr Recover_Start}" IsEnabled="False"
                                         AutomationProperties.AutomationId="RecoverStartButton" Click="RecoverStart_Click" />
-                                <Button x:Name="RecoverCancelButton" Content="Cancelar" IsEnabled="False" Margin="4,0,0,0"
+                                <Button x:Name="RecoverCancelButton" Content="{l:Tr Common_Cancel}" IsEnabled="False" Margin="4,0,0,0"
                                         AutomationProperties.AutomationId="RecoverCancelButton" Click="RecoverCancel_Click" />
                                 <ProgressBar x:Name="RecoverProgressBar" Width="200" Height="14" Margin="10,0,0,0" Minimum="0" Maximum="1"
                                              AutomationProperties.AutomationId="RecoverProgressBar"
-                                             AutomationProperties.Name="Progreso de la recuperación (bytes)" />
+                                             AutomationProperties.Name="{l:Tr Recover_ProgressName}" />
                                 <TextBlock x:Name="RecoverProgressText" Margin="8,0,0,0" VerticalAlignment="Center"
                                            AutomationProperties.AutomationId="RecoverProgressText" />
                             </StackPanel>
                             <TextBlock x:Name="RecoverSummaryText" TextWrapping="Wrap" Margin="0,0,0,4"
                                        AutomationProperties.AutomationId="RecoverSummaryText" />
                             <DockPanel>
-                                <TextBlock x:Name="RecoverJournalLabel" Text="Diario:" VerticalAlignment="Center" Margin="0,0,4,0" />
-                                <Button x:Name="RecoverOpenDestinationButton" DockPanel.Dock="Right" Content="Abrir destino" IsEnabled="False" Margin="4,0,0,0"
+                                <TextBlock x:Name="RecoverJournalLabel" Text="{l:Tr Recover_JournalLabel}" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                <Button x:Name="RecoverOpenDestinationButton" DockPanel.Dock="Right" Content="{l:Tr Recover_OpenDestination}" IsEnabled="False" Margin="4,0,0,0"
                                         AutomationProperties.AutomationId="RecoverOpenDestinationButton" Click="RecoverOpenDestination_Click" />
-                                <Button x:Name="RecoverOpenJournalButton" DockPanel.Dock="Right" Content="Abrir diario" IsEnabled="False" Margin="4,0,0,0"
+                                <Button x:Name="RecoverOpenJournalButton" DockPanel.Dock="Right" Content="{l:Tr Recover_OpenJournal}" IsEnabled="False" Margin="4,0,0,0"
                                         AutomationProperties.AutomationId="RecoverOpenJournalButton" Click="RecoverOpenJournal_Click" />
                                 <TextBox x:Name="RecoverJournalBox" IsReadOnly="True" VerticalContentAlignment="Center"
                                          AutomationProperties.AutomationId="RecoverJournalBox"
@@ -488,14 +521,14 @@
                             </DockPanel>
                         </StackPanel>
                         <TreeView x:Name="RecoverTree" AutomationProperties.AutomationId="RecoverTree"
-                                  AutomationProperties.Name="Árbol virtual: marque los ficheros y carpetas que quiere recuperar" />
+                                  AutomationProperties.Name="{l:Tr Recover_TreeName}" />
                     </DockPanel>
                 </TabItem>
 
-                <TabItem Header="Propiedades">
+                <TabItem Header="{l:Tr Tab_Properties}">
                     <Grid Margin="10">
-                        <TextBlock x:Name="NoSourceText" Text="Abra una imagen de disco (Disco → Abrir imagen…, Ctrl+O). Se abre siempre en solo lectura."
-                                   Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="NoSourceText" Text="{l:Tr Props_NoSource}"
+                                   Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
                         <Grid x:Name="PropsGrid" Visibility="Collapsed">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -511,33 +544,36 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
-                            <TextBlock Grid.Row="0" Text="Ruta" Style="{StaticResource PropName}" />
+                            <TextBlock Grid.Row="0" Text="{l:Tr Props_Path}" Style="{StaticResource PropName}" />
                             <TextBox Grid.Row="0" Grid.Column="1" x:Name="PropPath" Style="{StaticResource PropValue}" />
-                            <TextBlock Grid.Row="1" Text="Formato" Style="{StaticResource PropName}" />
+                            <TextBlock Grid.Row="1" Text="{l:Tr Props_Format}" Style="{StaticResource PropName}" />
                             <TextBox Grid.Row="1" Grid.Column="1" x:Name="PropFormat" Style="{StaticResource PropValue}" />
-                            <TextBlock Grid.Row="2" Text="Tamaño" Style="{StaticResource PropName}" />
+                            <TextBlock Grid.Row="2" Text="{l:Tr Props_Size}" Style="{StaticResource PropName}" />
                             <TextBox Grid.Row="2" Grid.Column="1" x:Name="PropSize" Style="{StaticResource PropValue}" />
-                            <TextBlock Grid.Row="3" Text="Tamaño de sector" Style="{StaticResource PropName}" />
+                            <TextBlock Grid.Row="3" Text="{l:Tr Props_SectorSize}" Style="{StaticResource PropName}" />
                             <TextBox Grid.Row="3" Grid.Column="1" x:Name="PropSector" Style="{StaticResource PropValue}" />
-                            <TextBlock Grid.Row="4" Text="Sectores" Style="{StaticResource PropName}" />
+                            <TextBlock Grid.Row="4" Text="{l:Tr Props_Sectors}" Style="{StaticResource PropName}" />
                             <TextBox Grid.Row="4" Grid.Column="1" x:Name="PropSectors" Style="{StaticResource PropValue}" />
-                            <TextBlock Grid.Row="5" Text="Bytes sobrantes" Style="{StaticResource PropName}" />
+                            <TextBlock Grid.Row="5" Text="{l:Tr Props_Trailing}" Style="{StaticResource PropName}" />
                             <TextBox Grid.Row="5" Grid.Column="1" x:Name="PropTrailing" Style="{StaticResource PropValue}" />
-                            <TextBlock Grid.Row="6" Text="Acceso" Style="{StaticResource PropName}" />
-                            <TextBox Grid.Row="6" Grid.Column="1" Text="Solo lectura (fichero de imagen)" Style="{StaticResource PropValue}" />
-                            <TextBlock Grid.Row="7" Text="Detalles" Style="{StaticResource PropName}" />
+                            <TextBlock Grid.Row="6" Text="{l:Tr Props_Access}" Style="{StaticResource PropName}" />
+                            <TextBox Grid.Row="6" Grid.Column="1" Text="{l:Tr Props_AccessValue}" Style="{StaticResource PropValue}" />
+                            <TextBlock Grid.Row="7" Text="{l:Tr Props_Details}" Style="{StaticResource PropName}" />
                             <TextBox Grid.Row="7" Grid.Column="1" x:Name="PropDetails" Style="{StaticResource PropValue}"
                                      AutomationProperties.AutomationId="PropDetails" />
                         </Grid>
                     </Grid>
                 </TabItem>
 
-                <TabItem x:Name="ChecksTab" Header="Comprobaciones">
+                <TabItem x:Name="ChecksTab" Header="{l:Tr Tab_Checks}">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="10">
-                            <TextBlock Text="Hashes del origen" Style="{StaticResource SectionHeader}" />
-                            <TextBlock Text="Lee el fichero completo en solo lectura. Cualquier error de lectura aborta el cálculo (un hash con datos de relleno no representaría el origen)."
-                                       Foreground="{StaticResource MutedBrush}" Margin="0,0,0,8" TextWrapping="Wrap" />
+                            <Border x:Name="HintChecks" Style="{StaticResource HintBorder}">
+                                <TextBlock Text="{l:Tr Hint_Checks}" Style="{StaticResource HintText}" AutomationProperties.AutomationId="HintChecksText" />
+                            </Border>
+                            <TextBlock Text="{l:Tr Checks_HashesHeader}" Style="{StaticResource SectionHeader}" />
+                            <TextBlock Text="{l:Tr Checks_HashesHelp}"
+                                       Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,8" TextWrapping="Wrap" />
                             <WrapPanel Margin="0,0,0,8">
                                 <CheckBox x:Name="AlgCrc32" Content="CRC-32" Margin="0,0,14,0" />
                                 <CheckBox x:Name="AlgMd5" Content="MD5" Margin="0,0,14,0" />
@@ -545,55 +581,55 @@
                                 <CheckBox x:Name="AlgSha256" Content="SHA-256" IsChecked="True" Margin="0,0,14,0" />
                             </WrapPanel>
                             <CheckBox x:Name="RecordJob" Margin="0,0,0,8"
-                                      Content="Registrar el trabajo en la base de datos de trabajo (SQLite)" />
+                                      Content="{l:Tr Checks_RecordJob}" />
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                <Button x:Name="HashStartButton" Content="Calcular" Click="HashStart_Click" />
-                                <Button x:Name="HashCancelButton" Content="Cancelar" Click="HashCancel_Click" IsEnabled="False" />
+                                <Button x:Name="HashStartButton" Content="{l:Tr Checks_Compute}" Click="HashStart_Click" />
+                                <Button x:Name="HashCancelButton" Content="{l:Tr Common_Cancel}" Click="HashCancel_Click" IsEnabled="False" />
                             </StackPanel>
                             <ProgressBar x:Name="HashProgress" Height="16" Minimum="0" Maximum="1" />
-                            <TextBlock x:Name="HashProgressText" Margin="0,4,0,6" Foreground="{StaticResource MutedBrush}" />
+                            <TextBlock x:Name="HashProgressText" Margin="0,4,0,6" Foreground="{DynamicResource MutedBrush}" />
                             <TextBox x:Name="HashResults" IsReadOnly="True" FontFamily="Consolas" MinHeight="70" TextWrapping="NoWrap"
                                      HorizontalScrollBarVisibility="Auto" />
 
-                            <TextBlock Text="Comprobación de legibilidad" Style="{StaticResource SectionHeader}" Margin="0,18,0,6" />
-                            <TextBlock Text="Lee todos los sectores completos. Si un bloque falla, relee sector a sector con los reintentos indicados. Cada sector queda clasificado como leído, recuperado, ilegible, saltado o disperso; ilegibles y saltados contienen un patrón de relleno, nunca datos."
-                                       Foreground="{StaticResource MutedBrush}" Margin="0,0,0,8" TextWrapping="Wrap" />
+                            <TextBlock Text="{l:Tr Checks_ReadabilityHeader}" Style="{StaticResource SectionHeader}" Margin="0,18,0,6" />
+                            <TextBlock Text="{l:Tr Checks_ReadabilityHelp}"
+                                       Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,8" TextWrapping="Wrap" />
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                <TextBlock Text="Reintentos por sector:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <TextBlock Text="{l:Tr Checks_Retries}" VerticalAlignment="Center" Margin="0,0,6,0" />
                                 <ComboBox x:Name="RetriesBox" Width="50" SelectedIndex="1">
                                     <ComboBoxItem Content="0" />
                                     <ComboBoxItem Content="1" />
                                     <ComboBoxItem Content="3" />
                                     <ComboBoxItem Content="10" />
                                 </ComboBox>
-                                <TextBlock Text="Tras un ilegible, saltar:" VerticalAlignment="Center" Margin="12,0,6,0" />
+                                <TextBlock Text="{l:Tr Checks_Jump}" VerticalAlignment="Center" Margin="12,0,6,0" />
                                 <ComboBox x:Name="JumpBox" Width="70" SelectedIndex="0" AutomationProperties.AutomationId="JumpBox"
-                                          ToolTip="Sectores que se marcan como saltados (sin leerlos) tras cada sector ilegible, para no castigar zonas dañadas">
+                                          ToolTip="{l:Tr Tip_Checks_Jump}">
                                     <ComboBoxItem Content="0" />
                                     <ComboBoxItem Content="64" />
                                     <ComboBoxItem Content="256" />
                                     <ComboBoxItem Content="4096" />
                                 </ComboBox>
-                                <CheckBox x:Name="ReadBackBox" Content="Leer hacia atrás tras el salto" VerticalAlignment="Center" Margin="8,0,0,0"
+                                <CheckBox x:Name="ReadBackBox" Content="{l:Tr Checks_ReadBack}" VerticalAlignment="Center" Margin="8,0,0,0"
                                           AutomationProperties.AutomationId="ReadBackBox"
-                                          ToolTip="Tras saltar, lee desde el final del salto hacia atrás hasta el siguiente error para recuperar los sectores legibles" />
-                                <Button x:Name="VerifyStartButton" Content="Comprobar" Click="VerifyStart_Click" Margin="12,0,4,0" />
-                                <Button x:Name="VerifyCancelButton" Content="Cancelar" Click="VerifyCancel_Click" IsEnabled="False" />
+                                          ToolTip="{l:Tr Tip_Checks_ReadBack}" />
+                                <Button x:Name="VerifyStartButton" Content="{l:Tr Checks_Verify}" Click="VerifyStart_Click" Margin="12,0,4,0" />
+                                <Button x:Name="VerifyCancelButton" Content="{l:Tr Common_Cancel}" Click="VerifyCancel_Click" IsEnabled="False" />
                             </StackPanel>
                             <!-- Política de omisión de errores (IO-09) -->
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                <CheckBox x:Name="IgnoreErrorsBox" Content="Ignorar todos los errores (sin reintentos)" VerticalAlignment="Center"
+                                <CheckBox x:Name="IgnoreErrorsBox" Content="{l:Tr Checks_IgnoreErrors}" VerticalAlignment="Center"
                                           AutomationProperties.AutomationId="IgnoreErrorsBox"
                                           Checked="IgnoreErrorsBox_Changed" Unchecked="IgnoreErrorsBox_Changed"
-                                          ToolTip="Ningún sector se reintenta: al primer fallo queda ilegible (patrón de relleno, nunca datos). Útil en discos muy dañados" />
-                                <TextBlock x:Name="SkipCodesLabel" Text="No reintentar los códigos de error:" VerticalAlignment="Center" Margin="16,0,6,0" />
+                                          ToolTip="{l:Tr Tip_Checks_IgnoreErrors}" />
+                                <TextBlock x:Name="SkipCodesLabel" Text="{l:Tr Checks_SkipCodes}" VerticalAlignment="Center" Margin="16,0,6,0" />
                                 <TextBox x:Name="SkipCodesBox" Width="140" VerticalAlignment="Center"
                                          AutomationProperties.AutomationId="SkipCodesBox"
                                          AutomationProperties.LabeledBy="{Binding ElementName=SkipCodesLabel}"
-                                         ToolTip="Códigos de error del sistema separados por comas, p. ej. 23 (error de CRC), 1117 (error de E/S del dispositivo). Un sector que falla con uno de ellos queda ilegible sin reintentos" />
+                                         ToolTip="{l:Tr Tip_Checks_SkipCodes}" />
                             </StackPanel>
                             <ProgressBar x:Name="VerifyProgress" Height="16" Minimum="0" Maximum="1" />
-                            <TextBlock x:Name="VerifyProgressText" Margin="0,4,0,6" Foreground="{StaticResource MutedBrush}" />
+                            <TextBlock x:Name="VerifyProgressText" Margin="0,4,0,6" Foreground="{DynamicResource MutedBrush}" />
                             <TextBox x:Name="VerifyResults" IsReadOnly="True" FontFamily="Consolas" MinHeight="70" TextWrapping="NoWrap"
                                      HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" MaxHeight="220" />
                         </StackPanel>
@@ -602,7 +638,7 @@
             </TabControl>
 
             <GridSplitter x:Name="LogSplitter" Grid.Row="1" Grid.ColumnSpan="3" Height="4" HorizontalAlignment="Stretch"
-                          Background="{StaticResource BorderBrush}" />
+                          Background="{DynamicResource BorderBrush}" />
             <ListBox x:Name="LogList" Grid.Row="2" Grid.ColumnSpan="3" FontFamily="Consolas" FontSize="11" BorderThickness="0" />
         </Grid>
     </DockPanel>
