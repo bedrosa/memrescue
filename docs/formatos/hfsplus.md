@@ -1,0 +1,155 @@
+# HFS+ y HFSX (`mr-fs-hfsplus`)
+
+Lector de solo lectura de volúmenes HFS+ (firma `H+`, versión 4) y HFSX (firma `HX`, versión 5), con
+o sin envoltorio HFS (issue #93, FS-10, ADR-037). Fuente: Apple, *Technical Note TN1150: HFS Plus
+Volume Format*; investigación y decisiones en `investigacion/dmde-fase2/INV-04-hfsplus.md`. Código en
+`core/mr-fs-hfsplus`; API en `core/mr-api/src/hfsplus.rs`; CLI en `cli/src/hfsplus.rs`.
+
+## Contrato
+
+- Toda lectura pasa por `read.rs` (`read_span`): un sector ilegible, saltado o fuera del origen
+  **nunca** se interpreta (cabecera, nodo de un árbol B, mapa de asignación, atributo) ni se entrega
+  como datos; en los ficheros queda como tramo `unreadable` u `outside_source` con el patrón `BAD!`.
+- Ningún pánico con datos del origen: aritmética comprobada, longitudes del disco acotadas antes de
+  reservar memoria y fuzzing de nodos, registros y volúmenes enteros en las pruebas.
+- Memoria acotada: lecturas de 16 MiB como mucho, copia por trozos de 1 MiB, caché de 1024 nodos
+  índice, como mucho 1 048 576 extensiones por fork, entradas por listado y borrados.
+- Lo que no se sabe se informa con un código estable (`code()`) y una gravedad (`Severity`).
+
+## Apertura (`HfsVolume::open`, `OpenOptions`)
+
+| Opción | Valores | Por defecto |
+|---|---|---|
+| `mode` | `Strict`, `Tolerant` | `Strict` |
+| `header` | `Auto`, `Primary`, `Alternate` | `Auto` |
+| `retries` | reintentos por sector | 1 |
+
+### Cabecera del volumen (`header.rs`)
+
+- Principal en el byte 1024 y alternativa a 1024 bytes del final (TN1150, *Volume Header*). Con firma
+  `BD` en el byte 1024 se busca el volumen incrustado (`drEmbedSigWord` = `H+`, `drEmbedExtent`,
+  `drAlBlkSiz`, `drAlBlSt`) y se informa `hfs_wrapper`.
+- **Siempre exigido**: firma `H+`/`HX`, tamaño de bloque potencia de 2 de 512 a 64 KiB (aviso por
+  encima), bloques totales no nulos, fork del catálogo con extensiones y forks especiales dentro del
+  volumen.
+- **Solo en estricto** (en tolerante son anomalías): versión que no corresponde a la firma, bloques
+  libres mayores que los totales, extensiones especiales fuera del volumen, tamaño lógico que no cabe
+  en los bloques asignados y fichero de asignación demasiado pequeño.
+- `Auto`: la principal si es válida; si no, la alternativa (anomalía `header_primary_*`, gravedad
+  compensada). Se compara siempre con la otra copia: `header_alternate_differs` solo cuando difieren
+  campos que no cambian con el uso normal (firma, bloque, totales, forks especiales).
+
+### Anomalías del volumen (`HfsAnomaly`)
+
+Cabecera (`header_*`), envoltorio (`hfs_wrapper`), notas de los árboles (`tree_*`), árbol opcional
+inutilizable (`tree_unusable`), fork especial con problemas (`special_fork`), imagen más corta que el
+volumen (`volume_truncated`), diario activo (`journaled`, `journal_not_replayed`: el diario no se
+reproduce), volumen no desmontado (`not_unmounted`), marcado como inconsistente (`inconsistent`) y
+bloques en el fichero de bloques malos (`bad_blocks`).
+
+## Árboles B (`btree.rs`)
+
+- Nodo de cabecera (nodo 0): tamaño de nodo 512 a 32 768 potencia de 2, profundidad hasta 16, raíz y
+  hojas dentro del árbol; en estricto, además, atributos `kBTBigKeysMask` y `kBTVariableIndexKeysMask`
+  en el catálogo, longitud máxima de clave y nodos libres coherentes.
+- Cada nodo se comprueba antes de usarlo: descriptor (tipo, altura), tabla de desplazamientos
+  creciente dentro del nodo y sin solaparse con ella misma. Un nodo con sectores ilegibles es
+  `node_unreadable` y no se interpreta.
+- Búsqueda: descenso desde la raíz comparando solo la parte numérica de la clave (padre, fichero y
+  tipo de fork, identificador de atributo) y recorrido de la cadena de hojas. Si el descenso falla se
+  recorre la cadena desde la primera hoja. Los bucles en el descenso o en la cadena se detectan de
+  forma exacta (`tree_descent_loop`, `tree_chain_loop`).
+- **Rescate**: si la cadena de hojas se rompe, entra en un bucle o llega a un nodo que no es hoja, se
+  leen las hojas en uso según el mapa del árbol que quedan por visitar, para no perder los registros
+  que hay detrás de un nodo dañado.
+
+## Catálogo (`catalog.rs`) y nombres (`unicode.rs`)
+
+- Registros de carpeta (88 bytes), fichero (248 bytes) e hilo; clave con padre y nombre UTF-16.
+- Comparación de nombres al resolver rutas: descomposición canónica de las dos partes con la tabla
+  de `decomp_table.rs` (generada, ver ADR-037) y, en HFS+ y en HFSX insensible, minúsculas simples;
+  en HFSX sensible (`keyCompareType` = `0xBC`) comparación binaria. Para mostrar, `/` del nombre se
+  presenta como `:` y viceversa; el nombre se entrega descompuesto como está en el disco.
+- **Enlaces duros**: fichero `hlnk`/`hfs+` cuyo `iNodeNum` apunta a `iNode<n>` en la carpeta privada
+  `\0\0\0\0HFS+ Private Data`; el listado da el contenido del nodo. **Enlaces de carpeta**: `fdrp`/`MACS`
+  hacia `dir_<n>` en `.HFS+ Private Directory Data\r`; el recorrido no los sigue dos veces (ciclos).
+  **Enlaces simbólicos**: `slnk`/`rhap` o modo `S_IFLNK`; el destino es el fork de datos. Las carpetas
+  privadas no se listan.
+
+## Ficheros (`fork.rs`, `decmpfs.rs`)
+
+### Disposición
+
+- Ocho extensiones en el registro y el resto en el árbol de desbordamiento (clave fichero, tipo de
+  fork, bloque inicial); se exige continuidad. Problemas: `extent_outside_volume`, `extents_short`,
+  `overflow_unavailable`, `overflow_gap`, `too_many_extents`.
+- Forks de datos y de recursos (`ForkKind::Data`, `ForkKind::Resource`).
+- **Comprimidos** (`UF_COMPRESSED` y atributo `com.apple.decmpfs`, magia `cmpf`): tipo 1 (en el
+  atributo, sin comprimir), tipo 3 (en el atributo, zlib, o sin comprimir si el nibble bajo del primer
+  byte es `0xF`) y tipo 4 (zlib en el fork de recursos, bloques de 64 KiB con tabla). Otros tipos
+  (LZVN, LZFSE...) se detectan y su contenido es `undecodable`. Un bloque comprimido con un sector
+  ilegible es entero `unreadable`: nunca se descomprime a medias.
+
+### Estados de los tramos
+
+| Estado | Significado | Al copiar |
+|---|---|---|
+| `data` | bytes leídos de bloques del fichero | bytes |
+| `possibly_overwritten` | borrado cuyo bloque está asignado hoy o se desconoce | patrón salvo `include_reallocated_bytes` |
+| `unreadable` | sector ilegible | patrón |
+| `unmapped` | sin extensión que lo cubra | patrón |
+| `outside_source` | más allá del final de la imagen | patrón |
+| `undecodable` | comprimido con un método no soportado o datos que no descomprimen | patrón |
+
+Recuperabilidad de un borrado: `full` (sin bloques que leer), `likely` (todos sus bloques libres hoy),
+`partial` (algunos), `none` (ninguno); un vivo no tiene recuperabilidad.
+
+## Borrados (`HfsVolume::deleted`)
+
+- Se buscan registros de fichero y carpeta completos y plausibles (fechas, CNID, extensiones dentro
+  del volumen) en tres orígenes: nodos libres del catálogo (`free_node`), espacio sin usar de las hojas
+  en uso (`node_slack`) y nodos dañados (`damaged_node`).
+- Se descartan los que tienen el mismo CNID que un registro vivo (copias viejas que deja el
+  controlador al mover registros) y los duplicados (se queda el más reciente).
+- El padre se clasifica como vivo, borrado o desconocido; los de padre desconocido cuelgan de la carpeta
+  sintética `[Borrados sin carpeta]` en la raíz.
+- Solo las ocho extensiones del registro: las del árbol de desbordamiento de un borrado ya no existen
+  (`deleted_overflow_lost`); un fork que necesitaba más bloques queda `unmapped` al final.
+- Un borrado nunca es íntegro verificado; un comprimido borrado no tiene su atributo (`undecodable`).
+
+## API (`mr-api`) y CLI
+
+Funciones `hfs_open`, `hfs_list_dir`, `hfs_resolve`, `hfs_deleted`, `hfs_extract` y tareas
+`start_hfs_deleted_task` y `start_hfs_extract_task` (progreso y cancelación como el resto). Errores
+`HfsApiError` convertidos a `ApiError` existente: sin cambios en la ABI. La extracción escribe solo en
+una carpeta validada (`prepare_root`, `create_output`); el fork de recursos va a `nombre.rsrc` (salvo
+en los comprimidos, donde es el contenido); los enlaces simbólicos no se crean.
+
+```text
+memrescue-cli hfsplus-info <imagen> [--deleted] [--json]
+memrescue-cli hfsplus-ls <imagen> [RUTA] [-r] [--deleted] [--json]
+memrescue-cli hfsplus-extract <imagen> RUTA... --to <carpeta> [--deleted] [--no-rsrc]
+                              [--include-reallocated-bytes]
+opciones comunes: --header auto|primary|alternate, --tolerant-hfs
+```
+
+Códigos de salida: 0 todo íntegro; 3 algo no lo es (borrados, tramos no fiables, problemas del árbol
+en `ls`); 1 error.
+
+## Pruebas
+
+- Unitarias por módulo: cabecera, nodos (20 000 mutaciones aleatorias), catálogo, decmpfs, Unicode.
+- Volúmenes sintéticos (`testvol.rs`, característica `test-support`): HFS+ y HFSX, envoltorio HFS,
+  bloques de 512, extensiones desbordadas, forks de recursos, enlaces de los tres tipos, comprimidos
+  tipos 1, 3, 4 y no soportado, borrados en nodos libres, en huecos y con bloques reutilizados, nodos
+  ilegibles, bucles en la cadena y en el descenso, y 300 volúmenes corrompidos al azar.
+- Corpus en `hfsplus-corpus.yml`: `mkfs.hfsplus` (bloques de 512, 4096 y 8192 y HFSX sensible),
+  rellenado con el controlador hfsplus de Linux y comparado con The Sleuth Kit (`fls`, `icat`) y con
+  la intención del generador (`tests/generators/hfsplus`).
+
+## Pendiente
+
+- Reproducir el diario (hoy solo se informa).
+- Comparación de nombres completa de TN1150 (caracteres ignorables y tabla de minúsculas de Apple).
+- Compresión LZVN/LZFSE y atributos extendidos en general.
+- Búsqueda de registros fuera del catálogo (escaneo de nodos del árbol en todo el disco).
