@@ -201,6 +201,7 @@ version = "0.2.0"
 dependencies = [
  "mr-api",
  "mr-common",
+ "mr-fs-hfsplus",
  "mr-fs-ntfs",
  "mr-io",
  "mr-store",
@@ -221,6 +222,7 @@ name = "mr-api"
 version = "0.2.0"
 dependencies = [
  "mr-common",
+ "mr-fs-hfsplus",
  "mr-fs-ntfs",
  "mr-image",
  "mr-io",
@@ -256,6 +258,19 @@ dependencies = [
  "mr-image",
  "mr-io",
  "tempfile",
+]
+
+[[package]]
+name = "mr-fs-hfsplus"
+version = "0.2.0"
+dependencies = [
+ "hex",
+ "miniz_oxide",
+ "mr-common",
+ "mr-io",
+ "mr-part",
+ "sha2",
+ "thiserror",
 ]
 
 [[package]]

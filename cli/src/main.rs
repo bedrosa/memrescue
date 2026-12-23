@@ -2,6 +2,7 @@
 //!
 //! Todas las operaciones son de solo lectura y solo aceptan ficheros de imagen.
 
+mod hfsplus;
 mod ntfs_deleted;
 mod ntfs_files;
 mod partition_backup;
@@ -62,6 +63,7 @@ USO:
                        [--generated-at FECHA]
   memrescue-cli report <diario.jsonl> --report-dir DIR [--overwrite] [...]
   memrescue-cli report <diario.jsonl> --lookup LBA[+N] [--allow-incomplete] [--json]
+  memrescue-cli hfsplus-info|hfsplus-ls|hfsplus-extract <imagen> ... (detalle: memrescue-cli help hfsplus)
   memrescue-cli sectors <imagen> --lba N [--count M] [--retries N] [--jump N] [--read-back]
                         [--bad-fill PATRÓN] [--skip-fill PATRÓN] [ORIGEN]
   memrescue-cli verify <imagen> [--retries N] [--jump N] [--read-back]
@@ -1141,6 +1143,13 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
     let usage = |m: &str| (2u8, format!("{m}\n\n{USAGE}"));
     let mut it = args.into_iter();
     let cmd = it.next().ok_or_else(|| usage("falta el comando"))?;
+    if cmd.starts_with("hfsplus-") {
+        return hfsplus::run(&cmd, it.collect());
+    }
+    if cmd == "help" && it.as_slice() == ["hfsplus"] {
+        print!("{}", hfsplus::USAGE);
+        return Ok(());
+    }
     if cmd == "raid" {
         return raid::run(it.collect());
     }

@@ -1137,3 +1137,77 @@ par; la paridad de md es coherente en todas las filas y el generador de las prue
 miembros de md byte a byte. md no crea arrays con delay ni con Q posicional: esos casos solo los
 cubre el generador independiente. La FFI, la interfaz y la apertura de un RAID como `ORIGEN` en las
 demás órdenes de la CLI quedan para una incidencia posterior.
+
+---
+
+## ADR-037 · Lector HFS+/HFSX: claves comparadas por su parte numérica, rescate de hojas y borrados del catálogo con fiabilidad (Aceptada, 2026-12-23)
+
+**Contexto.** Issue #93 (FS-10, M8): lectura de HFS+ y HFSX. Hay que decidir cuánto se tolera en la
+cabecera y en los árboles B, cómo se comparan los nombres sin reproducir entero el orden de Apple, qué
+se hace con un nodo dañado en mitad de la cadena de hojas, qué compresiones se leen y cómo se buscan y
+presentan los registros borrados. Investigación con fuentes públicas (TN1150, `decmpfs.h`) en
+`investigacion/dmde-fase2/INV-04-hfsplus.md`; detalle en `formatos/hfsplus.md`.
+
+**Decisión.**
+1. **Crate `mr-fs-hfsplus`** en la capa de sistemas de archivos, sobre `mr-io` y `mr-part` (toda lectura
+   por `read_trusted`, escala `Severity` de ADR-022), sin cambios en `mr-common` ni abstracción común con
+   FAT o exFAT (ayudantes de lectura duplicados a propósito mientras se desarrollan en paralelo).
+2. **Cabecera estricta por defecto y tolerante por petición** (como ADR-020): firma, bloque, totales y
+   catálogo se exigen siempre; versión, bloques libres, extensiones especiales y tamaños solo en
+   estricto. Con la principal inutilizable se usa la alternativa (corrección informada); la alternativa
+   solo «difiere» en campos estructurales, porque TN1150 no la actualiza en el uso normal. Se reconoce el
+   envoltorio HFS. El diario no se reproduce: se informa (`journaled`, `journal_not_replayed`).
+3. **Árboles B**: cada nodo se valida antes de usarse; un nodo con sectores ilegibles nunca se
+   interpreta. La búsqueda desciende comparando solo la parte numérica de la clave (padre, CNID y tipo
+   de fork, CNID del atributo) y recorre las hojas comparando el nombre: no depende de reproducir el orden
+   exacto de Apple y no falla con un índice mal ordenado. Bucles detectados de forma exacta en el
+   descenso y en la cadena. Si la cadena se rompe, entra en bucle o llega a un nodo que no es hoja, se
+   **rescatan** las hojas en uso según el mapa del árbol que no se visitaron. El catálogo es obligatorio;
+   el de desbordamiento, en estricto también; el de atributos se abre siempre en tolerante y es
+   opcional (sin él, los comprimidos son `undecodable`).
+4. **Nombres**: tabla de descomposición canónica de Unicode 3.2 con las exclusiones de TN1150 (U+2000 a
+   U+2FFF, U+F900 a U+FAFF), solo del plano básico (970 entradas), **generada** por
+   `tests/generators/hfsplus/gen_decomposition.py` a partir de `unicodedata.ucd_3_2_0` de Python (datos
+   públicos de Unicode) y regenerada y comparada en cada ejecución del corpus. Comparación de rutas:
+   descomposición de los dos lados y minúsculas simples (HFS+, HFSX insensible) o binaria (HFSX
+   sensible). La tabla de minúsculas de Apple y los caracteres ignorables no se reproducen: es una
+   aproximación documentada que solo afecta a resolver rutas escritas a mano, no a listar.
+5. **Enlaces**: duros (`hlnk`/`hfs+` hacia `iNode<n>`) y de carpeta (`fdrp`/`MACS` hacia `dir_<n>`) se
+   resuelven a su nodo; las carpetas privadas no se listan y el recorrido no visita dos veces la misma
+   carpeta. Los simbólicos se listan con su destino y **no se crean** al extraer (el destino podría
+   apuntar fuera de la carpeta de destino).
+6. **Forks y compresión**: fork de datos y de recursos con desbordamiento y continuidad exigida; estados
+   por tramo de ADR-027. decmpfs tipos 1, 3 y 4 con `miniz_oxide` (ya en el espacio de trabajo); los
+   demás (LZVN, LZFSE) se detectan y son `undecodable`. Un bloque comprimido con un sector ilegible es
+   entero `unreadable`: nunca se descomprime a medias.
+7. **Borrados**: registros de fichero y carpeta completos y plausibles en nodos libres del catálogo,
+   espacio sin usar de las hojas y nodos dañados, con el origen como dato de fiabilidad; se descartan las
+   copias con CNID vivo y los duplicados; el padre se clasifica (vivo, borrado, desconocido) y los
+   huérfanos cuelgan de `[Borrados sin carpeta]`. Solo cuentan las ocho extensiones del registro (las
+   desbordadas ya no existen: `deleted_overflow_lost`); recuperabilidad por el mapa de asignación actual
+   y bloques asignados hoy como `possibly_overwritten` (patrón salvo petición, como ADR-029). Un borrado
+   nunca es íntegro verificado.
+8. **API sin tocar la ABI**: funciones y tareas `hfs_*` en `mr-api` con `HfsApiError` convertido a
+   `ApiError`; extracción solo a una carpeta validada (`prepare_root`, `ApiSink`, `create_output`) con
+   el fork de recursos en `nombre.rsrc`. CLI `hfsplus-info`, `hfsplus-ls`, `hfsplus-extract` (0, 3, 1).
+9. **Corpus** generado con `mkfs.hfsplus` y el controlador hfsplus de Linux en un ejecutor Ubuntu
+   desechable (`hfsplus-corpus.yml`): cuatro imágenes (bloques de 512, 4096 y 8192 y HFSX sensible)
+   contrastadas con The Sleuth Kit y, donde TSK no lista (la carpeta con enlaces duros), con la
+   intención del generador; la extracción de la CLI se comprueba contra la intención. Sin imágenes ni
+   manifiestos versionados.
+
+**Alternativas.** Reproducir la comparación completa de Apple para descender por el índice (más código
+sin oráculo para validarlo y frágil ante índices dañados); copiar la tabla de descomposición de otro
+proyecto (licencia y procedencia dudosas frente a un generador desde datos públicos); seguir siempre la
+cadena de hojas sin rescate (un nodo dañado ocultaría el resto del catálogo); presentar los registros
+borrados con las extensiones desbordadas que se encuentren por CNID (pueden ser de otro fichero);
+reproducir el diario (más superficie y riesgo; queda para más adelante).
+
+**Consecuencias.** HFS+ y HFSX se leen con los mismos contratos que NTFS y FAT: nada ilegible se presenta
+como dato, memoria acotada, anomalías tipadas y fuzzing de nodos y volúmenes. En el corpus de Linux casi
+ningún fichero borrado conserva su registro (el controlador compacta los nodos al borrar), así que la
+búsqueda de borrados se valida sobre todo con volúmenes sintéticos y el corpus solo exige que lo que se
+encuentre y se dé por recuperable con su tamaño tenga su contenido (en el corpus aparecen sobre todo
+copias viejas de 0 bytes en el espacio sin usar de las hojas, que se presentan como tales, con su
+origen). Quedan fuera el diario, LZVN/LZFSE, los atributos extendidos en general y la búsqueda de nodos
+fuera del catálogo.
