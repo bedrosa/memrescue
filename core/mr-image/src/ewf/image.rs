@@ -829,10 +829,12 @@ impl Opener {
                             }));
                         }
                     }
-                    (Ok(_), None) => return Err(Fatal(corrupt(format!(
+                    (Ok(_), None) => {
+                        return Err(Fatal(corrupt(format!(
                         "sección {kind} en el segmento {} sin sección de volumen en el segmento 1",
                         i + 1
-                    )))),
+                    ))))
+                    }
                     (Err(e), None) if i == 0 && kind != "data" => {
                         return Err(Fatal(corrupt(format!("sección {kind}: {e}"))))
                     }
