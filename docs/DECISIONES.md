@@ -1032,3 +1032,70 @@ modificación; los borrados íntegros dan su SHA-256 con estado `integro_no_veri
 sobrescritos se omiten por defecto y con la opción y los bytes reasignados reproducen
 `recovered_sha256`; los sectores ilegibles simulados quedan con relleno y su LBA en el diario. Código de
 salida de la CLI: 0 solo si todo es `integro`, 3 si algo no lo es, 1 con errores.
+
+## ADR-039 · Lector Btrfs de un dispositivo: nodos verificados, copias DUP, subvolúmenes enlazados por su referencia y raíces de respaldo (Aceptada, 2026-12-23)
+
+**Contexto.** Issue #95 (FS-13, M8): leer volúmenes Btrfs de un dispositivo con subvolúmenes e
+instantáneas. Hay que decidir qué perfiles y características se leen, cuánto se tolera en
+superbloques y nodos, cómo se presentan los subvolúmenes, qué se hace con los huecos y la
+compresión, y cómo se ofrecen las versiones anteriores. Investigación con fuentes públicas en
+`investigacion/dmde-fase2/INV-04-btrfs.md`; detalle en `formatos/btrfs.md`.
+
+**Decisión.**
+1. **Crate `mr-fs-btrfs`** en la capa de sistemas de archivos, sobre `mr-io` y `mr-part` (lecturas
+   por `read_trusted`, escala `Severity` de ADR-022), escrito a partir de la documentación pública
+   del formato. Sin cambios en `mr-common`, `mr-io` ni `mr-image` (se usa su CRC-32C).
+2. **Estricto por defecto y tolerante por petición** (como ADR-020 y ADR-034): en tolerante se
+   aceptan superbloques y nodos cuyo checksum o generación no cuadran, marcados como sospechosos y
+   con sus datos en estado `suspect`; nunca sectores ilegibles, `bytenr`, fsid, nivel o estructura
+   incorrectos. Las características incompatibles desconocidas o no soportadas (zonas,
+   `extent-tree-v2`, `raid-stripe-tree`) impiden abrir en estricto.
+3. **Un dispositivo, perfiles single y DUP**: en DUP se prueba la otra copia por nodo y por sector
+   (ilegible o con checksum incorrecto). RAID y varios dispositivos se detectan e informan
+   (`multi_device`, `chunk_profile_unsupported`) y solo se lee lo que está en este dispositivo.
+4. **Nodos verificados y recorridos que no se detienen**: checksum, `bytenr`, fsid, nivel,
+   generación del puntero y primera clave esperada; bucles detectados; caché acotada (32 MiB). Un
+   nodo dañado se salta, el recorrido se informa incompleto y sigue con el resto.
+5. **Subvolúmenes enlazados por su referencia**: una entrada de directorio que apunta a un
+   subvolumen solo lleva a él si su `ROOT_REF` (padre, directorio y nombre) coincide; si no, se
+   presenta como directorio vacío con `subvolume_not_linked`, como hace Linux con los anidados que
+   había al hacer una instantánea. La lista de subvolúmenes da ruta, padre, solo lectura,
+   instantánea de qué (por `parent_uuid`), borrado pendiente y el subvolumen por defecto.
+6. **Huecos como Linux, solo con la lista completa**: sin extent, un tramo se lee como ceros solo si
+   la lista de extents del fichero se leyó entera; si faltan nodos es `unmapped`.
+7. **Estados de tramo** `verified`, `data`, `sparse` (fiables); `suspect`, `possibly_overwritten`,
+   `checksum_mismatch` (bytes del disco no fiables: los dos últimos con patrón salvo
+   `include_reallocated_bytes` o `include_mismatched_bytes`); `unreadable`, `unmapped`,
+   `outside_source`, `damaged` y `unsupported` (siempre patrón). Un sector ilegible nunca se presenta
+   como dato.
+8. **Raíces de respaldo** como vista de una generación anterior (`--generation`), y como respaldo
+   automático si la raíz actual no se lee (anomalía sospechosa). En una vista anterior los datos sin
+   checksum correcto son `possibly_overwritten`, porque sus bloques pudieron reutilizarse.
+9. **Compresión zlib con `miniz_oxide`**, la dependencia ya fijada para VMDK (ADR-017): no se añade
+   ninguna dependencia nueva. Checksums CRC-32C (`mr-image`), xxHash64 (implementación propia desde la
+   especificación pública, con sus vectores) y SHA-256 (`sha2`, ya en el espacio de trabajo). LZO,
+   zstd y BLAKE2b quedan pendientes: sus tramos son `unsupported` o sin verificar, informados.
+10. **API sin tocar la ABI**: errores `BtrfsApiError` convertidos al `ApiError` existente; la
+    extracción escribe solo ficheros regulares en una carpeta validada (`prepare_root`, `ApiSink`,
+    `create_output`) e informa los omitidos. CLI `btrfs-info`, `btrfs-subvols`, `btrfs-ls` y
+    `btrfs-extract` con los códigos de salida de ADR-034.
+11. **Pruebas**: generador sintético propio (`testvol`, independiente del lector) para las unitarias
+    y el fuzzing; corpus generado con `mkfs.btrfs` y poblado por el controlador de Linux en un
+    ejecutor Ubuntu desechable (workflow `btrfs-corpus.yml`), con el propio controlador montado en
+    solo lectura y `btrfs restore` como lectores independientes. Nada de btrfs-progs se distribuye
+    ni se lee su código.
+
+**Alternativas.** Leer todos los perfiles RAID desde ya (exige varios orígenes a la vez y una API de
+conjunto de dispositivos que no existe; se deja para el issue de RAID); aceptar siempre nodos con
+checksum incorrecto (se presentarían árboles ajenos o a medias como buenos); seguir cualquier entrada
+de subvolumen (en las instantáneas aparecerían contenidos que Linux no muestra); leer como ceros los
+tramos sin extent aunque falten nodos (un fichero con metadatos dañados parecería íntegro); añadir
+una crate de zlib o de zstd (más dependencias para un caso que `miniz_oxide` ya cubre o que aún no
+se prueba).
+
+**Consecuencias.** Las imágenes del corpus coinciden con el controlador de Linux en rutas, tipos,
+tamaños, SHA-256 y enlaces, y en la lista de subvolúmenes; un fichero borrado tras una transacción
+se recupera de una raíz de respaldo; un nodo dañado en DUP se lee de la otra copia. Quedan para
+issues posteriores: LZO, zstd y BLAKE2b; RAID y varios dispositivos; reproducir el árbol de
+registro; buscar raíces antiguas más allá de las cuatro de respaldo; integración en `mr-vfs`,
+`mr-recover`, la ABI y la interfaz.
