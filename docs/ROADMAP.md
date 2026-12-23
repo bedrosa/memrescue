@@ -234,6 +234,13 @@ Cada FS: lector + escáner de fragmentos + reconstrucción (INV-04 por FS, una c
   `mr-changes` (deshacer, rollback, aplicar solo sobre imágenes).
 - INV-07 → script de manejo de E/S (IO-11).
 - Mapa de clusters y su informe.
+  - Mapa de clústeres y búsqueda por nombre (#100, ADR-044, `formatos/mapa-clusteres.md`, `formatos/vfs.md`):
+    **hecho en el núcleo** (`mr-vfs`). Mapa independiente del sistema de archivos (rasgo `ClaimSource`) con
+    origen NTFS (MFT y `$Bitmap`), memoria acotada por ventanas, clases y conflictos tipados, nada ilegible
+    como dueño, consultas por clúster y por nodo y CSV; búsqueda con comodines, exclusiones, mayúsculas del
+    origen (`$UpCase`), ámbito, filtros y continuación. `mr-api` y CLI `vfs-find`/`cluster-map`; comparado
+    con The Sleuth Kit (blkls/istat) en el corpus. Pendiente: ABI e interfaz, FAT/exFAT, guardar el mapa
+    en la base de escaneo y enlazarlo con el filtro RAW (RW-05).
 - **Paridad objetivo**: HX-01…HX-07, IO-11, SC-12.
 
 ## M12 · Escritura segura (último)
