@@ -197,6 +197,11 @@ impl EwfImage {
         Opener::new(segs, tolerant, true).run()
     }
 
+    #[cfg(test)]
+    pub(crate) fn chunk_cache_len(&self) -> usize {
+        self.chunk_cache.len()
+    }
+
     /// Metadatos, hashes almacenados y anomalías del conjunto.
     pub fn info(&self) -> &EwfInfo {
         &self.info
@@ -511,9 +516,9 @@ pub(crate) fn hex(b: &[u8]) -> String {
 }
 
 fn human(bytes: u64) -> String {
-    if bytes >= 1024 * 1024 && bytes % (1024 * 1024) == 0 {
+    if bytes >= 1024 * 1024 && bytes.is_multiple_of(1024 * 1024) {
         format!("{} MiB", bytes / (1024 * 1024))
-    } else if bytes >= 1024 && bytes % 1024 == 0 {
+    } else if bytes >= 1024 && bytes.is_multiple_of(1024) {
         format!("{} KiB", bytes / 1024)
     } else {
         format!("{bytes} B")
@@ -1436,7 +1441,12 @@ fn read_entries(file: &File, at: u64, count: u32) -> Result<Vec<u32>> {
             "la tabla del byte {at} ha cambiado durante la apertura"
         )));
     }
-    Ok(b[..n].chunks_exact(4).map(|c| le_u32(c, 0)).collect())
+    Ok(b[..n]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| u32::from_le_bytes(*c))
+        .collect())
 }
 
 /// Diferencia entre el volumen del segmento 1 y una copia (`disk`, `data`), si la hay.

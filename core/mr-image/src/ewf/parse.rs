@@ -270,8 +270,11 @@ pub fn parse_hash(b: &[u8]) -> Result<Option<[u8; 16]>, String> {
     Ok((md5 != [0; 16]).then_some(md5))
 }
 
+/// MD5 y SHA-1 almacenados (cada uno `None` si no hay).
+pub type StoredDigests = (Option<[u8; 16]>, Option<[u8; 20]>);
+
 /// MD5 y SHA-1 de la sección `digest` (80 bytes con suma); cada uno `None` si es todo ceros.
-pub fn parse_digest(b: &[u8]) -> Result<(Option<[u8; 16]>, Option<[u8; 20]>), String> {
+pub fn parse_digest(b: &[u8]) -> Result<StoredDigests, String> {
     if b.len() < 80 {
         return Err("sección digest incompleta".into());
     }
@@ -305,7 +308,9 @@ pub fn parse_error2_entries(b: &[u8], count: u32) -> Result<Vec<(u64, u64)>, Str
     }
     check_sum(&b[..len + 4], len, "entradas de error2")?;
     Ok(b[..len]
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .map(|e| (u64::from(le_u32(e, 0)), u64::from(le_u32(e, 4))))
         .filter(|e| e.1 > 0)
         .collect())
@@ -337,7 +342,7 @@ fn decode_utf16(raw: &[u8]) -> Result<String, String> {
         [0xFE, 0xFF, rest @ ..] => (true, rest),
         _ => (false, raw),
     };
-    let units = body.chunks_exact(2).map(|p| {
+    let units = body.as_chunks::<2>().0.iter().map(|p| {
         if big {
             u16::from_be_bytes([p[0], p[1]])
         } else {
