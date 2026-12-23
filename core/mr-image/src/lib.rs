@@ -1,4 +1,5 @@
-//! Contenedores de imagen de disco como dispositivos de bloques virtuales de **solo lectura**.
+//! Contenedores de imagen de disco como dispositivos de bloques virtuales de **solo lectura**:
+//! VHD, VHDX, VMDK, imágenes divididas y EWF-E01 (de uno o varios segmentos).
 //!
 //! Contrato común (todas las implementaciones):
 //! - Constructor `open(file: std::fs::File) -> mr_io::Result<Self>` que recibe un fichero **ya admitido**
@@ -23,6 +24,7 @@ mod diff_builder;
 pub mod differencing;
 #[cfg(test)]
 mod differencing_tests;
+pub mod ewf;
 pub mod external;
 pub mod open;
 pub mod split;
@@ -35,6 +37,7 @@ pub mod vmdk_extents;
 mod vmdk_stream;
 
 pub use differencing::parent_role;
+pub use ewf::EwfImage;
 pub use external::{ApprovedFiles, ExternalHint};
 pub use open::{
     external_hints, list_vmdk_extents, open_image, open_image_with_parents, open_split,

@@ -364,8 +364,10 @@ fn discover_with_multiple_sets_and_odd_names() {
         names(&discover(&d.join("disco con espacios y ñ.001")).unwrap()),
         ["disco con espacios y ñ.001", "disco con espacios y ñ.002"]
     );
+    // `x.e01` es el primer segmento de un conjunto EWF (#97): se lista con su convención.
+    assert_eq!(names(&discover(&d.join("x.e01")).unwrap()), ["x.e01"]);
     // Nombres que no siguen la convención o no son el primer segmento.
-    for bad in ["x.e01", "y.01", "a.002", "a.003x", "a.002.bak"] {
+    for bad in ["y.01", "a.002", "a.003x", "a.002.bak"] {
         assert!(
             matches!(
                 discover(&d.join(bad)),
