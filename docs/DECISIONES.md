@@ -1032,3 +1032,45 @@ modificación; los borrados íntegros dan su SHA-256 con estado `integro_no_veri
 sobrescritos se omiten por defecto y con la opción y los bytes reasignados reproducen
 `recovered_sha256`; los sectores ilegibles simulados quedan con relleno y su LBA en el diario. Código de
 salida de la CLI: 0 solo si todo es `integro`, 3 si algo no lo es, 1 con errores.
+
+## ADR-041 · Imágenes EWF-E01: lector propio, conjuntos pedidos explícitamente y trozos dañados ilegibles (Aceptada, 2026-12-23)
+
+**Contexto.** Issue #97 (M9): leer imágenes E01 de EnCase y FTK (un segmento o varios) en `mr-image`,
+con trozos comprimidos, tablas de desplazamientos, Adler-32 por trozo, hashes almacenados y metadatos
+del caso, sin presentar nunca un trozo dañado como datos. DMDE lo ofrece en la edición profesional
+(INV-11, IM-06). Fuentes: solo la documentación pública del formato del proyecto libewf (ADR-001);
+`ewf-tools` (LGPL) se usa únicamente como oráculo en runners desechables.
+
+**Decisión** (detalle en `formatos/ewf.md`):
+1. **Lector propio** en `core/mr-image/src/ewf/` (secciones, tablas, nombres de segmento, Adler-32),
+   detectado por la firma como `ImageFormat::Ewf` (valor que ya existía). zlib con `miniz_oxide`; sin
+   dependencias nuevas. Solo E01; L01, Ex01/Lx01 y la disposición de EnCase 1 / SMART dan
+   `UnsupportedFeature` (`probe` informa de la variante).
+2. **Conjuntos solo bajo petición**: un `.E01` que no termina en `done` da `ExternalReference` con el
+   nombre del segmento siguiente; el conjunto se abre con el mismo camino que las imágenes divididas
+   (`open_split`, `--split`, `MR_OPEN_SPLIT`), y cada segmento pasa la política de rutas.
+3. **Orden y enlace estrictos**: el número de segmento debe coincidir con la posición, la geometría
+   debe repetirse y no puede haber ficheros tras `done`; si no, `ExternalMismatch` en los dos modos
+   (aunque `ewfverify` acepte segmentos intercambiados).
+4. **Trozos dañados ilegibles**: fallo de Adler-32, inflado que no da el tamaño exacto, entrada fuera
+   del área `sectors`, no creciente o demasiado grande → `IoError::Read` del tramo virtual
+   (`Unreadable` en el mapa de validez, ADR-019). Los sectores de `error2` se tratan igual.
+5. **`table2`**: sustituye a una `table` dañada en los dos modos (anomalía compensada). Si las dos son
+   válidas y discrepan, los trozos afectados se descartan; si no coinciden en número o base, error en
+   estricto. Las dos dañadas, segmentos que faltan o cadena rota: error en estricto e ilegibles en
+   tolerante (ADR-020).
+6. **Hashes almacenados bajo petición** (`verify_stored_hashes`, `verify --stored-hashes`): MD5 y SHA-1
+   frente a `digest`/`hash`; con algún trozo ilegible el resultado es `unverifiable` (nunca se hashea
+   relleno propio). Los sectores de `error2` se incluyen con el relleno almacenado, que es lo que
+   hasheó el programa de adquisición.
+7. **Memoria acotada**: tablas leídas bajo demanda con caché de 4 MiB, trozos inflados en la caché de
+   granos, trozo ≤ 16 MiB, ≤ 2^20 entradas por tabla, ≤ 2^20 tablas, ≤ 2^20 entradas de `error2`,
+   metadatos ≤ 1 MiB inflados, ≤ 1000 anomalías guardadas (con el total).
+8. **Metadatos**: de `header2` (si no, `header`), saneados y sin la contraseña (`p`).
+
+**Consecuencias.** El corpus de `ewfacquire` (15 imágenes: EnCase 2 a 7, FTK, linen; sin comprimir,
+rápida, máxima y bloques vacíos; 16 a 128 sectores por trozo; sectores de 4096 bytes; conjuntos de 4
+y 7 segmentos) se lee byte a byte igual que la entrada en los dos modos y verifica sus hashes; las 8
+variantes dañadas dan exactamente el comportamiento de la tabla de `formatos/ewf.md`. La ABI y la
+interfaz no cambian en #97 (el valor `Ewf` ya existía); mostrar metadatos y verificar hashes desde la
+interfaz queda para una issue posterior.
