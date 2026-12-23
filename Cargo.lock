@@ -221,6 +221,7 @@ name = "mr-api"
 version = "0.2.0"
 dependencies = [
  "mr-common",
+ "mr-fs-ext",
  "mr-fs-ntfs",
  "mr-image",
  "mr-io",

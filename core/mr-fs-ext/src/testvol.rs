@@ -619,6 +619,15 @@ impl Builder {
         }
     }
 
+    /// Quita del directorio la entrada borrada `name` (como si otra entrada la hubiera pisado): su
+    /// inodo queda sin nombre.
+    pub fn drop_deleted_entry(&mut self, parent: u32, name: &str) {
+        let d = self.dirs.get_mut(&parent).expect("directorio");
+        for b in &mut d.blocks {
+            b.retain(|e| !(e.deleted && e.name == name.as_bytes()));
+        }
+    }
+
     /// Superbloque interpretado (para las sumas).
     fn sb(&self) -> Superblock {
         parse_superblock(&self.superblock(0), SuperMode::Tolerant).expect("superbloque de prueba")

@@ -43,9 +43,13 @@
 //! - [`recover`] / [`start_recover_task`] (#26): recuperación de ficheros y directorios del árbol
 //!   virtual a un destino seguro (`mr_recover`), con [`create_output`] por fichero, diario JSON
 //!   Lines, progreso, cancelación y peticiones de conflicto.
+//! - [`ext_open`], [`ext_list_dir`], [`ext_resolve`], [`ext_deleted_inodes`] /
+//!   [`start_ext_deleted_task`] y [`ext_extract`] / [`start_ext_extract_task`] (#92): volúmenes
+//!   Ext2/3/4 (`mr_fs_ext`) con entradas e inodos borrados y extracción a una carpeta validada.
 //! - [`start_hash_task`]: hashes del fichero completo en segundo plano.
 //! - [`start_verify_task`]: lectura completa tolerante a errores con mapa de validez por sector.
 
+mod ext;
 mod ntfs;
 mod recover;
 pub mod task;
@@ -61,7 +65,13 @@ use std::sync::Arc;
 use task::{Task, TaskContext};
 use thiserror::Error;
 
+pub use ext::{
+    ext_deleted_inodes, ext_extract, ext_list_dir, ext_open, ext_resolve, start_ext_deleted_task,
+    start_ext_extract_task, ExtApiError, ExtExtractRequest, ExtExtractSummary, ExtExtractedFile,
+    ExtResult, EXT_ORPHANS_FOLDER,
+};
 pub use mr_common::ENGINE_VERSION;
+pub use mr_fs_ext;
 pub use mr_fs_ntfs;
 pub use mr_image::vmdk::{ExtentAccess as VmdkExtentAccess, ExtentType as VmdkExtentType};
 pub use mr_image::vmdk_extents::{
