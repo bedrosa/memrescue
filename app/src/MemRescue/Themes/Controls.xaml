@@ -42,10 +42,10 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="Button.IsDefaulted" Value="True">
-                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource BrandBrush}" />
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource HeadingBrush}" />
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource BrandBrush}" />
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource HeadingBrush}" />
                         </Trigger>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ButtonHoverBrush}" />
@@ -74,7 +74,7 @@
         <Setter Property="Foreground" Value="{DynamicResource WindowTextBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}" />
         <Setter Property="CaretBrush" Value="{DynamicResource WindowTextBrush}" />
-        <Setter Property="SelectionBrush" Value="{DynamicResource BrandBrush}" />
+        <Setter Property="SelectionBrush" Value="{DynamicResource HeadingBrush}" />
         <Style.Triggers>
             <Trigger Property="IsEnabled" Value="False">
                 <Setter Property="Foreground" Value="{DynamicResource DisabledTextBrush}" />
@@ -85,7 +85,7 @@
         <Setter Property="Background" Value="{DynamicResource ControlBackgroundBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource WindowTextBrush}" />
         <Setter Property="CaretBrush" Value="{DynamicResource WindowTextBrush}" />
-        <Setter Property="SelectionBrush" Value="{DynamicResource BrandBrush}" />
+        <Setter Property="SelectionBrush" Value="{DynamicResource HeadingBrush}" />
     </Style>
     <Style TargetType="ListBox">
         <Setter Property="Background" Value="{DynamicResource ControlBackgroundBrush}" />
@@ -147,7 +147,7 @@
     <Style TargetType="ProgressBar">
         <Setter Property="Background" Value="{DynamicResource ControlBackgroundBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}" />
-        <Setter Property="Foreground" Value="{DynamicResource BrandBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource HeadingBrush}" />
     </Style>
 
     <!-- Cabeceras de columna de las listas -->
@@ -209,7 +209,7 @@
                         <Trigger Property="IsSelected" Value="True">
                             <Setter Property="Panel.ZIndex" Value="1" />
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource TabSelectedBrush}" />
-                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource BrandBrush}" />
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource HeadingBrush}" />
                             <Setter TargetName="Bd" Property="Margin" Value="0,0,2,-1" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
@@ -399,7 +399,7 @@
     <!-- Estilos propios de las ventanas -->
     <Style x:Key="SectionHeader" TargetType="TextBlock">
         <Setter Property="FontWeight" Value="SemiBold" />
-        <Setter Property="Foreground" Value="{DynamicResource BrandBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource HeadingBrush}" />
         <Setter Property="Margin" Value="0,0,0,6" />
     </Style>
     <Style x:Key="PropName" TargetType="TextBlock">

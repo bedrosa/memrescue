@@ -10,7 +10,7 @@
     <SolidColorBrush x:Key="PanelBrush" Color="#26282C" />
     <SolidColorBrush x:Key="BorderBrush" Color="#3C4046" />
     <SolidColorBrush x:Key="MutedBrush" Color="#A3ABB3" />
-    <SolidColorBrush x:Key="BrandBrush" Color="#5CC3D8" />
+    <SolidColorBrush x:Key="HeadingBrush" Color="#5CC3D8" />
     <SolidColorBrush x:Key="AccentBrush" Color="#F5A04E" />
     <SolidColorBrush x:Key="ControlBackgroundBrush" Color="#18191C" />
     <SolidColorBrush x:Key="ControlBorderBrush" Color="#5A6068" />

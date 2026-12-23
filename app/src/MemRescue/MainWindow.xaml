@@ -149,7 +149,7 @@
             </StatusBarItem>
             <Separator />
             <StatusBarItem>
-                <TextBlock Text="{l:Tr Status_ReadOnly}" Foreground="{DynamicResource BrandBrush}" FontWeight="SemiBold" />
+                <TextBlock Text="{l:Tr Status_ReadOnly}" Foreground="{DynamicResource HeadingBrush}" FontWeight="SemiBold" />
             </StatusBarItem>
             <Separator />
             <StatusBarItem>
@@ -216,7 +216,7 @@
                             </ComboBox>
                         </WrapPanel>
                         <TextBlock x:Name="SectorInfoText" DockPanel.Dock="Top" Margin="0,0,0,4" FontFamily="Consolas"
-                                   Foreground="{DynamicResource BrandBrush}" />
+                                   Foreground="{DynamicResource HeadingBrush}" />
                         <Border x:Name="TolerantBanner" DockPanel.Dock="Top" Visibility="Collapsed" Margin="0,0,0,4" Padding="6,3"
                                 Background="{DynamicResource WarningBannerBackgroundBrush}" BorderBrush="{DynamicResource WarningBannerBorderBrush}" BorderThickness="1">
                             <TextBlock x:Name="TolerantBannerText" Foreground="{DynamicResource WarningBannerTextBrush}" FontWeight="SemiBold" TextWrapping="Wrap"

@@ -30,7 +30,7 @@ public static class ThemeManager
     /// <summary>Claves de color que define cada paleta (la prueba de temas exige todas en ambos).</summary>
     public static IReadOnlyList<string> BrushKeys { get; } =
     [
-        "WindowBackgroundBrush", "WindowTextBrush", "PanelBrush", "BorderBrush", "MutedBrush", "BrandBrush", "AccentBrush",
+        "WindowBackgroundBrush", "WindowTextBrush", "PanelBrush", "BorderBrush", "MutedBrush", "HeadingBrush", "AccentBrush",
         "ControlBackgroundBrush", "ControlBorderBrush", "ButtonBackgroundBrush", "ButtonHoverBrush", "ButtonPressedBrush",
         "DisabledTextBrush", "MenuBackgroundBrush", "MenuHoverBrush", "PopupBackgroundBrush", "HeaderBackgroundBrush",
         "TabBackgroundBrush", "TabSelectedBrush", "SelectionBrush", "SelectionTextBrush", "ScrollThumbBrush", "ErrorTextBrush",
@@ -155,7 +155,7 @@ public static class ThemeManager
         Set(SystemColors.WindowBrush, "WindowBackgroundBrush", "PanelBrush", "ControlBackgroundBrush", "MenuBackgroundBrush",
             "PopupBackgroundBrush", "HeaderBackgroundBrush", "TabBackgroundBrush", "TabSelectedBrush", "ButtonBackgroundBrush",
             "WarningBannerBackgroundBrush", "DangerBannerBackgroundBrush", "HintBackgroundBrush", "ScrollThumbBrush");
-        Set(SystemColors.WindowTextBrush, "WindowTextBrush", "BorderBrush", "MutedBrush", "BrandBrush", "AccentBrush",
+        Set(SystemColors.WindowTextBrush, "WindowTextBrush", "BorderBrush", "MutedBrush", "HeadingBrush", "AccentBrush",
             "ControlBorderBrush", "ErrorTextBrush", "WarningBannerBorderBrush", "WarningBannerTextBrush", "DangerBannerBorderBrush",
             "DangerBannerTextBrush", "HintBorderBrush", "HintTextBrush", "StatusIntactBrush", "StatusUnverifiedBrush",
             "StatusDeletedBrush", "StatusPartialBrush", "StatusOverwrittenBrush", "StatusUnavailableBrush");

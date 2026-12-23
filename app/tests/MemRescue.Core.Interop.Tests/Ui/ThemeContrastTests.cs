@@ -94,7 +94,7 @@ public sealed class ThemeContrastTests
             ("WindowTextBrush", "HeaderBackgroundBrush"), ("WindowTextBrush", "TabSelectedBrush"), ("WindowTextBrush", "MenuHoverBrush"),
             ("MutedBrush", "WindowBackgroundBrush"), ("MutedBrush", "ControlBackgroundBrush"), ("MutedBrush", "PanelBrush"),
             ("SelectionTextBrush", "SelectionBrush"), ("ErrorTextBrush", "WindowBackgroundBrush"), ("ErrorTextBrush", "ControlBackgroundBrush"),
-            ("BrandBrush", "WindowBackgroundBrush"),
+            ("HeadingBrush", "WindowBackgroundBrush"),
             ("WarningBannerTextBrush", "WarningBannerBackgroundBrush"), ("DangerBannerTextBrush", "DangerBannerBackgroundBrush"),
             ("HintTextBrush", "HintBackgroundBrush"),
         ];
