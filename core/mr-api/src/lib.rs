@@ -46,6 +46,7 @@
 //! - [`start_hash_task`]: hashes del fichero completo en segundo plano.
 //! - [`start_verify_task`]: lectura completa tolerante a errores con mapa de validez por sector.
 
+mod clone;
 mod ntfs;
 mod recover;
 pub mod task;
@@ -71,6 +72,11 @@ pub use mr_image::vmdk_extents::{
 use mr_image::ApprovedFiles;
 /// Máximo de ficheros aprobados en [`open_vmdk_with_extents`].
 pub const MAX_VMDK_APPROVED_FILES: usize = mr_image::external::MAX_APPROVED_FILES;
+pub use clone::{
+    clone_part_paths, clone_source, default_log_path, read_clone_log, read_mapfile,
+    start_clone_task, CloneRequest, CloneResult, CloneTask, MAX_CLONE_PARTS, MAX_MAPFILE_BYTES,
+};
+pub use mr_clone;
 pub use mr_image::ExternalHint;
 pub use mr_image::OpenOptions;
 pub use mr_part;

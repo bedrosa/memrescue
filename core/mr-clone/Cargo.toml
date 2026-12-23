@@ -1,0 +1,18 @@
+[package]
+name = "mr-clone"
+description = "Copia de sectores de MemRescue: clonado a ficheros de imagen con registro, reanudación y mapfile de GNU ddrescue"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+mr-common.workspace = true
+mr-io.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

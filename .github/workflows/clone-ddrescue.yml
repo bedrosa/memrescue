@@ -1,0 +1,168 @@
+name: Clone ddrescue oracle
+
+# Oráculo de la copia de sectores (issue #96, ADR-040). En un ejecutor Ubuntu desechable, GNU
+# ddrescue y ddrescuelog (paquete gddrescue de Ubuntu) validan los registros y mapfiles que produce
+# mr-clone, clonan el mismo origen con los mismos sectores en error (device-mapper) para comparar
+# mapas e imágenes, reanudan un clonado de MemRescue desde su registro y producen mapfiles con
+# todos los tipos de bloque para comprobar la importación. Nada de GNU ddrescue se distribuye ni
+# se usa fuera de este ejecutor.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main", "feat/**", "fix/**"]
+    paths:
+      - "core/mr-clone/**"
+      - "core/mr-io/**"
+      - "tests/generators/clone/**"
+      - ".github/workflows/clone-ddrescue.yml"
+      - "Cargo.lock"
+  pull_request:
+    branches: [main]
+    paths:
+      - "core/mr-clone/**"
+      - "core/mr-io/**"
+      - "tests/generators/clone/**"
+      - ".github/workflows/clone-ddrescue.yml"
+      - "Cargo.lock"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clone-ddrescue-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  DEBIAN_FRONTEND: noninteractive
+
+jobs:
+  oracle:
+    name: GNU ddrescue and ddrescuelog oracle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install GNU ddrescue (Ubuntu package gddrescue)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends gddrescue
+          ddrescue --version | head -n 1
+          ddrescuelog --version | head -n 1
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: clone-oracle-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: clone-oracle-${{ runner.os }}-
+      - name: Deterministic source and bad sectors
+        run: python3 -I tests/generators/clone/make_source.py "$RUNNER_TEMP/o"
+      - name: MemRescue clones (forward, reverse, with jumps, cancelled half-way)
+        env:
+          MR_CLONE_ORACLE_DIR: ${{ runner.temp }}/o
+        run: cargo test -p mr-clone --test ddrescue_oracle --locked -- --ignored --exact oracle_produce
+      - name: ddrescuelog accepts the MemRescue logs and lists exactly the bad sectors
+        working-directory: ${{ runner.temp }}/o
+        run: |
+          set -euo pipefail
+          for n in fwd rev jump; do
+            for f in "ours-$n.mapfile" "ours-$n.clean.mapfile"; do
+              ddrescuelog -t "$f"
+              ddrescuelog -b512 -l- "$f" > got.txt
+              diff -u bad.txt got.txt
+              ddrescuelog -b512 "-l?*/" "$f" > pending.txt
+              test ! -s pending.txt
+              if ddrescuelog -D "$f"; then echo "$f: ddrescuelog dice que no hay ilegibles"; exit 1; fi
+            done
+            python3 -I "$GITHUB_WORKSPACE/tests/generators/clone/compare_images.py" source.img "ours-$n.img" "ours-$n.mapfile" --memrescue-fills
+          done
+          ddrescuelog -t ours-cut.mapfile
+          python3 -I "$GITHUB_WORKSPACE/tests/generators/clone/compare_images.py" source.img ours-cut.img ours-cut.mapfile --memrescue-fills
+      - name: GNU ddrescue clones the same source through device-mapper with the same bad sectors
+        working-directory: ${{ runner.temp }}/o
+        run: |
+          set -euo pipefail
+          LOOP=$(sudo losetup -f --show -r source.img)
+          echo "LOOP=$LOOP" >> "$GITHUB_ENV"
+          sed "s|LOOP|$LOOP|" dm-table.txt | sudo dmsetup create mrclone
+          sudo dmsetup table mrclone
+          # Lectura directa (-d, O_DIRECT): sin la caché de páginas del núcleo, que lee en folios de
+          # varios KiB y extendería los errores a sectores legibles vecinos.
+          sudo blockdev --getss /dev/mapper/mrclone
+          sudo ddrescue -d -b512 -r1 /dev/mapper/mrclone ddr.img ddr.mapfile
+          sudo chown "$(id -u):$(id -g)" ddr.img ddr.mapfile
+          cat ddr.mapfile
+          ddrescuelog -b512 -l- ddr.mapfile > got.txt
+          diff -u bad.txt got.txt
+          for n in fwd rev jump; do
+            ddrescuelog -p ddr.mapfile "ours-$n.mapfile"
+            # Lo copiado por MemRescue es idéntico a lo copiado por GNU ddrescue.
+            python3 -I "$GITHUB_WORKSPACE/tests/generators/clone/compare_images.py" ddr.img "ours-$n.img" "ours-$n.mapfile"
+          done
+          python3 -I "$GITHUB_WORKSPACE/tests/generators/clone/compare_images.py" source.img ddr.img ddr.mapfile
+      - name: GNU ddrescue resumes a cancelled MemRescue clone from its log
+        working-directory: ${{ runner.temp }}/o
+        run: |
+          set -euo pipefail
+          mkdir -p import
+          cp ours-cut.mapfile import/memrescue-cut.mapfile
+          sudo ddrescue -d -b512 -r1 /dev/mapper/mrclone ours-cut.img ours-cut.mapfile
+          sudo chown "$(id -u):$(id -g)" ours-cut.img ours-cut.mapfile
+          ddrescuelog -b512 -l- ours-cut.mapfile > got.txt
+          diff -u bad.txt got.txt
+          ddrescuelog -p ddr.mapfile ours-cut.mapfile
+          python3 -I "$GITHUB_WORKSPACE/tests/generators/clone/compare_images.py" source.img ours-cut.img ours-cut.mapfile
+      - name: GNU ddrescue mapfiles with every block type
+        working-directory: ${{ runner.temp }}/o
+        run: |
+          set -euo pipefail
+          cp ddr.mapfile import/full.mapfile
+          sudo ddrescue -d -b512 --no-trim -n /dev/mapper/mrclone a.img import/notrim.mapfile
+          sudo ddrescue -d -b512 -n /dev/mapper/mrclone b.img import/noscrape.mapfile
+          sudo ddrescue -d -b512 -s 4MiB /dev/mapper/mrclone c.img import/partial.mapfile
+          sudo chown -R "$(id -u):$(id -g)" .
+          grep -q '^0x[0-9A-Fa-f]*  *0x[0-9A-Fa-f]*  *\*' import/notrim.mapfile
+          grep -q '^0x[0-9A-Fa-f]*  *0x[0-9A-Fa-f]*  */' import/noscrape.mapfile
+          for f in import/*.mapfile; do echo "== $f"; cat "$f"; done
+      - name: MemRescue imports them exactly as ddrescuelog lists them
+        env:
+          MR_CLONE_ORACLE_DIR: ${{ runner.temp }}/o
+        working-directory: ${{ runner.temp }}/o
+        run: |
+          set -euo pipefail
+          (cd "$GITHUB_WORKSPACE" && cargo test -p mr-clone --test ddrescue_oracle --locked -- --ignored --exact oracle_import)
+          for f in import/*.mapfile; do
+            for t in "?:no_intentado" "*:sin_recortar" "/:sin_raspar" "-:ilegible" "+:copiado"; do
+              c="${t%%:*}"
+              code="${t#*:}"
+              ddrescuelog -b512 "-l$c" "$f" > want.txt
+              diff -u want.txt "$f.$code.txt"
+            done
+            echo "$f: los cinco tipos coinciden con ddrescuelog"
+          done
+      - name: Remove device-mapper and loop devices
+        if: always()
+        run: |
+          sudo dmsetup remove mrclone 2>/dev/null || true
+          if [ -n "${LOOP:-}" ]; then sudo losetup -d "$LOOP" || true; fi
+      - name: Mapfiles for inspection
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/debug"
+          find "$RUNNER_TEMP/o" -name '*.mapfile' -exec cp {} "$RUNNER_TEMP/debug/" \; 2>/dev/null || true
+          cp -r "$RUNNER_TEMP/o/import" "$RUNNER_TEMP/debug/" 2>/dev/null || true
+          echo "ddrescue: $(ddrescue --version | head -n 1)" > "$RUNNER_TEMP/debug/VERSIONS.txt"
+          dpkg-query -W -f '${Package} ${Version}\n' gddrescue >> "$RUNNER_TEMP/debug/VERSIONS.txt" || true
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: clone-ddrescue-mapfiles
+          path: ${{ runner.temp }}/debug
+          retention-days: 14
+          if-no-files-found: warn
