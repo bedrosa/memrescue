@@ -43,9 +43,13 @@
 //! - [`recover`] / [`start_recover_task`] (#26): recuperación de ficheros y directorios del árbol
 //!   virtual a un destino seguro (`mr_recover`), con [`create_output`] por fichero, diario JSON
 //!   Lines, progreso, cancelación y peticiones de conflicto.
+//! - [`hfs_open`], [`hfs_list_dir`], [`hfs_resolve`], [`hfs_deleted`] /
+//!   [`start_hfs_deleted_task`] y [`hfs_extract`] / [`start_hfs_extract_task`] (#93): volúmenes
+//!   HFS+ y HFSX (`mr_fs_hfsplus`) con borrados y extracción a una carpeta validada.
 //! - [`start_hash_task`]: hashes del fichero completo en segundo plano.
 //! - [`start_verify_task`]: lectura completa tolerante a errores con mapa de validez por sector.
 
+mod hfsplus;
 mod ntfs;
 mod recover;
 pub mod task;
@@ -61,7 +65,13 @@ use std::sync::Arc;
 use task::{Task, TaskContext};
 use thiserror::Error;
 
+pub use hfsplus::{
+    hfs_deleted, hfs_extract, hfs_list_dir, hfs_open, hfs_resolve, start_hfs_deleted_task,
+    start_hfs_extract_task, ExtractedFile as HfsExtractedFile, HfsApiError, HfsExtractRequest,
+    HfsExtractSummary, HfsResult,
+};
 pub use mr_common::ENGINE_VERSION;
+pub use mr_fs_hfsplus;
 pub use mr_fs_ntfs;
 pub use mr_image::vmdk::{ExtentAccess as VmdkExtentAccess, ExtentType as VmdkExtentType};
 pub use mr_image::vmdk_extents::{
