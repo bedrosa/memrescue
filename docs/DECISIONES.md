@@ -1079,7 +1079,7 @@ Buscar con el texto `NTFS`/`FAT` solo: falsos positivos en los arranques dañado
 
 **Consecuencias.** Diez plantillas integradas (MBR, EBR, cabecera y entradas GPT, arranques NTFS,
 FAT y exFAT, registro FILE, nodo INDX y directorio FAT) comprobadas contra `mr_part` y `mr_fs_ntfs`
-con estructuras sintéticas y con los corpus de particiones y NTFS. La interfaz del editor (#99 o la
-que corresponda) solo tiene que mostrar el árbol y las coincidencias. Pendiente: patrones de longitud
+con estructuras sintéticas y con los corpus de particiones y NTFS. La interfaz del editor solo
+tiene que mostrar el árbol y las coincidencias. Pendiente: patrones de longitud
 variable, búsqueda hacia atrás y plantillas de más sistemas de ficheros. El número de este ADR se
 puede ajustar al integrar las ramas en curso.
