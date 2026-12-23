@@ -218,7 +218,12 @@ Cada FS: lector + escáner de fragmentos + reconstrucción (INV-04 por FS, una c
 - INV-06 → política de errores en hardware real.
 - `mr-clone`: copia de sectores, inversa, doble hilo, log/reanudar, reintentos, mapfile ddrescue,
   división, exportación de rangos. Destino: solo ficheros de imagen.
-- E01 (IM-06).
+- E01 (IM-06, #97, ADR-041, `formatos/ewf.md`): **lectura hecha** en `mr-image`. E01 de EnCase 2 a 7, FTK y
+  linen, de uno o varios segmentos (apertura explícita del conjunto como las imágenes divididas) con orden y
+  enlace comprobados; trozos zlib con Adler-32, `table2` como respaldo, trozos dañados y sectores de
+  `error2` como ilegibles en el mapa de validez; MD5/SHA-1 almacenados verificables (`verify
+  --stored-hashes`) y metadatos del caso. Corpus de `ewfacquire` comparado con ewfverify/ewfexport en un
+  runner desechable. Pendiente: interfaz (abrir el conjunto, metadatos y hashes), ABI, L01 y Ex01.
 - **Paridad objetivo**: IO-01…IO-14, CL-01…CL-09.
 
 ## M10 · Interfaz completa
@@ -263,5 +268,5 @@ Cada INV: alcance cerrado, fuentes en este orden: (1) especificación pública, 
 | INV-08 | Escritura NTFS sin driver | Nueva | M12 | Qué estructuras actualiza al crear/borrar | Mensajes 1780–1823 |
 | INV-09 | Vistas de estructura del editor | Nueva | M11 | Lista completa de vistas integradas | 0x7566f0–0x765400, manual Mode |
 | INV-10 | Formato APFS/ReFS: disponibilidad de imágenes de prueba | Nueva | M8 | ¿Cómo generar imágenes APFS y ReFS reproducibles en este entorno? | - |
-| INV-11 | E01 | Nueva | M9 | Especificación EWF y herramientas libres para generar corpus | Documentación libewf |
+| INV-11 | E01 | Nueva | M9 | **Hecha** (2026-12-23, solo fuentes públicas): `investigacion/dmde-fase2/INV-11-ewf.md`; E01 soportado (ADR-041), L01 y Ex01 pendientes | Documentación libewf |
 | INV-12 | Organización completa de la UI | Nueva | M10 | Submenús Windows/Editor/Mode/Edit, columnas de listas, disposición | Páginas del manual aún no consultadas |
