@@ -222,6 +222,7 @@ version = "0.2.0"
 dependencies = [
  "mr-common",
  "mr-fs-ntfs",
+ "mr-hex",
  "mr-image",
  "mr-io",
  "mr-part",

@@ -43,9 +43,12 @@
 //! - [`recover`] / [`start_recover_task`] (#26): recuperación de ficheros y directorios del árbol
 //!   virtual a un destino seguro (`mr_recover`), con [`create_output`] por fichero, diario JSON
 //!   Lines, progreso, cancelación y peticiones de conflicto.
+//! - [`hex_decode`], [`hex_search`] / [`start_hex_search_task`] y [`hex_template_file`] (#98):
+//!   plantillas de estructura y búsqueda del editor hexadecimal (`mr_hex`).
 //! - [`start_hash_task`]: hashes del fichero completo en segundo plano.
 //! - [`start_verify_task`]: lectura completa tolerante a errores con mapa de validez por sector.
 
+mod hex;
 mod ntfs;
 mod recover;
 pub mod task;
@@ -71,6 +74,8 @@ pub use mr_image::vmdk_extents::{
 use mr_image::ApprovedFiles;
 /// Máximo de ficheros aprobados en [`open_vmdk_with_extents`].
 pub const MAX_VMDK_APPROVED_FILES: usize = mr_image::external::MAX_APPROVED_FILES;
+pub use hex::{hex_decode, hex_search, hex_template_file, start_hex_search_task, HexDecodeResult};
+pub use mr_hex;
 pub use mr_image::ExternalHint;
 pub use mr_image::OpenOptions;
 pub use mr_part;
