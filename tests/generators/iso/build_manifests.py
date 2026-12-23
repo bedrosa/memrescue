@@ -57,8 +57,29 @@ def info(img: pathlib.Path) -> dict:
     toc = subprocess.run(
         ["xorriso", "-no_rc", "-indev", str(img), "-toc"], capture_output=True
     ).stdout.decode("utf-8", "replace")
-    d["sessions"] = str(sum(1 for line in toc.splitlines() if line.startswith("ISO session")))
+    # "ISO session  :   1 ,        32 ,        27s , ID": número, inicio y tamaño.
+    starts = [
+        line.split(":", 1)[1].split(",")[1].strip()
+        for line in toc.splitlines()
+        if line.startswith("ISO session")
+    ]
+    d["sessions"] = str(len(starts))
+    d["session_starts"] = ",".join(starts)
+    d["toc"] = toc
     return d
+
+
+def descriptor_scan(img: pathlib.Path) -> str:
+    """Sectores con CD001 (tipo, tamaño de volumen y extensión de la raíz): ayuda a diagnosticar."""
+    data = img.read_bytes()
+    out = []
+    for s in range(len(data) // 2048):
+        b = data[s * 2048 : s * 2048 + 2048]
+        if b[1:6] == b"CD001":
+            vss = int.from_bytes(b[80:84], "little")
+            root = int.from_bytes(b[158:162], "little")
+            out.append(f"{s}\t{b[0]}\t{vss}\t{root}")
+    return "\n".join(out) + "\n"
 
 
 def paths(img: pathlib.Path, flag: str | None) -> list:
@@ -97,6 +118,8 @@ def main() -> int:
     dest.mkdir(parents=True, exist_ok=True)
     for img in sorted((gen / "images").glob("*.iso")):
         d = info(img)
+        (dest / f"{img.stem}.toc").write_text(d.pop("toc"), encoding="utf-8")
+        (dest / f"{img.stem}.scan").write_text(descriptor_scan(img), encoding="utf-8")
         (dest / f"{img.stem}.info").write_text(
             "".join(f"{k}\t{v}\n" for k, v in sorted(d.items())), encoding="utf-8"
         )

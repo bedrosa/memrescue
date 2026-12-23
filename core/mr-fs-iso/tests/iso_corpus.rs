@@ -19,6 +19,26 @@ use mr_fs_iso::{CopyPolicy, IsoVolume, Namespace, NoObserver, OpenOptions, Sever
 use mr_io::{BlockDevice, ImageFile};
 use sha2::{Digest, Sha256};
 
+/// `isoinfo -R` no aplica la reubicación de Rock Ridge (CL/RE): muestra los directorios profundos
+/// bajo `/rr_moved`. Se acepta la diferencia si es solo esa: cada ruta que solo da isoinfo está
+/// bajo `/rr_moved` y su cola aparece, en su sitio original, entre las que solo da el lector.
+fn relocated_only(ns: Namespace, want: &BTreeSet<String>, got: &BTreeSet<String>) -> bool {
+    if ns != Namespace::RockRidge {
+        return false;
+    }
+    let tails: Vec<&str> = want
+        .difference(got)
+        .map(|p| p.strip_prefix("/rr_moved").filter(|t| t.starts_with('/')))
+        .collect::<Option<_>>()
+        .unwrap_or_default();
+    let extra: Vec<&String> = got.difference(want).collect();
+    !tails.is_empty()
+        && tails.len() == extra.len()
+        && tails
+            .iter()
+            .all(|t| extra.iter().any(|p| p.len() > t.len() && p.ends_with(t)))
+}
+
 /// Texto de un manifiesto (bytes no UTF-8 como U+FFFD, para que se vean en la diferencia).
 fn read_text(p: impl AsRef<Path>) -> std::io::Result<String> {
     Ok(String::from_utf8_lossy(&std::fs::read(p)?).into_owned())
@@ -131,6 +151,12 @@ fn corpus_matches_isoinfo_and_the_sleuth_kit() {
                 ));
             }
         }
+        if let Some(s) = info.get("session_starts").filter(|s| !s.is_empty()) {
+            let got: Vec<String> = i.sessions.iter().map(|x| x.start.to_string()).collect();
+            if got.join(",") != *s {
+                err(format!("sesiones en {got:?} y xorriso -toc en {s}"));
+            }
+        }
         let bad: Vec<String> = i
             .anomalies
             .iter()
@@ -170,7 +196,7 @@ fn corpus_matches_isoinfo_and_the_sleuth_kit() {
                 .collect();
             let t = tree(&open(&img, ns));
             let got: BTreeSet<String> = t.keys().cloned().collect();
-            if got != want {
+            if got != want && !relocated_only(ns, &want, &got) {
                 let a: Vec<_> = want.difference(&got).take(10).collect();
                 let b: Vec<_> = got.difference(&want).take(10).collect();
                 err(format!("{file}: solo isoinfo {a:?}; solo el lector {b:?}"));
