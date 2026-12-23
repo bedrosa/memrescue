@@ -201,6 +201,7 @@ version = "0.2.0"
 dependencies = [
  "mr-api",
  "mr-common",
+ "mr-fs-btrfs",
  "mr-fs-ntfs",
  "mr-io",
  "mr-store",

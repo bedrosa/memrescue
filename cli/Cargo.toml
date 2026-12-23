@@ -20,6 +20,8 @@ mr-store.workspace = true
 tempfile.workspace = true
 # Volumen NTFS sintético de las pruebas de `recover`.
 mr-fs-ntfs = { workspace = true, features = ["test-support"] }
+# Volúmenes Btrfs sintéticos de las pruebas de btrfs-*.
+mr-fs-btrfs = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true
