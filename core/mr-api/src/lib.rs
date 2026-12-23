@@ -43,9 +43,13 @@
 //! - [`recover`] / [`start_recover_task`] (#26): recuperación de ficheros y directorios del árbol
 //!   virtual a un destino seguro (`mr_recover`), con [`create_output`] por fichero, diario JSON
 //!   Lines, progreso, cancelación y peticiones de conflicto.
+//! - [`btrfs_open`], [`btrfs_subvolumes`], [`btrfs_list_dir`], [`btrfs_resolve`] y
+//!   [`btrfs_extract`] / [`start_btrfs_extract_task`] (#95): volúmenes Btrfs de un dispositivo
+//!   (`mr_fs_btrfs`) con subvolúmenes y extracción a una carpeta validada.
 //! - [`start_hash_task`]: hashes del fichero completo en segundo plano.
 //! - [`start_verify_task`]: lectura completa tolerante a errores con mapa de validez por sector.
 
+mod btrfs;
 mod ntfs;
 mod recover;
 pub mod task;
@@ -61,7 +65,13 @@ use std::sync::Arc;
 use task::{Task, TaskContext};
 use thiserror::Error;
 
+pub use btrfs::{
+    btrfs_extract, btrfs_list_dir, btrfs_open, btrfs_resolve, btrfs_start, btrfs_subvolumes,
+    start_btrfs_extract_task, BtrfsApiError, BtrfsExtractRequest, BtrfsExtractSummary,
+    BtrfsExtractedFile, BtrfsResult,
+};
 pub use mr_common::ENGINE_VERSION;
+pub use mr_fs_btrfs;
 pub use mr_fs_ntfs;
 pub use mr_image::vmdk::{ExtentAccess as VmdkExtentAccess, ExtentType as VmdkExtentType};
 pub use mr_image::vmdk_extents::{
