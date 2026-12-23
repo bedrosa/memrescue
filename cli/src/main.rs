@@ -2,6 +2,7 @@
 //!
 //! Todas las operaciones son de solo lectura y solo aceptan ficheros de imagen.
 
+mod clone;
 mod ntfs_deleted;
 mod ntfs_files;
 mod partition_backup;
@@ -55,6 +56,10 @@ USO:
                         [--conflict rename|skip|skip-identical|overwrite [--confirm-overwrite]]
                         [--include-overwritten] [--include-reallocated-bytes] [--journal F]
                         [ORIGEN]
+  memrescue-cli clone <imagen> --to DESTINO [--log F] [--resume] [--retry-passes N] [--reverse]
+                      [--block N] [--jump N] [--part-size N] [--threads 1|2] [--mapfile F]
+                      [--bad-ranges F] [--bad-fill P] [--skip-fill P] [--json] [ORIGEN]
+  memrescue-cli clone-map <mapfile> [--sector-size N] [--list TIPOS] [--json]
   memrescue-cli sectors <imagen> --lba N [--count M] [--retries N] [--jump N] [--read-back]
                         [--bad-fill PATRÓN] [--skip-fill PATRÓN] [ORIGEN]
   memrescue-cli verify <imagen> [--retries N] [--jump N] [--read-back]
@@ -1075,6 +1080,9 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
     let usage = |m: &str| (2u8, format!("{m}\n\n{USAGE}"));
     let mut it = args.into_iter();
     let cmd = it.next().ok_or_else(|| usage("falta el comando"))?;
+    if cmd == "clone" || cmd == "clone-map" {
+        return clone::run(&cmd, it.collect());
+    }
     let a = parse(it).map_err(|e| usage(&e))?;
     let one = |a: &Args| -> Result<String, (u8, String)> {
         match a.positional.as_slice() {
@@ -1173,7 +1181,7 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
         "version" | "--version" => {
             println!("MemRescue engine {}", mr_api::ENGINE_VERSION);
         }
-        "help" | "--help" | "-h" => print!("{USAGE}"),
+        "help" | "--help" | "-h" => print!("{USAGE}\n{}", clone::USAGE),
         "probe" => {
             let p = one(&a)?;
             let f = mr_api::probe_format(&p).map_err(|e| op(&e))?;
