@@ -2,6 +2,7 @@
 //!
 //! Todas las operaciones son de solo lectura y solo aceptan ficheros de imagen.
 
+mod ext;
 mod ntfs_deleted;
 mod ntfs_files;
 mod partition_backup;
@@ -55,6 +56,10 @@ USO:
                         [--conflict rename|skip|skip-identical|overwrite [--confirm-overwrite]]
                         [--include-overwritten] [--include-reallocated-bytes] [--journal F]
                         [ORIGEN]
+  memrescue-cli ext-info <imagen> [ORIGEN] [--super-tolerant] [--json]
+  memrescue-cli ext-ls <imagen> [RUTA] [-r] [--deleted] [--orphans] [ORIGEN] [--json]
+  memrescue-cli ext-extract <imagen> --to DIR [RUTA...] [--deleted] [--orphans] [ORIGEN]
+                (detalle: memrescue-cli help ext)
   memrescue-cli sectors <imagen> --lba N [--count M] [--retries N] [--jump N] [--read-back]
                         [--bad-fill PATRÓN] [--skip-fill PATRÓN] [ORIGEN]
   memrescue-cli verify <imagen> [--retries N] [--jump N] [--read-back]
@@ -1075,6 +1080,13 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
     let usage = |m: &str| (2u8, format!("{m}\n\n{USAGE}"));
     let mut it = args.into_iter();
     let cmd = it.next().ok_or_else(|| usage("falta el comando"))?;
+    if cmd.starts_with("ext-") {
+        return ext::run(&cmd, it.collect());
+    }
+    if cmd == "help" && it.as_slice() == ["ext"] {
+        print!("{}", ext::USAGE);
+        return Ok(());
+    }
     let a = parse(it).map_err(|e| usage(&e))?;
     let one = |a: &Args| -> Result<String, (u8, String)> {
         match a.positional.as_slice() {
