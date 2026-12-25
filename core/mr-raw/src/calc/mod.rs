@@ -14,11 +14,18 @@
 //!   trozos RIFF) solo leen cabeceras y no llegan a tocarla.
 //! - Leer más allá del final del área es un fichero truncado; más allá de `tamano_max`, un
 //!   fichero que excede el máximo.
+//! - `Win::declared(n)`: final declarado del elemento que se está comprobando; da la extensión de
+//!   un fichero validado que se rompe ya en su primer elemento.
+//! - `Win::unreadable(at)`: un byte no fiable impide saber si el fichero continúa.
+//! - `Win::step()`: trabajo acotado en los recorridos que saltan de cabecera en cabecera.
+//!
+//! Todo tamaño leído del disco se suma con comprobación de desbordamiento.
 
 pub(crate) mod bmff;
 pub(crate) mod gif;
 pub(crate) mod jpeg;
 pub(crate) mod ole;
+pub(crate) mod pdf;
 pub(crate) mod png;
 pub(crate) mod riff;
 pub(crate) mod zip;
@@ -70,7 +77,7 @@ pub enum Calc {
     Unreadable { at: u64, len: u64 },
     /// El formato no declara su final (caja ISO BMFF de tamaño 0): siguiente firma o máximo.
     Open,
-    /// El tamaño sale de una firma de fin (PDF): búsqueda del pie.
+    /// El tamaño sale de una firma de fin: búsqueda del pie (en un PDF, sin final coherente).
     NeedsFooter,
 }
 
@@ -84,6 +91,13 @@ pub struct Win<'a, 'd> {
     max: u64,
     good: u64,
     validated: bool,
+    /// Desplazamiento de la firma de cabecera respecto al inicio.
+    header: u64,
+    declared: Option<u64>,
+    unreadable_at: Option<u64>,
+    /// Pasos que quedan y pasos dados (ver [`Win::step`]).
+    steps_left: u64,
+    steps: u64,
     /// Reclasificación por contenido (extensión y categoría).
     class: Option<(&'static str, Category)>,
 }
@@ -97,8 +111,72 @@ impl<'a, 'd> Win<'a, 'd> {
             max,
             good: 0,
             validated: false,
+            header: 0,
+            declared: None,
+            unreadable_at: None,
+            steps_left: u64::MAX,
+            steps: 0,
             class: None,
         }
+    }
+
+    /// Fija el desplazamiento de la firma de cabecera y el máximo de pasos.
+    pub fn with(mut self, header: u64, max_steps: u64) -> Self {
+        self.header = header;
+        self.steps_left = max_steps;
+        self
+    }
+
+    /// Inicio del acierto (absoluto).
+    pub fn start(&self) -> u64 {
+        self.start
+    }
+
+    pub fn header(&self) -> u64 {
+        self.header
+    }
+
+    /// Desplazamiento relativo del sector siguiente al del byte absoluto `at`.
+    pub fn after_bad_sector(&self, at: u64) -> u64 {
+        let ss = self.pages.sector_size();
+        (at / ss + 1) * ss - self.start
+    }
+
+    /// Final declarado del elemento en curso (relativo).
+    pub fn declared(&mut self, end: u64) {
+        self.declared = Some(end);
+    }
+
+    /// Final declarado del elemento que falló, si pasa de lo coherente.
+    pub fn declared_end(&self) -> Option<u64> {
+        self.declared.filter(|d| *d > self.good)
+    }
+
+    pub fn coherent(&self) -> u64 {
+        self.good
+    }
+
+    /// Un byte no fiable (absoluto) impide verificar el final.
+    pub fn unreadable(&mut self, at: u64) {
+        self.unreadable_at.get_or_insert(at);
+    }
+
+    pub fn unreadable_at(&self) -> Option<u64> {
+        self.unreadable_at
+    }
+
+    /// Da un paso de un recorrido que salta de cabecera en cabecera; `false` si se agotaron.
+    pub fn step(&mut self) -> bool {
+        if self.steps_left == 0 {
+            return false;
+        }
+        self.steps_left -= 1;
+        self.steps += 1;
+        true
+    }
+
+    pub fn steps(&self) -> u64 {
+        self.steps
     }
 
     pub fn limit(&self) -> u64 {
@@ -202,7 +280,7 @@ pub fn run(c: Calculator, w: &mut Win<'_, '_>) -> Result<(Calc, Option<Class>), 
         Calculator::Jpeg => jpeg::size(w),
         Calculator::Png => png::size(w),
         Calculator::Gif => gif::size(w),
-        Calculator::Pdf => pdf(w),
+        Calculator::Pdf => pdf::size(w),
         Calculator::Zip => zip::size(w),
         Calculator::Ole => ole::size(w),
         Calculator::Bmff => bmff::size(w),
@@ -228,18 +306,6 @@ pub fn run(c: Calculator, w: &mut Win<'_, '_>) -> Result<(Calc, Option<Class>), 
         Err(e @ (Halt::Io(_) | Halt::Cancelled)) => return Err(e),
     };
     Ok((calc, w.class()))
-}
-
-/// PDF (ISO 32000-1 §7.5.2): `%PDF-` seguido de `d.d`; el tamaño sale del pie (`%%EOF`, regla
-/// «último», §7.5.5 y §7.5.6).
-fn pdf(w: &mut Win<'_, '_>) -> Result<Calc, Halt> {
-    let h = w.bytes::<8>(0)?;
-    if &h[..5] != b"%PDF-" || !h[5].is_ascii_digit() || h[6] != b'.' || !h[7].is_ascii_digit() {
-        return Ok(Calc::Reject("versión de PDF no válida"));
-    }
-    w.validated();
-    w.good(8);
-    Ok(Calc::NeedsFooter)
 }
 
 #[cfg(test)]

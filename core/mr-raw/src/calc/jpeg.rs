@@ -71,6 +71,13 @@ pub fn size(w: &mut Win<'_, '_>) -> Result<Calc, Halt> {
                 Calc::Reject(why)
             }
         };
+        if !w.step() {
+            return Ok(fail(
+                validated,
+                off,
+                "demasiados segmentos (límite de trabajo)",
+            ));
+        }
         if w.u8(off)? != 0xFF {
             return Ok(fail(validated, off, "se esperaba un marcador"));
         }

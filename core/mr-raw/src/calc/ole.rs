@@ -3,8 +3,11 @@
 //! (§2.5), y directorio (§2.6).
 //!
 //! Tamaño = (mayor sector no libre de la FAT + 1) × tamaño de sector + cabecera (que ocupa un
-//! sector). El final se considera verificado si la FAT se lee entera y la primera entrada del
-//! directorio es la raíz. El tipo concreto sale de los nombres del directorio: `WordDocument`
+//! sector). Una FAT que en realidad son datos de otro fichero daría un tamaño sin sentido, así que
+//! se exige que cada sector de FAT esté marcado `FATSECT` en la propia FAT, que toda entrada sea un
+//! valor especial o un sector dentro del rango en uso y que la cadena del directorio acabe en
+//! `ENDOFCHAIN`; si no, la estructura está rota. El final se considera verificado si además la
+//! primera entrada del directorio es la raíz. El tipo concreto sale de los nombres del directorio: `WordDocument`
 //! (doc), `Workbook`/`Book` (xls), `PowerPoint Document` (ppt), `__substg1.0_*` (msg).
 
 use super::{Calc, Halt, Win};
@@ -14,6 +17,8 @@ use crate::result::SizeSource;
 const SIG: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 const FREESECT: u32 = 0xFFFF_FFFF;
 const ENDOFCHAIN: u32 = 0xFFFF_FFFE;
+const FATSECT: u32 = 0xFFFF_FFFD;
+const DIFSECT: u32 = 0xFFFF_FFFC;
 const MAXREGSECT: u32 = 0xFFFF_FFFA;
 /// Máximo de sectores de FAT que se aceptan (4 GiB con sectores de 4096).
 const MAX_FAT_SECTORS: u32 = 1 << 20;
@@ -45,6 +50,9 @@ pub fn size(w: &mut Win<'_, '_>) -> Result<Calc, Halt> {
     let per = (ss / 4) as u32;
     w.validated();
     w.good(512);
+    // Lo que la FAT puede describir como mucho: extensión de un CFB con la FAT rota.
+    w.declared((u64::from(num_fat) * u64::from(per) + 1) * ss);
+    let broken = |reason: &'static str| Calc::Broken { len: 512, reason };
     // Lista de sectores de FAT: 109 en la cabecera y el resto en la cadena DIFAT.
     let mut fat: Vec<u32> = Vec::with_capacity(num_fat as usize);
     for i in 0..109usize {
@@ -56,7 +64,7 @@ pub fn size(w: &mut Win<'_, '_>) -> Result<Calc, Halt> {
     let mut d = first_difat;
     let mut hops = 0u32;
     while fat.len() < num_fat as usize {
-        if d > MAXREGSECT || hops > num_difat {
+        if d > MAXREGSECT || hops > num_difat || !w.step() {
             return Ok(Calc::Broken {
                 len: 512,
                 reason: "cadena DIFAT incompleta",
@@ -80,14 +88,28 @@ pub fn size(w: &mut Win<'_, '_>) -> Result<Calc, Halt> {
             reason: "sector de FAT no válido",
         });
     }
-    // Mayor sector en uso.
+    let mut sorted = fat.clone();
+    sorted.sort_unstable();
+    if sorted.windows(2).any(|p| p[0] == p[1]) {
+        return Ok(broken("sector de FAT repetido"));
+    }
+    // Mayor sector en uso y mayor sector al que apunta una entrada.
     let mut max_used: Option<u64> = None;
+    let mut max_ref = 0u64;
     for (k, s) in fat.iter().enumerate() {
+        if !w.step() {
+            return Ok(broken("demasiados sectores de FAT (límite de trabajo)"));
+        }
         let sec = w.vec((u64::from(*s) + 1) * ss, ss as usize)?;
         for (j, e) in sec.as_chunks::<4>().0.iter().enumerate() {
-            if u32::from_le_bytes(*e) != FREESECT {
-                max_used = Some(k as u64 * u64::from(per) + j as u64);
+            let v = u32::from_le_bytes(*e);
+            match v {
+                FREESECT => continue,
+                ENDOFCHAIN | FATSECT | DIFSECT => {}
+                v if v <= MAXREGSECT => max_ref = max_ref.max(u64::from(v)),
+                _ => return Ok(broken("entrada de FAT no válida")),
             }
+            max_used = Some(k as u64 * u64::from(per) + j as u64);
         }
     }
     let Some(max_used) = max_used else {
@@ -105,12 +127,29 @@ pub fn size(w: &mut Win<'_, '_>) -> Result<Calc, Halt> {
         };
         w.le32((u64::from(*fs) + 1) * ss + 4 * u64::from(s % per))
     };
+    if max_ref > max_used {
+        return Ok(broken("entrada de FAT fuera de rango"));
+    }
+    for s in &fat {
+        if next(w, *s)? != FATSECT {
+            return Ok(broken("sector de FAT sin marcar como tal"));
+        }
+    }
     // Directorio: raíz y nombres para clasificar.
     let mut root_ok = false;
     let mut class: Option<(&'static str, Category)> = None;
     let mut s = first_dir;
     let mut n = 0u32;
-    while s <= MAXREGSECT && n < MAX_DIR_SECTORS && u64::from(s) <= max_used {
+    while s != ENDOFCHAIN {
+        // Fuera de rango, sector libre o de FAT, o ciclo (más pasos que sectores).
+        if u64::from(s) > max_used || u64::from(n) > max_used || !w.step() {
+            return Ok(broken("cadena del directorio no válida"));
+        }
+        if n >= MAX_DIR_SECTORS {
+            s = next(w, s)?;
+            n += 1;
+            continue;
+        }
         let sec = w.vec((u64::from(s) + 1) * ss, ss as usize)?;
         for (i, e) in sec.as_chunks::<128>().0.iter().enumerate() {
             let nlen = usize::from(u16::from_le_bytes([e[64], e[65]])).min(64);
@@ -232,5 +271,33 @@ pub(crate) mod tests {
         // FAT ilegible tras validar la cabecera.
         let (u, _) = calc_on(Calculator::Ole, &c, &[1], u64::MAX);
         assert_eq!(u, Calc::Unreadable { at: 512, len: 512 });
+    }
+
+    #[test]
+    fn a_fat_with_foreign_data_is_never_a_verified_size() {
+        let c = cfb(5, "WordDocument");
+        // Sector de FAT (512..1024) con datos de otro fichero.
+        let mut b = c.clone();
+        for (i, x) in b[512..1024].iter_mut().enumerate() {
+            *x = (i * 37 % 251) as u8;
+        }
+        assert!(matches!(
+            calc(Calculator::Ole, &b),
+            Calc::Broken { len: 512, .. }
+        ));
+        let fat = |i: usize, v: u32| {
+            let mut b = c.clone();
+            b[512 + 4 * i..516 + 4 * i].copy_from_slice(&v.to_le_bytes());
+            calc(Calculator::Ole, &b)
+        };
+        // Sin la marca FATSECT, entrada fuera de rango, valor reservado, cadena del directorio
+        // cíclica o que acaba en un sector libre.
+        for (i, v) in [(0, 5), (3, 90), (3, 0xFFFF_FFFB), (1, 1), (1, FREESECT)] {
+            assert!(
+                matches!(fat(i, v), Calc::Broken { .. }),
+                "{i} {v:#x}: {:?}",
+                fat(i, v)
+            );
+        }
     }
 }

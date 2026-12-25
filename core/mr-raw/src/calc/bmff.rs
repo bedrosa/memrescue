@@ -14,6 +14,19 @@ const TOP: [&[u8; 4]; 20] = [
     b"mfra", b"sidx", b"styp", b"emsg", b"prft", b"ssix", b"pnot", b"junk", b"udta", b"mvhd",
 ];
 
+/// Final (relativo) de la caja de nivel superior que empieza en `off`, si tiene uno: sirve para
+/// reconocer las cajas de un fichero ya encontrado, cuyos tipos (`moov`, `mdat`, `wide`) también
+/// son firmas.
+pub fn next_box(w: &mut Win<'_, '_>, off: u64) -> Result<Option<u64>, Halt> {
+    let size = u64::from(w.be32(off)?);
+    let ty = w.bytes::<4>(off + 4)?;
+    let len = if size == 1 { w.be64(off + 8)? } else { size };
+    let min = if size == 1 { 16 } else { 8 };
+    Ok(off
+        .checked_add(len)
+        .filter(|_| len >= min && TOP.contains(&&ty)))
+}
+
 fn brand_class(b: &[u8; 4]) -> Option<(&'static str, Category)> {
     match b {
         b"qt  " => Some(("mov", Category::Video)),
@@ -31,6 +44,12 @@ pub fn size(w: &mut Win<'_, '_>) -> Result<Calc, Halt> {
     loop {
         if off + 8 > w.limit() {
             break;
+        }
+        if !w.step() {
+            return Ok(Calc::Broken {
+                len: off,
+                reason: "demasiadas cajas (límite de trabajo)",
+            });
         }
         let size = u64::from(w.be32(off)?);
         let ty = w.bytes::<4>(off + 4)?;

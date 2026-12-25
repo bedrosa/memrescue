@@ -54,6 +54,7 @@ pub fn size(w: &mut Win<'_, '_>) -> Result<Calc, Halt> {
         let mut crc = crc32fast::Hasher::new();
         crc.update(&ty);
         let data_end = off + 8 + len;
+        w.declared(data_end + 4);
         let mut pos = off + 8;
         let mut ihdr = Vec::new();
         while pos < data_end {

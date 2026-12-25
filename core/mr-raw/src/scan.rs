@@ -3,18 +3,23 @@
 //! Un solo barrido secuencial por páginas ([`crate::pages`]) alimenta el emparejador; los
 //! aciertos pasan a una cola y se resuelven **en orden** en cuanto se puede decidir su tamaño:
 //!
-//! 1. Un acierto que empieza dentro de un resultado ya decidido (contenedor o tamaño exacto) no
-//!    genera un resultado independiente (§7.6); con la opción `embedded` se registra como hijo
-//!    si su propio calculador lo confirma entero dentro del padre.
+//! 1. Un acierto que empieza dentro de un resultado de final verificado, o de la parte coherente y
+//!    contigua de otro, no genera un resultado independiente (§7.6); con la opción `embedded` se
+//!    registra como hijo si su propio calculador lo mide entero dentro del padre. Un tamaño sin
+//!    verificar (campo, cajas saltadas, recorte, siguiente firma) no oculta nada: lo validado
+//!    dentro de él se registra igualmente.
 //! 2. El calculador del tipo valida y mide (§7.5). Rechazado → descartado (o `invalido` con
 //!    `keep_invalid`).
 //! 3. Si el tamaño depende de lo que viene detrás (pie, siguiente firma, máximo, estructura rota
 //!    o ilegible), se espera a que el barrido encuentre el **límite**: el siguiente acierto
 //!    validado que sea fiable o cuyo final esté verificado (§7.6: una firma no fiable sin
-//!    confirmar nunca cierra un fichero), o a que el barrido pase el horizonte del tipo.
+//!    confirmar nunca cierra un fichero), o a que el barrido pase el horizonte del tipo. Un JPEG
+//!    no cierra un PDF (sus imágenes lo son) ni una caja ISO BMFF cierra el fichero al que
+//!    pertenece.
 //!
-//! La memoria queda acotada: páginas en caché (32 MiB por defecto), cola de aciertos pendientes
-//! (solo los que esperan un límite) y resultados (con un máximo configurable).
+//! La memoria queda acotada: páginas en caché (32 MiB por defecto), aciertos validados que esperan
+//! detrás de un límite (los rechazados se descartan al examinarlos; al llegar a `max_pending` el
+//! que espera se cierra sin verificar) y resultados (con un máximo configurable).
 
 use crate::calc::{self, Calc, Halt, Win};
 use crate::library::{Calculator, Category, FileType, FooterRule, Library};
@@ -61,6 +66,9 @@ pub struct ScanOptions {
     pub embedded: bool,
     /// Máximo de resultados (al alcanzarlo el barrido se detiene: estado `LimitReached`).
     pub max_findings: usize,
+    /// Máximo de aciertos en espera de un límite: al superarlo, el primero se cierra donde llegó
+    /// el barrido (sin verificar, `interrumpido`).
+    pub max_pending: usize,
     pub page_bytes: usize,
     pub cache_pages: usize,
 }
@@ -73,6 +81,7 @@ impl Default for ScanOptions {
             keep_invalid: false,
             embedded: false,
             max_findings: 1_000_000,
+            max_pending: 1 << 18,
             page_bytes: DEFAULT_PAGE_BYTES,
             cache_pages: DEFAULT_CACHE_PAGES,
         }
@@ -135,6 +144,8 @@ pub struct ScanStats {
     pub unverifiable_hits: u64,
     /// Aciertos sin decidir al cancelar.
     pub not_sized: u64,
+    /// Resultados cerrados sin buscar más su límite por llenarse la cola (`max_pending`).
+    pub forced: u64,
     /// Inicios candidatos en sectores no fiables.
     pub unverifiable_starts: u64,
     /// Coincidencias de cabecera descartadas por tocar bytes no fiables.
@@ -169,27 +180,91 @@ pub enum ScanError {
 struct Analysis {
     calc: Calc,
     class: Option<(&'static str, Category)>,
+    /// Bytes desde el inicio recorridos sin saltos: lo que hay dentro pertenece al fichero aunque
+    /// su final no se verifique (0 en los formatos cuyo recorrido salta contenido sin mirarlo).
+    coherent: u64,
+    /// Final declarado (relativo) del elemento en el que se rompió la estructura.
+    declared: Option<u64>,
+    /// Byte no fiable (absoluto) que impide verificar el final.
+    unreadable: Option<u64>,
 }
 
+impl Analysis {
+    fn of(calc: Calc) -> Self {
+        Analysis {
+            calc,
+            class: None,
+            coherent: 0,
+            declared: None,
+            unreadable: None,
+        }
+    }
+}
+
+/// Acierto ya analizado que espera a decidirse.
 struct Pending {
     hit: Hit,
-    analysis: Option<Analysis>,
+    analysis: Analysis,
+}
+
+/// Búsqueda del límite del primer acierto en espera; se reanuda donde quedó al llegar más páginas.
+struct Search {
+    head: (u64, usize),
+    /// Siguiente elemento de `strong` por mirar.
+    next: usize,
+    /// Cajas del propio fichero, si es ISO BMFF.
+    chain: Option<Chain>,
+}
+
+/// Recorrido de las cajas de nivel superior de un ISO BMFF ya encontrado. Los tipos de caja son
+/// también firmas: las que forman parte de la cadena no son otro fichero.
+#[derive(Clone, Copy)]
+struct Chain {
+    /// Desplazamiento absoluto de la siguiente caja (`None` si la cadena terminó).
+    next: Option<u64>,
+}
+
+/// Resultado de tamaño no verificado: lo que empieza dentro se examina.
+struct Soft {
+    offset: u64,
+    end: u64,
+    chain: Option<Chain>,
 }
 
 /// Pie de PDF (ISO 32000-1 §7.5.5).
 const PDF_EOF: &str = r#""%%EOF""#;
+
+/// Pasos que puede dar un recorrido de cabeceras cuando el barrido agotó su presupuesto (ver
+/// [`Ctx::max_steps`]).
+const MIN_STEPS: u64 = 256;
 
 struct Ctx<'a, 'd> {
     lib: &'a Library,
     opts: &'a ScanOptions,
     pages: Pages<'d>,
     pdf_footer: Pattern,
-    pending: VecDeque<Pending>,
+    /// Aciertos sin examinar.
+    fresh: VecDeque<Hit>,
+    /// Aciertos examinados y no descartados, en orden; el primero espera a su límite.
+    ready: VecDeque<Pending>,
+    /// Aciertos de `ready` que pueden cerrar un fichero anterior, en orden.
+    strong: VecDeque<Boundary>,
+    search: Option<Search>,
     findings: Vec<Finding>,
     claimed_end: u64,
     claimer: u64,
+    soft: Vec<Soft>,
     stats: ScanStats,
     area_end: u64,
+    steps: u64,
+}
+
+/// Acierto que puede cerrar un fichero anterior.
+#[derive(Debug, Clone, Copy)]
+struct Boundary {
+    pos: u64,
+    calculator: Option<Calculator>,
+    reliable: bool,
 }
 
 fn needs_boundary(c: &Calc) -> bool {
@@ -204,9 +279,26 @@ fn needs_boundary(c: &Calc) -> bool {
     )
 }
 
+/// `true` si el validador del tipo descarta el acierto.
+fn is_rejected(h: &Hit, c: &Calc) -> bool {
+    match c {
+        Calc::Reject(_) => true,
+        Calc::Unverifiable(_) => !h.reliable,
+        _ => false,
+    }
+}
+
 impl<'d> Ctx<'_, 'd> {
     fn ty(&self, h: &Hit) -> &FileType {
         &self.lib.types[h.type_idx]
+    }
+
+    /// Máximo de pasos del siguiente recorrido que salta de cabecera en cabecera. Los ficheros
+    /// reales gastan muy poco del presupuesto (proporcional al área); una imagen construida para
+    /// que cada sector inicie un recorrido largo lo agota y el resto se mide con [`MIN_STEPS`].
+    fn max_steps(&self) -> u64 {
+        let budget = self.area_end / 64 + 1_000_000;
+        budget.saturating_sub(self.steps).max(MIN_STEPS)
     }
 
     /// Analiza un acierto (sin decidir aún su tamaño final).
@@ -215,9 +307,23 @@ impl<'d> Ctx<'_, 'd> {
         let limit = self.area_end - h.pos;
         let max = t.max_size;
         if let Some(c) = t.calculator {
-            let mut w = Win::new(&mut self.pages, h.pos, limit, max);
-            let (calc, class) = calc::run(c, &mut w)?;
-            return Ok(Analysis { calc, class });
+            let steps = self.max_steps();
+            let mut w =
+                Win::new(&mut self.pages, h.pos, limit, max).with(u64::from(h.header_off), steps);
+            let r = calc::run(c, &mut w);
+            let used = w.steps();
+            let a = r.map(|(calc, class)| Analysis {
+                calc,
+                class,
+                coherent: match c {
+                    Calculator::Bmff | Calculator::Riff => 0,
+                    _ => w.coherent(),
+                },
+                declared: w.declared_end(),
+                unreadable: w.unreadable_at(),
+            });
+            self.steps += used;
+            return a;
         }
         if let Some(f) = t.size_field {
             let mut b = vec![0u8; usize::from(f.width)];
@@ -235,48 +341,77 @@ impl<'d> Ctx<'_, 'd> {
                 Err(Stop::Io(e)) => return Err(Halt::Io(e)),
                 Err(Stop::Cancelled) => return Err(Halt::Cancelled),
             };
-            return Ok(Analysis { calc, class: None });
+            return Ok(Analysis::of(calc));
         }
-        let calc = if t.footer.is_some() {
+        Ok(Analysis::of(if t.footer.is_some() {
             Calc::NeedsFooter
         } else {
             Calc::Open
-        };
-        Ok(Analysis { calc, class: None })
+        }))
     }
 
-    fn ensure(&mut self, i: usize) -> Result<(), Halt> {
-        if self.pending[i].analysis.is_none() {
-            let h = self.pending[i].hit;
-            let a = self.analyze(h)?;
-            self.pending[i].analysis = Some(a);
+    /// Examina el primer acierto nuevo: lo descarta (y lo cuenta) o lo pasa a `ready`.
+    fn examine(&mut self) -> Result<(), Halt> {
+        let Some(&hit) = self.fresh.front() else {
+            return Ok(());
+        };
+        let analysis = self.analyze(hit)?;
+        self.fresh.pop_front();
+        let rejected = is_rejected(&hit, &analysis.calc);
+        if rejected && !self.opts.keep_invalid {
+            if matches!(analysis.calc, Calc::Unverifiable(_)) {
+                self.stats.unverifiable_hits += 1;
+            } else {
+                self.stats.rejected += 1;
+            }
+            return Ok(());
         }
+        let verified = matches!(
+            analysis.calc,
+            Calc::Sized {
+                end_verified: true,
+                ..
+            }
+        );
+        if !rejected && (hit.reliable || verified) {
+            self.strong.push_back(Boundary {
+                pos: hit.pos,
+                calculator: self.ty(&hit).calculator,
+                reliable: hit.reliable,
+            });
+        }
+        self.ready.push_back(Pending { hit, analysis });
         Ok(())
     }
 
-    /// `true` si el acierto `i` de la cola puede cerrar un fichero anterior.
-    fn is_boundary(&mut self, i: usize) -> Result<bool, Halt> {
-        self.ensure(i)?;
-        let p = &self.pending[i];
-        let a = p.analysis.as_ref().expect("analizado");
-        let valid = !matches!(a.calc, Calc::Reject(_))
-            && !(matches!(a.calc, Calc::Unverifiable(_)) && !p.hit.reliable);
-        let strong = p.hit.reliable
-            || matches!(
-                a.calc,
-                Calc::Sized {
-                    end_verified: true,
-                    ..
-                }
-            );
-        Ok(valid && strong)
+    /// `true` si en `pos` empieza una caja de la cadena (avanza `chain` hasta `pos`).
+    fn on_chain(&mut self, chain: &mut Chain, pos: u64, interrupted: bool) -> Result<bool, Halt> {
+        while let Some(at) = chain.next.filter(|n| *n < pos) {
+            if interrupted {
+                // Sin leer más no se puede saber: no se presenta como otro fichero.
+                return Ok(true);
+            }
+            let mut w = Win::new(&mut self.pages, at, self.area_end - at, u64::MAX);
+            chain.next = match calc::bmff::next_box(&mut w, 0) {
+                Ok(n) => n
+                    .and_then(|n| at.checked_add(n))
+                    .filter(|n| *n < self.area_end),
+                Err(e @ (Halt::Io(_) | Halt::Cancelled)) => return Err(e),
+                Err(_) => None,
+            };
+        }
+        Ok(chain.next == Some(pos))
+    }
+
+    fn chain_of(&self, h: &Hit) -> Option<Chain> {
+        (self.ty(h).calculator == Some(Calculator::Bmff)).then_some(Chain { next: Some(h.pos) })
     }
 
     /// Horizonte: más allá de él ningún límite cambia el tamaño del acierto.
-    fn horizon(&self, h: &Hit, c: &Calc) -> u64 {
+    fn horizon(&self, h: &Hit, a: &Analysis) -> u64 {
         let t = self.ty(h);
-        let reach = match c {
-            Calc::Broken { len, .. } => *len,
+        let reach = match &a.calc {
+            Calc::Broken { len, .. } => broken_reach(*len, a.declared, t.min_size),
             Calc::NeedsFooter => t
                 .footer
                 .as_ref()
@@ -287,92 +422,241 @@ impl<'d> Ctx<'_, 'd> {
         h.pos.saturating_add(reach)
     }
 
-    /// Resuelve los aciertos de la cabeza de la cola que ya se pueden decidir. `swept_to` es
-    /// hasta dónde llegó el barrido; con `final_pass` no se esperará a más aciertos.
-    fn process(&mut self, swept_to: u64, final_pass: bool, interrupted: bool) -> Result<(), Halt> {
-        while !self.pending.is_empty() {
-            if self.findings.len() >= self.opts.max_findings {
-                return Ok(());
+    /// Límite del acierto `h` (el primero de `ready`): el siguiente que puede cerrarlo antes de
+    /// `horizon`, de los barridos hasta ahora.
+    fn boundary(
+        &mut self,
+        h: &Hit,
+        horizon: u64,
+        interrupted: bool,
+    ) -> Result<Option<Boundary>, Halt> {
+        let head = (h.pos, h.type_idx);
+        let calculator = self.ty(h).calculator;
+        let mut s = match self.search.take() {
+            Some(s) if s.head == head => s,
+            _ => Search {
+                head,
+                next: 0,
+                chain: self.chain_of(h),
+            },
+        };
+        let found = loop {
+            if let Some(b) = self.strong.get(s.next).copied() {
+                if b.pos >= horizon {
+                    break None;
+                }
+                s.next += 1;
+                let own = match (calculator, b.calculator) {
+                    // Las imágenes DCTDecode de un PDF son ficheros JPEG completos.
+                    (Some(Calculator::Pdf), Some(Calculator::Jpeg)) => true,
+                    (_, Some(Calculator::Bmff)) => match s.chain.as_mut() {
+                        Some(c) => self.on_chain(c, b.pos, interrupted)?,
+                        None => false,
+                    },
+                    _ => false,
+                };
+                if b.pos > h.pos && !own {
+                    break Some(b);
+                }
+                continue;
             }
-            let h = self.pending[0].hit;
-            if h.pos < self.claimed_end {
-                if self.opts.embedded && !interrupted {
-                    self.ensure(0)?;
-                    let a = self.pending[0].analysis.clone().expect("analizado");
-                    if let Calc::Sized {
-                        len,
-                        source,
-                        end_verified,
-                    } = a.calc
-                    {
-                        let t = self.ty(&h);
-                        if h.pos + len <= self.claimed_end && len >= t.min_size && len <= t.max_size
-                        {
-                            let f = self.make(h, &a, len, source, end_verified, Some(self.claimer));
-                            self.findings.push(f);
-                            self.pending.pop_front();
-                            continue;
+            match self.fresh.front().copied() {
+                Some(f) if f.pos < horizon && !interrupted => {
+                    // Una caja propia no se analiza: es el mismo recorrido visto desde dentro.
+                    if self.ty(&f).calculator == Some(Calculator::Bmff) {
+                        if let Some(c) = s.chain.as_mut() {
+                            if self.on_chain(c, f.pos, false)? {
+                                self.fresh.pop_front();
+                                self.stats.inside_other += 1;
+                                continue;
+                            }
                         }
                     }
+                    self.examine()?;
                 }
-                self.stats.inside_other += 1;
-                self.pending.pop_front();
-                continue;
+                _ => break None,
             }
-            if interrupted && self.pending[0].analysis.is_none() {
-                self.stats.not_sized += 1;
-                self.pending.pop_front();
-                continue;
-            }
-            self.ensure(0)?;
-            let a = self.pending[0].analysis.clone().expect("analizado");
-            let rejected = match &a.calc {
-                Calc::Reject(_) => true,
-                Calc::Unverifiable(_) => !h.reliable,
-                _ => false,
-            };
-            if rejected && !self.opts.keep_invalid {
-                if matches!(a.calc, Calc::Unverifiable(_)) {
-                    self.stats.unverifiable_hits += 1;
+        };
+        if found.is_none() {
+            self.search = Some(s);
+        }
+        Ok(found)
+    }
+
+    /// `true` si el acierto es una caja del resultado sin verificar que lo contiene, o empieza en
+    /// el mismo punto que él. Deja en la cima de `soft` el contenedor vigente.
+    fn part_of_soft(&mut self, h: &Hit, interrupted: bool) -> Result<bool, Halt> {
+        while self.soft.last().is_some_and(|s| s.end <= h.pos) {
+            self.soft.pop();
+        }
+        let Some(top) = self.soft.last() else {
+            return Ok(false);
+        };
+        if top.offset == h.pos {
+            return Ok(true);
+        }
+        let Some(mut chain) = top
+            .chain
+            .filter(|_| self.ty(h).calculator == Some(Calculator::Bmff))
+        else {
+            return Ok(false);
+        };
+        let r = self.on_chain(&mut chain, h.pos, interrupted)?;
+        if let Some(top) = self.soft.last_mut() {
+            top.chain = Some(chain);
+        }
+        Ok(r)
+    }
+
+    /// Con `embedded`, registra como hijo de `parent` un acierto medido entero antes de `end`.
+    fn child(&mut self, p: &Pending, parent: u64, end: u64) -> bool {
+        let Calc::Sized {
+            len,
+            source,
+            end_verified,
+        } = p.analysis.calc
+        else {
+            return false;
+        };
+        let t = self.ty(&p.hit);
+        if len > end - p.hit.pos || len < t.min_size || len > t.max_size {
+            return false;
+        }
+        let mut f = self.make(p.hit, &p.analysis, len, source, end_verified, Some(parent));
+        f.unreadable_at = p.analysis.unreadable;
+        if !end_verified {
+            f.mark = EndMark::Estimated;
+        }
+        self.findings.push(f);
+        true
+    }
+
+    /// Resuelve los primeros aciertos que ya se pueden decidir. `swept_to` es hasta dónde llegó el
+    /// barrido; con `final_pass` no se esperará a más aciertos.
+    fn process(&mut self, swept_to: u64, final_pass: bool, interrupted: bool) -> Result<(), Halt> {
+        let embedded = self.opts.embedded && !interrupted;
+        while self.findings.len() < self.opts.max_findings {
+            let Some(head) = self.ready.front() else {
+                let Some(&h) = self.fresh.front() else {
+                    return Ok(());
+                };
+                if (h.pos < self.claimed_end && !embedded) || self.part_of_soft(&h, interrupted)? {
+                    self.stats.inside_other += 1;
+                    self.fresh.pop_front();
+                } else if interrupted {
+                    self.stats.not_sized += 1;
+                    self.fresh.pop_front();
                 } else {
-                    self.stats.rejected += 1;
+                    self.examine()?;
                 }
-                self.pending.pop_front();
+                continue;
+            };
+            let h = head.hit;
+            // Un límite está siempre detrás del primero (repetirlo mientras espera no quita nada).
+            while self.strong.front().is_some_and(|b| b.pos <= h.pos) {
+                self.strong.pop_front();
+            }
+            if h.pos < self.claimed_end {
+                let p = self.ready.pop_front().expect("hay un primero");
+                if !embedded || !self.child(&p, self.claimer, self.claimed_end) {
+                    self.stats.inside_other += 1;
+                }
                 continue;
             }
+            if self.part_of_soft(&h, interrupted)? {
+                self.stats.inside_other += 1;
+                self.ready.pop_front();
+                continue;
+            }
+            if let (true, Some((parent, end))) =
+                (embedded, self.soft.last().map(|s| (s.offset, s.end)))
+            {
+                let p = self.ready.pop_front().expect("hay un primero");
+                if self.child(&p, parent, end) {
+                    continue;
+                }
+                self.ready.push_front(p);
+            }
+            if self.is_failed_entry(&h) {
+                self.stats.inside_other += 1;
+                self.ready.pop_front();
+                continue;
+            }
+            let a = self.ready[0].analysis.clone();
+            let rejected = is_rejected(&h, &a.calc);
             // Límite (siguiente acierto que cierra).
             let mut boundary = None;
+            let mut forced = false;
             if needs_boundary(&a.calc) {
-                let horizon = self.horizon(&h, &a.calc);
-                let mut j = 1;
-                while j < self.pending.len() {
-                    let pj = self.pending[j].hit.pos;
-                    if pj >= horizon {
-                        break;
-                    }
-                    if pj > h.pos && self.is_boundary(j)? {
-                        boundary = Some(pj);
-                        break;
-                    }
-                    j += 1;
-                }
+                let horizon = self.horizon(&h, &a);
+                boundary = self.boundary(&h, horizon, interrupted)?;
                 if boundary.is_none() && !final_pass && swept_to < horizon.min(self.area_end) {
-                    return Ok(()); // Esperar a que el barrido avance.
+                    if self.ready.len() <= self.opts.max_pending {
+                        return Ok(()); // Esperar a que el barrido avance.
+                    }
+                    forced = true;
                 }
             }
-            self.pending.pop_front();
-            let limit_end = if interrupted { swept_to } else { self.area_end };
-            if let Some(f) = self.finalize(h, &a, boundary, limit_end, rejected, interrupted)? {
-                if f.parent.is_none() && !f.invalid {
-                    self.claimed_end = self.claimed_end.max(f.end());
+            self.search = None;
+            self.ready.pop_front();
+            let limit_end = if interrupted || forced {
+                swept_to
+            } else {
+                self.area_end
+            };
+            let Some(mut f) = self.finalize(h, &a, boundary, limit_end, rejected, interrupted)?
+            else {
+                self.stats.rejected += 1;
+                continue;
+            };
+            if forced {
+                self.stats.forced += 1;
+                f.interrupted = true;
+                f.end_verified = false;
+                if f.mark == EndMark::Verified {
+                    f.mark = EndMark::Estimated;
+                }
+            }
+            if !f.invalid {
+                // Lo verificado, o recorrido sin saltos, contiene lo que empieza dentro.
+                let hard = if f.mark == EndMark::Verified {
+                    f.end()
+                } else {
+                    f.end().min(h.pos.saturating_add(a.coherent))
+                };
+                if hard > self.claimed_end {
+                    self.claimed_end = hard;
                     self.claimer = f.offset;
                 }
-                self.findings.push(f);
-            } else {
-                self.stats.rejected += 1;
+                if f.end() > hard {
+                    let chain = self.chain_of(&h);
+                    self.soft.push(Soft {
+                        offset: f.offset,
+                        end: f.end(),
+                        chain,
+                    });
+                }
             }
+            self.findings.push(f);
         }
         Ok(())
+    }
+
+    /// `true` si el primero de `ready` es el elemento en el que se rompió el resultado anterior (la
+    /// entrada cortada de un ZIP empieza con la misma firma que el fichero) y no aporta nada
+    /// coherente propio. Otro fichero que empiece ahí sí se registra.
+    fn is_failed_entry(&self, h: &Hit) -> bool {
+        self.findings.last().is_some_and(|f| {
+            f.broken_at == Some(h.pos)
+                && !f.invalid
+                && f.offset < h.pos
+                && f.type_id == self.ty(h).id
+                && matches!(self.ready[0].analysis.calc, Calc::Broken { len: 0, .. })
+        })
+    }
+
+    fn waiting(&self) -> u64 {
+        (self.ready.len() + self.fresh.len()) as u64
     }
 
     fn make(
@@ -414,21 +698,22 @@ impl<'d> Ctx<'_, 'd> {
     }
 
     /// Tamaño por siguiente firma o máximo.
-    fn open_end(&self, h: &Hit, boundary: Option<u64>, limit_end: u64) -> (u64, SizeSource) {
+    fn open_end(&self, h: &Hit, boundary: Option<Boundary>, limit_end: u64) -> (u64, SizeSource) {
         let t = self.ty(h);
         let cap = h.pos.saturating_add(t.max_size).min(limit_end);
         match boundary {
-            Some(b) if b <= cap => (b - h.pos, SizeSource::NextSignature),
-            _ => (cap - h.pos, SizeSource::Maximum),
+            Some(b) if b.pos <= cap => (b.pos - h.pos, SizeSource::NextSignature),
+            _ => (cap.saturating_sub(h.pos).max(1), SizeSource::Maximum),
         }
     }
 
-    /// Decide el tamaño final de un acierto (`None` si queda por debajo de `tamano_min`).
+    /// Decide el tamaño final de un acierto (`None` si queda por debajo de `tamano_min`, salvo una
+    /// estructura validada y rota después).
     fn finalize(
         &mut self,
         h: Hit,
         a: &Analysis,
-        boundary: Option<u64>,
+        boundary: Option<Boundary>,
         limit_end: u64,
         invalid: bool,
         interrupted: bool,
@@ -437,6 +722,7 @@ impl<'d> Ctx<'_, 'd> {
         let mut f = self.make(h, a, 0, SizeSource::Maximum, false, None);
         f.invalid = invalid;
         f.interrupted = interrupted;
+        f.unreadable_at = a.unreadable;
         let avail = self.area_end - h.pos;
         match &a.calc {
             Calc::Sized {
@@ -449,47 +735,43 @@ impl<'d> Ctx<'_, 'd> {
                 f.end_verified = *end_verified;
             }
             Calc::Broken { len, reason } => {
-                let mut l = *len;
-                if let Some(b) = boundary {
-                    l = l.min(b - h.pos);
-                }
-                f.length = l;
+                // El primer bloque es válido: aunque se rompa en el primer elemento, el fichero se
+                // registra (hasta el final declarado de ese elemento si lo coherente no llega al
+                // mínimo del tipo).
+                let mut l = broken_reach(*len, a.declared, t.min_size);
                 f.size_source = SizeSource::Structure;
+                if let Some(b) = boundary.filter(|b| b.pos - h.pos < l) {
+                    l = b.pos - h.pos;
+                    if l > *len {
+                        f.size_source = SizeSource::NextSignature;
+                    }
+                }
+                f.length = l.min(limit_end.saturating_sub(h.pos)).max(1);
                 f.probably_fragmented = true;
-                f.broken_at = Some(h.pos + *len);
+                f.broken_at = Some(h.pos.saturating_add(*len));
                 f.broken_reason = Some((*reason).to_string());
             }
             Calc::NeedsFooter if !interrupted => {
-                let (len, found) = self.footer_end(&h, &t, boundary)?;
-                match found {
-                    true => {
+                let found = self.footer_end(&h, &t, boundary, limit_end)?;
+                match found.len {
+                    Some(len) => {
                         f.length = len;
                         f.size_source = SizeSource::Footer;
-                        f.end_verified = true;
+                        f.end_verified = found.verified;
                     }
-                    false => {
+                    None => {
                         let (l, s) = self.open_end(&h, boundary, limit_end);
                         f.length = l;
                         f.size_source = s;
                     }
                 }
+                f.unreadable_at = f.unreadable_at.or(found.unread);
             }
             Calc::Unreadable { at, .. } | Calc::Unverifiable(at) => {
                 f.unreadable_at = Some(*at);
-                let mut done = false;
-                if t.footer.is_some() && !interrupted {
-                    let (len, found) = self.footer_end(&h, &t, boundary)?;
-                    if found {
-                        f.length = len;
-                        f.size_source = SizeSource::Footer;
-                        done = true;
-                    }
-                }
-                if !done {
-                    let (l, s) = self.open_end(&h, boundary, limit_end);
-                    f.length = l;
-                    f.size_source = s;
-                }
+                let (l, s) = self.open_end(&h, boundary, limit_end);
+                f.length = l;
+                f.size_source = s;
             }
             Calc::Open | Calc::NeedsFooter | Calc::Reject(_) => {
                 let (l, s) = self.open_end(&h, boundary, limit_end);
@@ -510,7 +792,7 @@ impl<'d> Ctx<'_, 'd> {
             f.end_verified = false;
             f.exceeds_max = true;
         }
-        if f.length < t.min_size {
+        if f.length < t.min_size && !matches!(a.calc, Calc::Broken { .. }) {
             if invalid {
                 f.length = f.length.max(1).min(avail);
             } else {
@@ -528,64 +810,94 @@ impl<'d> Ctx<'_, 'd> {
         Ok(Some(f))
     }
 
-    /// Búsqueda del pie (tipos con `[tipo.pie]` y PDF). Devuelve el tamaño y si se encontró.
+    /// Búsqueda del pie (tipos con `[tipo.pie]`, y PDF sin ningún final coherente).
     fn footer_end(
         &mut self,
         h: &Hit,
         t: &FileType,
-        boundary: Option<u64>,
-    ) -> Result<(u64, bool), Halt> {
-        let (pat, rule, include, max_search, eol) = match (&t.footer, t.calculator) {
-            (Some(f), _) => (f.pattern.clone(), f.rule, f.include, f.max_search, false),
-            (None, Some(Calculator::Pdf)) => (
-                self.pdf_footer.clone(),
-                FooterRule::Last,
-                true,
-                t.max_size,
-                true,
-            ),
-            _ => return Ok((0, false)),
+        boundary: Option<Boundary>,
+        limit_end: u64,
+    ) -> Result<FooterEnd, Halt> {
+        let pdf = t.calculator == Some(Calculator::Pdf);
+        let (pat, rule, include, max_search) = match &t.footer {
+            Some(f) => (f.pattern.clone(), f.rule, f.include, f.max_search),
+            None if pdf => (self.pdf_footer.clone(), FooterRule::Last, true, t.max_size),
+            None => return Ok(FooterEnd::default()),
         };
-        let mut to = h.pos.saturating_add(max_search).min(self.area_end);
+        let mut to = h.pos.saturating_add(max_search).min(limit_end);
         if let Some(b) = boundary {
-            to = to.min(b);
+            to = to.min(b.pos);
         }
-        let from = h.pos + 1;
-        match find_footer(&mut self.pages, &pat, rule, from, to)? {
-            None => Ok((0, false)),
-            Some((s, e)) => {
-                let mut end = if include { e } else { s };
-                if eol && include {
-                    let mut b = [0u8; 2];
-                    let n = (to - end).min(2) as usize;
-                    if n > 0 && self.pages.read(end, &mut b[..n]).is_ok() {
-                        if b[0] == b'\r' && n == 2 && b[1] == b'\n' {
-                            end += 2;
-                        } else if b[0] == b'\r' || b[0] == b'\n' {
-                            end += 1;
-                        }
-                    }
+        let from = h.pos + u64::from(h.header_off) + 1;
+        let (found, unread) = find_footer(&mut self.pages, &pat, rule, from, to)?;
+        let Some((s, e)) = found else {
+            return Ok(FooterEnd {
+                unread,
+                ..FooterEnd::default()
+            });
+        };
+        let mut end = if include { e } else { s };
+        if pdf {
+            let mut b = [0u8; 2];
+            let n = (to - end).min(2) as usize;
+            if n > 0 && self.pages.read(end, &mut b[..n]).is_ok() {
+                if b[0] == b'\r' && n == 2 && b[1] == b'\n' {
+                    end += 2;
+                } else if b[0] == b'\r' || b[0] == b'\n' {
+                    end += 1;
                 }
-                Ok((end - h.pos, true))
             }
         }
+        // El último pie solo lo es si nada dudoso cortó la búsqueda: ni un sector sin leer ni una
+        // firma no fiable (que puede ser contenido del propio fichero). El `%%EOF` de un PDF que
+        // llega aquí ya no superó su validación.
+        let cut = rule == FooterRule::Last && boundary.is_some_and(|b| !b.reliable);
+        Ok(FooterEnd {
+            len: Some(end - h.pos),
+            verified: !pdf && !cut && unread.is_none(),
+            unread,
+        })
     }
 }
 
+/// Resultado de la búsqueda del pie.
+#[derive(Default)]
+struct FooterEnd {
+    len: Option<u64>,
+    verified: bool,
+    /// Primer sector no fiable saltado que pudo contener el pie verdadero.
+    unread: Option<u64>,
+}
+
+/// Extensión de una estructura validada y rota tras `len` bytes: si no llega al mínimo del tipo,
+/// hasta el final declarado del elemento en el que se rompió.
+fn broken_reach(len: u64, declared: Option<u64>, min_size: u64) -> u64 {
+    match declared {
+        Some(d) if len < min_size => d.max(len),
+        _ => len,
+    }
+}
+
+/// Coincidencia (inicio y fin absolutos) y primer byte no fiable saltado.
+type FooterMatch = (Option<(u64, u64)>, Option<u64>);
+
 /// Busca `pat` en `[from, to)` (la coincidencia debe terminar antes de `to`) saltando los
-/// sectores no fiables. Devuelve inicio y fin absolutos de la primera o la última coincidencia.
+/// sectores no fiables. Devuelve inicio y fin absolutos de la primera o la última coincidencia y
+/// el primer byte no fiable saltado que pudo ocultar la verdadera: antes de la primera o después de
+/// la última.
 fn find_footer(
     pages: &mut Pages<'_>,
     pat: &Pattern,
     rule: FooterRule,
     from: u64,
     to: u64,
-) -> Result<Option<(u64, u64)>, Halt> {
+) -> Result<FooterMatch, Halt> {
     const STEP: u64 = 64 * 1024;
     let keep = pat.max_len().saturating_sub(1);
     let ss = pages.sector_size();
     let anchor = pat.anchor();
     let mut found = None;
+    let mut unread = None;
     let mut window: Vec<u8> = Vec::new();
     let mut wstart = from;
     let mut pos = from;
@@ -597,7 +909,14 @@ fn find_footer(
             Ok(()) => {}
             Err(Stop::Untrusted(at)) => {
                 buf.truncate((at - pos) as usize);
-                resume = Some(((at / ss) + 1) * ss);
+                // Una lectura fallida no entrega nada: los bytes fiables anteriores se releen.
+                match pages.read(pos, &mut buf) {
+                    Ok(()) => {}
+                    Err(Stop::Io(e)) => return Err(Halt::Io(e)),
+                    Err(Stop::Cancelled) => return Err(Halt::Cancelled),
+                    Err(Stop::Untrusted(_) | Stop::End) => buf.clear(),
+                }
+                resume = Some((at, ((at / ss) + 1) * ss));
             }
             Err(Stop::End) => break,
             Err(Stop::Io(e)) => return Err(Halt::Io(e)),
@@ -621,15 +940,17 @@ fn find_footer(
                 let e = s + l as u64;
                 if e <= to {
                     if rule == FooterRule::First {
-                        return Ok(Some((s, e)));
+                        return Ok((Some((s, e)), unread));
                     }
                     found = Some((s, e));
+                    unread = None;
                 }
             }
             i += 1;
         }
         match resume {
-            Some(r) => {
+            Some((at, r)) => {
+                unread.get_or_insert(at);
                 window.clear();
                 wstart = r;
                 pos = r;
@@ -642,7 +963,7 @@ fn find_footer(
             }
         }
     }
-    Ok(found)
+    Ok((found, unread))
 }
 
 /// Primer inicio candidato `≥ base` de una rejilla `origin + k × step`.
@@ -694,10 +1015,15 @@ pub fn scan(
         opts,
         pdf_footer: Pattern::parse(PDF_EOF).expect("patrón del pie de PDF"),
         pages,
-        pending: VecDeque::new(),
+        fresh: VecDeque::new(),
+        ready: VecDeque::new(),
+        strong: VecDeque::new(),
+        search: None,
         findings: Vec::new(),
         claimed_end: 0,
         claimer: 0,
+        soft: Vec::new(),
+        steps: 0,
         stats: ScanStats {
             area_bytes: area_end,
             ..ScanStats::default()
@@ -781,10 +1107,7 @@ pub fn scan(
                 &mut ms,
             );
             ctx.stats.hits += hits.len() as u64;
-            ctx.pending.extend(hits.drain(..).map(|hit| Pending {
-                hit,
-                analysis: None,
-            }));
+            ctx.fresh.extend(hits.drain(..));
         }
         swept_to = base + page_len as u64;
         if let Err(e) = ctx.process(swept_to, false, false) {
@@ -798,7 +1121,7 @@ pub fn scan(
             bytes_total: area_end,
             hits: ctx.stats.hits,
             findings: ctx.findings.len() as u64,
-            pending: ctx.pending.len() as u64,
+            pending: ctx.waiting(),
             unverifiable_starts: ms.unverifiable_starts,
         });
     }
@@ -808,15 +1131,15 @@ pub fn scan(
         if let Err(e) = ctx.process(swept_to, true, true) {
             halt(e)?;
         }
-        ctx.stats.not_sized += ctx.pending.len() as u64;
+        ctx.stats.not_sized += ctx.waiting();
     } else if status == ScanStatus::Complete {
         if let Err(e) = ctx.process(area_end, true, false) {
             if halt(e)? {
                 status = ScanStatus::Cancelled;
-                ctx.stats.not_sized += ctx.pending.len() as u64;
+                ctx.stats.not_sized += ctx.waiting();
             }
         }
-        if ctx.findings.len() >= opts.max_findings && !ctx.pending.is_empty() {
+        if ctx.findings.len() >= opts.max_findings && ctx.waiting() > 0 {
             status = ScanStatus::LimitReached;
         }
     }

@@ -57,12 +57,12 @@ calculador = "gif"
 id = "pdf"
 extensiones = ["pdf"]
 categoria = "documento"
-fuente = "ISO 32000-1 §7.5.2 (cabecera %PDF-n.m, hasta 1024 bytes de basura previa), §7.5.5 (%%EOF), §7.5.6 (actualizaciones incrementales: último %%EOF)"
+fuente = "ISO 32000-1 §7.5.2 (cabecera %PDF-n.m, hasta 1024 bytes de basura previa), §7.5.5 (%%EOF), §7.5.6 (actualizaciones incrementales), anexo F (linealizado, /L)"
 tamano_min = 16
 tamano_max = "1 GiB"
 calculador = "pdf"
   [[tipo.cabecera]]
-  patron = '"%PDF-"'
+  patron = '"%PDF-" [30-39] "." [30-39]'
   desplazamiento = [0, 1024]
 
 [[tipo]]

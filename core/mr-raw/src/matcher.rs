@@ -22,6 +22,8 @@ pub struct Hit {
     pub type_idx: usize,
     pub header_idx: usize,
     pub reliable: bool,
+    /// Desplazamiento de la firma respecto a `pos` (bytes previos en los tipos que los admiten).
+    pub header_off: u32,
 }
 
 struct Entry {
@@ -105,7 +107,8 @@ impl Matcher {
         self.entries.is_empty()
     }
 
-    /// Compara una entrada con su desplazamiento en `[lo, hi]` desde `rel`.
+    /// Compara una entrada con su desplazamiento en `[lo, hi]` desde `rel`; devuelve el
+    /// desplazamiento de la primera coincidencia fiable.
     fn try_entry(
         &self,
         e: &Entry,
@@ -114,21 +117,21 @@ impl Matcher {
         gran: usize,
         trusted: &dyn Fn(usize, usize) -> bool,
         stats: &mut MatchStats,
-    ) -> bool {
+    ) -> Option<u32> {
         let hi = e.max_off.min(e.min_off + gran - 1);
         for o in e.min_off..=hi {
             let at = rel + o;
             if at >= buf.len() {
-                return false;
+                return None;
             }
             if let Some(len) = e.pattern.match_at(&buf[at..]) {
                 if trusted(at, at + len) {
-                    return true;
+                    return Some(o as u32);
                 }
                 stats.untrusted_matches += 1;
             }
         }
-        false
+        None
     }
 
     /// Busca cabeceras en los inicios candidatos `starts` (relativos a `buf`, que incluye el
@@ -146,7 +149,7 @@ impl Matcher {
         out: &mut Vec<Hit>,
         stats: &mut MatchStats,
     ) {
-        let mut here: Vec<u16> = Vec::new();
+        let mut here: Vec<(u16, u32)> = Vec::new();
         for rel in starts {
             if !trusted(rel, rel + 1) {
                 stats.unverifiable_starts += 1;
@@ -158,32 +161,27 @@ impl Matcher {
                     break;
                 };
                 for &i in &table[usize::from(b)] {
-                    if self.try_entry(&self.entries[usize::from(i)], buf, rel, 1, trusted, stats) {
-                        here.push(i);
+                    let e = &self.entries[usize::from(i)];
+                    if let Some(o) = self.try_entry(e, buf, rel, 1, trusted, stats) {
+                        here.push((i, o));
                     }
                 }
             }
             for &i in &self.others {
-                if self.try_entry(
-                    &self.entries[usize::from(i)],
-                    buf,
-                    rel,
-                    gran,
-                    trusted,
-                    stats,
-                ) {
-                    here.push(i);
+                let e = &self.entries[usize::from(i)];
+                if let Some(o) = self.try_entry(e, buf, rel, gran, trusted, stats) {
+                    here.push((i, o));
                 }
             }
             if here.is_empty() {
                 continue;
             }
-            here.sort_by_key(|i| {
+            here.sort_by_key(|(i, _)| {
                 let e = &self.entries[usize::from(*i)];
                 (e.type_idx, e.header_idx)
             });
             let mut last_type = usize::MAX;
-            for &i in &here {
+            for &(i, o) in &here {
                 let e = &self.entries[usize::from(i)];
                 if e.type_idx == last_type {
                     continue;
@@ -194,6 +192,7 @@ impl Matcher {
                     type_idx: e.type_idx,
                     header_idx: e.header_idx,
                     reliable: e.reliable,
+                    header_off: o,
                 });
             }
         }
@@ -272,7 +271,7 @@ categoria = "otros"
             &mut st,
         );
         assert_eq!(out.len(), 1);
-        assert_eq!(out[0].pos, 512);
+        assert_eq!((out[0].pos, out[0].header_off), (512, 30));
         // Ningún inicio candidato lo tiene dentro de [min, max]: no hay acierto.
         let mut b2 = vec![0u8; 4096];
         b2[1024 + 1..1024 + 5].copy_from_slice(b"BBBX");

@@ -20,6 +20,8 @@ pub mod library;
 pub mod matcher;
 pub mod pages;
 pub mod pattern;
+#[cfg(test)]
+mod regression_tests;
 pub mod result;
 pub mod scan;
 #[cfg(test)]

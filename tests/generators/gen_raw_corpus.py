@@ -139,6 +139,29 @@ def make_pdf() -> bytes:
     return body
 
 
+def make_pdf_image(linear: bool) -> bytes:
+    """PDF con una imagen DCTDecode (un JPEG completo) alineada a sector (§7.4.8). Linealizado
+    (anexo F): %%EOF de la primera página al inicio y startxref final a su sección de referencias."""
+    body = b"%PDF-1.5\n"
+    first = 0
+    if linear:
+        body += b"1 0 obj\n<< /Linearized 1 /L %010d /O 3 /E 900 /N 1 /T 900 >>\nendobj\n" % 0
+        first = len(body)
+        body += b"xref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 9 >>\nstartxref\n0\n%%EOF\n"
+    jpg = make_jpeg(3000)
+    head = b"5 0 obj\n<< /Type /XObject /Subtype /Image /Filter /DCTDecode /Length %d >>\nstream\n" % len(jpg)
+    pad = 1024 - len(body) - len(head) - 2
+    body += b"%" + b"-" * pad + b"\n" + head
+    assert len(body) == 1024
+    body += jpg + b"\nendstream\nendobj\n"
+    x = len(body)
+    body += b"xref\n5 1\n%010d 00000 n \ntrailer\n<< /Size 6 >>\nstartxref\n%d\n%%%%EOF\n" % (
+        1024 - len(head), first if linear else x)
+    if linear:
+        body = body.replace(b"/L %010d" % 0, b"/L %010d" % len(body))
+    return body
+
+
 # --- ZIP y OOXML con zipfile ----------------------------------------------------------------------
 
 def make_zip(entries: list[tuple[str, bytes, int]]) -> tuple[bytes, list[int]]:
@@ -273,6 +296,9 @@ def build(out: Path) -> None:
     img.put("gif", "gif", make_gif(3), "fin_verificado", "integro")
     img.gap()
     img.put("pdf", "pdf", make_pdf(), "fin_verificado", "integro")
+    for linear in (False, True):
+        img.gap()
+        img.put("pdf", "pdf", make_pdf_image(linear), "fin_verificado", "integro")
     img.gap()
     z, _ = make_zip([
         ("leeme.txt", b"MemRescue " * 200, zipfile.ZIP_STORED),

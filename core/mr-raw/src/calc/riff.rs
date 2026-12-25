@@ -22,7 +22,7 @@ fn walk(w: &mut Win<'_, '_>, from: u64, to: u64) -> Result<bool, Halt> {
     let mut off = from;
     let mut n = 0;
     while off < to {
-        if off + 8 > to || n >= MAX_CHUNKS {
+        if off + 8 > to || n >= MAX_CHUNKS || !w.step() {
             return Ok(false);
         }
         let id = w.bytes::<4>(off)?;
@@ -34,6 +34,18 @@ fn walk(w: &mut Win<'_, '_>, from: u64, to: u64) -> Result<bool, Halt> {
         n += 1;
     }
     Ok(off == to)
+}
+
+/// Verificación por recorrido: una cabecera ilegible o fuera del área solo impide verificar.
+fn verify(w: &mut Win<'_, '_>, from: u64, to: u64) -> Result<bool, Halt> {
+    match walk(w, from, to) {
+        Err(Halt::Untrusted(at)) => {
+            w.unreadable(at);
+            Ok(false)
+        }
+        Err(Halt::End | Halt::OverMax) => Ok(false),
+        other => other,
+    }
 }
 
 pub fn size(w: &mut Win<'_, '_>) -> Result<Calc, Halt> {
@@ -51,24 +63,30 @@ pub fn size(w: &mut Win<'_, '_>) -> Result<Calc, Halt> {
     w.validated();
     w.good(20);
     let mut total = 8 + size + (size & 1);
-    // Verificación por recorrido; una cabecera ilegible solo impide verificar.
-    let verified = match walk(w, 12, 8 + size) {
-        Ok(v) => v,
-        Err(Halt::Untrusted(_) | Halt::End | Halt::OverMax) => false,
-        Err(e) => return Err(e),
-    };
+    let mut verified = verify(w, 12, 8 + size)?;
     if &form == b"AVI " {
         for _ in 0..MAX_AVIX {
             let next = match w.bytes::<12>(total) {
                 Ok(b) => b,
                 Err(Halt::Io(e)) => return Err(Halt::Io(e)),
                 Err(Halt::Cancelled) => return Err(Halt::Cancelled),
-                Err(_) => break,
+                // No se sabe si el AVI continúa: lo medido puede ser solo el principio.
+                Err(Halt::Untrusted(at)) => {
+                    w.unreadable(at);
+                    verified = false;
+                    break;
+                }
+                Err(Halt::OverMax) => {
+                    verified = false;
+                    break;
+                }
+                Err(Halt::End) => break,
             };
             if &next[..4] != b"RIFF" || &next[8..] != b"AVIX" {
                 break;
             }
             let s = u64::from(u32::from_le_bytes([next[4], next[5], next[6], next[7]]));
+            verified &= s >= 4 && verify(w, total + 12, total + 8 + s)?;
             total += 8 + s + (s & 1);
         }
     }
@@ -163,5 +181,24 @@ pub(crate) mod tests {
         let mut r = w;
         r[4..8].copy_from_slice(&2u32.to_le_bytes());
         assert!(matches!(calc(Calculator::Riff, &r), Calc::Reject(_)));
+    }
+
+    #[test]
+    fn every_avix_segment_is_verified() {
+        let verified = |v: &[u8], bad: &[u64]| match calc_on(Calculator::Riff, v, bad, u64::MAX).0 {
+            Calc::Sized { end_verified, .. } => end_verified,
+            other => panic!("{other:?}"),
+        };
+        let a = riff(b"AVI ", &[chunk(b"LIST", &[0x33; 1004])]);
+        assert_eq!(a.len(), 1024);
+        let x = riff(b"AVIX", &[chunk(b"LIST", &[0x44; 600])]);
+        let av = [a, x].concat();
+        assert!(verified(&av, &[]));
+        // Cabecera del segundo segmento ilegible: no se sabe si el AVI continúa.
+        assert!(!verified(&av, &[2]));
+        // Segundo segmento incoherente por dentro.
+        let mut b = av;
+        b[1024 + 16] ^= 0x40;
+        assert!(!verified(&b, &[]));
     }
 }

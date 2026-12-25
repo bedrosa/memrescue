@@ -112,7 +112,7 @@ fn zip64_sizes(extra: &[u8], usize32: u32, csize32: u32) -> (u64, u64) {
 }
 
 fn crc_of(w: &mut Win<'_, '_>, mut pos: u64, len: u64) -> Result<u32, Halt> {
-    let end = pos + len;
+    let end = pos.checked_add(len).ok_or(Halt::End)?;
     let mut h = crc32fast::Hasher::new();
     while pos < end {
         let n = (end - pos).min(CHUNK as u64) as usize;
@@ -120,6 +120,25 @@ fn crc_of(w: &mut Win<'_, '_>, mut pos: u64, len: u64) -> Result<u32, Halt> {
         pos += n as u64;
     }
     Ok(h.finalize())
+}
+
+/// Tamaño del bloque de firma de un APK (documentación pública de Android, «APK Signature Scheme
+/// v2»: tamaño u64, pares, el mismo tamaño y `APK Sig Block 42`) si empieza en `off`. Va entre la
+/// última entrada y el directorio central.
+fn apk_block(w: &mut Win<'_, '_>, off: u64) -> Result<Option<u64>, Halt> {
+    let r = (|| {
+        let size = w.le64(off)?;
+        let Some(tail) = off.checked_add(size).filter(|_| size >= 24) else {
+            return Ok(None);
+        };
+        // El tamaño no se cuenta a sí mismo: el bloque acaba en `off + 8 + size`.
+        let b = w.bytes::<24>(tail - 16)?;
+        Ok((b[..8] == size.to_le_bytes() && &b[8..] == b"APK Sig Block 42").then_some(size + 8))
+    })();
+    match r {
+        Err(Halt::End | Halt::OverMax) => Ok(None),
+        other => other,
+    }
 }
 
 pub fn size(w: &mut Win<'_, '_>) -> Result<Calc, Halt> {
@@ -180,9 +199,16 @@ fn walk(w: &mut Win<'_, '_>, kind: &mut Kind) -> Result<Calc, Halt> {
             kind.see(&name);
             let next = if flags & 8 != 0 && csize == 0 {
                 // Tamaño desconocido hasta el descriptor: siguiente cabecera.
-                find_next_header(w, data)?
+                w.declared(w.limit());
+                let n = find_next_header(w, data)?;
+                w.declared(n);
+                n
             } else {
-                let mut next = data + csize;
+                let mut next = data.saturating_add(csize);
+                w.declared(next);
+                if next == u64::MAX {
+                    return Err(Halt::End);
+                }
                 if flags & 8 == 0 && method == 0 && flags & 1 == 0 {
                     w.good(off);
                     if crc_of(w, data, csize)? != crc {
@@ -198,9 +224,11 @@ fn walk(w: &mut Win<'_, '_>, kind: &mut Kind) -> Result<Calc, Halt> {
                     let base = if has_sig { 4 } else { 0 };
                     let mut found = None;
                     for body in [12u64, 20] {
-                        let cand = next + base + body;
+                        let Some(cand) = next.checked_add(base + body) else {
+                            break;
+                        };
                         if let Ok(s) = w.le32(cand) {
-                            if s == LOCAL || s == CENTRAL {
+                            if s == LOCAL || s == CENTRAL || apk_block(w, cand)?.is_some() {
                                 found = Some(cand);
                                 break;
                             }
@@ -226,6 +254,12 @@ fn walk(w: &mut Win<'_, '_>, kind: &mut Kind) -> Result<Calc, Halt> {
             return Ok(Calc::Reject("sin cabecera local"));
         }
         if sig != CENTRAL && sig != EOCD && sig != EOCD64 {
+            if let Some(n) = apk_block(w, off)? {
+                if w.le32(off + n)? == CENTRAL {
+                    off += n;
+                    continue;
+                }
+            }
             return Ok(Calc::Broken {
                 len: off,
                 reason: "firma inesperada tras las entradas ZIP",
@@ -248,7 +282,10 @@ fn walk(w: &mut Win<'_, '_>, kind: &mut Kind) -> Result<Calc, Halt> {
             let b = w.bytes::<56>(off)?;
             let le64 = |i: usize| u64::from_le_bytes(b[i..i + 8].try_into().expect("8 bytes"));
             z64 = Some((le64(32), le64(40), le64(48)));
-            off = off + 12 + rec;
+            off = off
+                .checked_add(12)
+                .and_then(|o| o.checked_add(rec))
+                .ok_or(Halt::End)?;
             if w.le32(off)? != LOCATOR64 {
                 return Ok(Calc::Broken {
                     len: cd_end,
@@ -286,6 +323,8 @@ fn walk(w: &mut Win<'_, '_>, kind: &mut Kind) -> Result<Calc, Halt> {
                 return Err(Halt::End);
             }
         }
+        // Entradas, directorio y EOCD encadenados: contiguo aunque los totales no cuadren.
+        w.good(len);
         return Ok(Calc::Sized {
             len,
             source: SizeSource::Structure,
@@ -408,5 +447,76 @@ pub(crate) mod tests {
         let mut r = z;
         r[30] = 1;
         assert!(matches!(calc(Calculator::Zip, &r), Calc::Reject(_)));
+    }
+
+    /// Cabecera local «a» con versión 45 y un campo ZIP64 con el tamaño comprimido dado.
+    fn local64(method: u16, csize: u64) -> Vec<u8> {
+        let mut v = LOCAL.to_le_bytes().to_vec();
+        v.extend_from_slice(&[45, 0, 0, 0]);
+        v.extend_from_slice(&method.to_le_bytes());
+        v.extend_from_slice(&[0; 8]);
+        v.extend_from_slice(&u32::MAX.to_le_bytes());
+        v.extend_from_slice(&1u32.to_le_bytes());
+        v.extend_from_slice(&[1, 0, 12, 0, b'a']);
+        v.extend_from_slice(&[1, 0, 8, 0]);
+        v.extend_from_slice(&csize.to_le_bytes());
+        v
+    }
+
+    #[test]
+    fn hostile_zip64_sizes_do_not_overflow() {
+        for method in [0, 8] {
+            for csize in [u64::MAX - 15, u64::MAX, u64::MAX - 43, 1 << 63] {
+                let c = calc(Calculator::Zip, &local64(method, csize));
+                assert!(matches!(c, Calc::Broken { .. }), "{method} {csize}: {c:?}");
+            }
+        }
+        // Registro EOCD ZIP64 con un tamaño imposible.
+        let mut z = zip(&[("a.txt", &[1u8; 700])], b"");
+        z.truncate(z.len() - 22);
+        z.extend_from_slice(&EOCD64.to_le_bytes());
+        z.extend_from_slice(&(u64::MAX - 3).to_le_bytes());
+        z.extend_from_slice(&[0; 100]);
+        assert!(matches!(calc(Calculator::Zip, &z), Calc::Broken { .. }));
+    }
+
+    /// APK: bloque de firma (esquema v2) entre la última entrada y el directorio central.
+    fn apk(descriptor: bool) -> Vec<u8> {
+        let mut z = zip(&[("classes.dex", &[3u8; 900])], b"");
+        let cd = z.len() - 22 - 46 - 11;
+        let mut block = Vec::new();
+        let size = 1000u64 + 24;
+        block.extend_from_slice(&size.to_le_bytes());
+        block.extend_from_slice(&[0x77; 1000]);
+        block.extend_from_slice(&size.to_le_bytes());
+        block.extend_from_slice(b"APK Sig Block 42");
+        if descriptor {
+            z[6] = 8;
+            let mut d = DESCRIPTOR.to_le_bytes().to_vec();
+            d.extend_from_slice(&z[14..26]);
+            block = [d, block].concat();
+        }
+        let start = (cd + block.len()) as u32;
+        z.splice(cd..cd, block);
+        let p = z.len() - 6;
+        z[p..p + 4].copy_from_slice(&start.to_le_bytes());
+        z
+    }
+
+    #[test]
+    fn a_signed_apk_keeps_its_central_directory() {
+        for descriptor in [false, true] {
+            let z = apk(descriptor);
+            let n = z.len() as u64;
+            assert_eq!(
+                calc(Calculator::Zip, &pad(z, 8192)),
+                Calc::Sized {
+                    len: n,
+                    source: SizeSource::Structure,
+                    end_verified: true
+                },
+                "descriptor {descriptor}"
+            );
+        }
     }
 }
