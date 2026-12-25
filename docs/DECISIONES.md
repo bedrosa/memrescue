@@ -1056,7 +1056,8 @@ especificación y lo comprobado con el corpus; el manual de DMDE no dice nada de
 3. **Estado por tramo** (ADR-019, como ADR-026): `data`, `beyond_valid_data` (ceros por
    especificación, nunca leídos y contados aparte: no son datos recuperados), `unverified` y
    `possibly_overwritten` (bytes del disco sin patrón, no fiables) y con patrón `unreadable`,
-   `unmapped` y `outside_source`.
+   `unmapped` y `outside_source`. Con la suma del conjunto incorrecta `ValidDataLength` tampoco es
+   fiable: los ceros que lo siguen son `unverified`.
 4. **Borrados** = conjunto completo con `InUse` a 0 en todas sus entradas, suma comprobada con el
    bit restaurado. Con `NoFatChain` la posición del contenido es exacta; con cadena FAT solo el
    primer clúster lo es y el resto sale de entradas de la FAT de clústeres libres (`unverified`).
@@ -1066,7 +1067,11 @@ especificación y lo comprobado con el corpus; el manual de DMDE no dice nada de
    256 MiB leídos por ventanas; FAT y bitmap por páginas.
 6. **Extracción** a una carpeta validada con la regla de la recuperación (`prepare_root` sobre
    `ApiSink`, `check_contained`) y cada fichero con `create_output` (`check_output_path`), sin
-   sustituir nunca: conflictos renombrados.
+   sustituir nunca: conflictos renombrados. Solo es íntegro un fichero sin daños en su entrada ni en
+   su cadena; las anomalías de directorio que pueden ocultar ficheros vivos y los límites (elementos,
+   profundidad) cambian el código de salida a 3. Cada directorio se extrae una vez, los vivos antes
+   que los borrados; la cancelación corta la copia en curso; un fichero cuya mayor parte está fuera
+   del origen se rechaza salvo petición expresa.
 7. **Corpus** generado en un ejecutor Ubuntu desechable (workflow propio `exfat-corpus.yml`):
    mkfs.exfat, el controlador exfat del núcleo para poblar, `fsck.exfat -n`, y como oráculos
    independientes el núcleo montado en solo lectura y `fls` de The Sleuth Kit. La comparación se

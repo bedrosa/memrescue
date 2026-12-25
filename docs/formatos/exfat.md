@@ -19,7 +19,7 @@ corpus.
 | `ExfatVolume::open(dev, OpenOptions { mode, retries })` | Región de arranque, FAT activa, raíz, bitmap, tabla de mayúsculas, etiqueta y GUID; `VolumeInfo` con anomalías tipadas y `confidence()` |
 | `list_root`, `list_dir(&DirEntry)`, `list(&Target)` | `DirListing`: entradas vivas y borradas (`DirEntry`) y `DirAnomaly` |
 | `resolve(ruta, include_deleted)` | `Target::Root` o `Target::Entry`; sin distinguir mayúsculas con la tabla del volumen |
-| `walk(&Target, ruta, &TreeOptions, &dyn TreeObserver)` | Árbol con límites (elementos, profundidad), ciclos y cancelación |
+| `walk(&Target, ruta, &TreeOptions, &dyn TreeObserver)` | Árbol con límites (2^21 elementos, 256 niveles, 2^20 anomalías: `Truncated`), ciclos y cancelación |
 | `content(&DirEntry)` → `FileContent` | `read(offset, len)` (máximo 16 MiB) y `copy_to(writer)` con `CopyReport` |
 | `assess(&DirEntry)` | Clústeres con contenido clasificados y recuperabilidad de un borrado, sin leer datos |
 | `layout_of(&DirEntry)` | Tramos de clústeres (`Extent`, `ExtentKind::Exact`/`Stale`) y `ChainIssue` |
@@ -90,7 +90,15 @@ ilegible o saltado nunca se interpreta como estructura ni se entrega como dato.
   (`EntryIssue`): `set_checksum`, `name_hash`, `name_incomplete`, `empty_name`,
   `valid_length_exceeds_data` (se usa `DataLength`), `allocation_inconsistent` (se trata como
   vacío), `directory_length`, `size_exceeds_heap` (el contenido no se lee),
-  `unknown_critical_secondary`.
+  `unknown_critical_secondary`. Todos son daños (`EntryIssue::is_damage`: el nombre, el tamaño o la
+  posición pueden no ser los originales) salvo `name_hash` con la suma correcta y
+  `directory_length` cuando el directorio se lee entero.
+- Anomalías de un listado (`DirAnomaly`). `is_loss` indica las que pueden ocultar entradas vivas:
+  zonas `untrusted_entries`, cadena rota, `broken_set`, `listing_truncated`, `directory_cycle`,
+  `repeated_directory` de una referencia viva y daños de la entrada viva del propio directorio (con
+  el código de su `EntryIssue`). No lo son `broken_deleted_set`, `unexpected_primary`,
+  `no_end_marker` ni una referencia borrada repetida. Se guardan 10 000 por listado; las demás se
+  cuentan en `anomalies_omitted`, que es pérdida si alguna lo era.
 - Marcas de tiempo (`Timestamp::iso`): `AAAA-MM-DDTHH:MM:SS.cc` con `±HH:MM` si `OffsetValid`;
   `None` si algún campo está fuera de rango.
 
@@ -100,7 +108,7 @@ ilegible o saltado nunca se interpreta como estructura ni se entrega como dato.
 |---|---|---|---|
 | `data` | del disco, posición exacta (y en un borrado, clúster libre) | sí | datos |
 | `beyond_valid_data` | ceros de `ValidDataLength` a `DataLength`, nunca leídos | sí (formato) | ceros, contados aparte, no son datos recuperados |
-| `unverified` | del disco, posición por enlaces FAT de un borrado o conjunto con la suma mal | no | bytes del disco, marcados |
+| `unverified` | del disco, posición por enlaces FAT de un borrado o conjunto con la suma mal; en ese conjunto, también los ceros tras `ValidDataLength`, que no es verificable | no | bytes del disco (o esos ceros), marcados |
 | `possibly_overwritten` | del disco, clúster de un borrado asignado o con asignación desconocida | no | bytes del disco, marcados |
 | `unreadable` | sector ilegible (con su LBA) | no | patrón `BAD!` |
 | `unmapped` | sin posición (cadena rota) | no | patrón |
@@ -119,10 +127,29 @@ con clústeres libres en el bitmap lo cuenta (`live_marked_free`) sin cambiar la
   ni dentro de él, ni un dispositivo, ni un punto de reanálisis), directorios con
   `check_contained`, ficheros con `create_output` (y por tanto `check_output_path`), nombres con
   `mr_recover::names::dest_name` y conflictos renombrados (` (2)`, ` (borrado)`), sin sustituir nunca.
+- Un fichero es **íntegro** (`ExtractedFile::is_intact`) si está vivo, se escribió, su entrada no
+  tiene daños, su cadena cubre todo el tamaño y todos sus bytes son fiables; así, un fichero de 0
+  bytes o a ceros por un daño de su entrada no lo es. La extracción es completa
+  (`ExfatExtractReport::is_complete`) si además no hay anomalías `is_loss` (`losses`) ni recorte.
+- Límites de la extracción: 2^21 elementos y 256 niveles (`truncated`) y 2^20 anomalías guardadas
+  (`anomalies_total` las cuenta todas). Cada directorio (por su primer clúster) se extrae una vez por
+  ruta pedida; otra referencia es `repeated_directory`. Los vivos van antes que los borrados, de
+  modo que la referencia borrada de un directorio movido nunca oculta al vivo.
+- La cancelación se atiende también durante la copia de un fichero (cada 1 MiB): el temporal se borra
+  y el informe parcial lleva `cancelled`. El progreso es en bytes, con el total de los ficheros
+  encontrados hasta el momento.
+- Un fichero con más de la mitad de `DataLength` fuera del origen (clústeres más allá de su final, o
+  tamaño mayor que el propio origen) no se escribe y se informa como error, salvo con
+  `include_outside_source` (`--exfat-outside-source`).
 - CLI: `exfat-info` (`--json`), `exfat-ls [RUTA] [-r] [--deleted] [--json]`,
-  `exfat-extract [RUTA...] --to DIR [--deleted] [--json]`; `--exfat-tolerant` en los tres; opciones
-  de origen comunes. Códigos: 0 íntegro, 3 algo no íntegro (borrados, tramos no fiables, zonas de
-  directorio ilegibles en `exfat-ls`), 1 error, 2 uso.
+  `exfat-extract [RUTA...] --to DIR [--deleted] [--exfat-outside-source] [--json]`;
+  `--exfat-tolerant` en los tres; opciones de origen comunes. Códigos: 0 íntegro, 3 algo no íntegro
+  (en `exfat-extract`, borrados, entradas dañadas o tramos no fiables; en `exfat-extract` y
+  `exfat-ls`, anomalías `is_loss` o límites alcanzados; en `exfat-ls`, también entradas vivas
+  dañadas), 1 error o cancelación, 2 uso.
+- El JSON de `exfat-extract` lleva por fichero `issues` y en total `complete`, `truncated`, `losses`,
+  `anomalies_total` y `anomalies`. El texto detalla 50 anomalías, primero las de pérdida, y dice
+  cuántas omite.
 
 ## Pruebas
 
@@ -133,8 +160,10 @@ con clústeres libres en el bitmap lo cuenta (`live_marked_free`) sin cambiar la
   ilegible, sumas dañadas en las dos regiones, TexFAT, bitmap y tabla ausentes o dañados, sectores
   ilegibles en datos y directorios, conjuntos dañados, origen truncado, árbol con cancelación y
   límites, sectores de 4096 B y fuzzing de los metadatos.
-- `mr-api` (3) y CLI (`cli/tests/exfat.rs`, 3): extracción con destino validado, conflictos,
-  rechazo del destino dentro del origen, códigos de salida y origen sin cambios.
+- `mr-api` (9) y CLI (`cli/tests/exfat.rs`, 7): extracción con destino validado, conflictos,
+  rechazo del destino dentro del origen, códigos de salida y origen sin cambios; entradas y
+  directorios dañados, directorios compartidos, límites, cancelación durante la copia y ficheros
+  fuera del origen.
 - Corpus (`.github/workflows/exfat-corpus.yml`, `tests/generators/exfat/exfat_corpus.py`,
   `core/mr-fs-exfat/tests/exfat_corpus.rs`): mkfs.exfat crea cuatro volúmenes (clústeres de 512 B,
   4 KiB y 32 KiB), el controlador de Linux los puebla, `fsck.exfat -n` los acepta, el núcleo en solo
@@ -145,5 +174,6 @@ con clústeres libres en el bitmap lo cuenta (`live_marked_free`) sin cambiar la
 ## Limitaciones
 
 - TexFAT no se admite. Sin imágenes de Windows (el corpus es del controlador de Linux).
+- El directorio termina en la primera entrada `00h`: no se comprueba si un daño la puso ahí.
 - Ni marcas de tiempo ni atributos en los ficheros extraídos; sin diario de la extracción.
 - Sin FFI, interfaz, integración en `mr-vfs`/`mr-recover` ni escáner de fragmentos (SC-06).
