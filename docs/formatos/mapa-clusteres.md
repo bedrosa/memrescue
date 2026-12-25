@@ -86,11 +86,24 @@ progreso en clústeres de los tramos pedidos, monótono.
 |---|---|
 | `scan` (mapa completo o tramos) | Tramos al receptor y resumen (clústeres por clase, tramos, pasadas, máximo de reclamaciones en memoria, avisos) |
 | `map_page(desde, máximo)` | Resumen de **todo** el volumen y como mucho `máximo` tramos desde el clúster `desde`, con `next` para la página siguiente (cada página es un recorrido completo) |
-| `query(tramos, máximo)` | Por clúster: tramos clasificados y **todas** las reclamaciones que los cortan (dueños en uso y borrados), recortadas y sin repetir (como mucho `max_claims`) |
-| `query_object(objeto, máximo)` | Por nodo: los tramos del objeto, clasificados, y quién más los reclama |
+| `query(tramos, máximo)` | Por clúster: tramos clasificados y **todas** las reclamaciones que los cortan (dueños en uso y borrados), recortadas y sin repetir (como mucho `max_claims`; si no caben, `claims_truncated`). El máximo solo limita la lista de tramos: las reclamaciones y el resumen son siempre de todos los clústeres consultados |
+| `query_object(objeto, generación, máximo)` | Por nodo: los tramos del objeto, clasificados, y quién más los reclama |
+
+En la consulta por nodo, la **generación** es la secuencia de la referencia NTFS del nodo. El registro
+solo da los tramos si conserva esa secuencia, o la siguiente si no está en uso (NTFS la incrementa al
+liberarlo; de 65535 pasa a 1). Si no, el registro es de otro fichero y el resultado no tiene tramos.
+Lo que no se sabe va en `object_issues` y en los avisos del resumen (código 3 en la CLI):
+
+| Aviso | Significado |
+|---|---|
+| `record_reused` | El registro es de otro fichero: no se sabe qué clústeres ocupaba este |
+| `record_unusable` | El registro es ilegible o está dañado |
+| `object_incomplete` | Falta algún atributo o registro de extensión: los tramos pueden no estar todos |
+| `object_invalid_runs` | Los runs de un atributo no son válidos: faltan sus tramos |
 
 `OwnerIndex` traduce un dueño a un nodo del árbol virtual: una reclamación en uso solo a un nodo no
-borrado de ese registro y una de un borrado solo a un nodo borrado (nunca se nombra a un fichero vivo
+borrado de ese registro y una de un borrado solo al nodo borrado que sale de la MFT, no a una entrada
+de índice residual, que puede ser de una generación anterior del registro (nunca se nombra a un fichero vivo
 como dueño de la reclamación de un borrado que reutilizó el mismo número de registro).
 
 ## Informes
@@ -119,7 +132,7 @@ van entre comillas con las comillas dobladas.
   [--max-extents N] [--max-claims N] [--json] [ORIGEN]`. Sin opciones, el resumen; `--list`, los
   tramos (10 000 por página); `--csv`, el mapa completo por la salida estándar (el resumen va a la
   salida de errores); `--cluster` y `--node`, la consulta. Código de salida 3 si hay conflictos o
-  avisos (el mapa no es completamente fiable).
+  avisos (el mapa no es completamente fiable) o si la lista de dueños de una consulta es incompleta.
 - ABI e interfaz gráfica: pendientes.
 
 ## Validación

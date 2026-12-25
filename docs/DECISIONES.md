@@ -1070,7 +1070,10 @@ independiente en ejecutores desechables (ADR-024).
 7. **CLI**: `vfs-find` y `cluster-map` analizan sus opciones en un módulo propio y pasan las de ORIGEN
    al analizador común; el CSV va a la salida estándar (sin escribir ficheros, sin política de
    salida nueva). Código 3 si el árbol no es completo (búsqueda) o hay conflictos o avisos (mapa).
-8. **Validación**: manifiestos del corpus en la CI de Windows y comparación con `blkls`/`istat` de TSK
+8. **Generación del registro**: la consulta por nodo compara la secuencia de la referencia con la del
+   registro actual; si se reutilizó o no se puede leer, no da tramos y lo dice (`record_reused`,
+   `record_unusable`). Los clústeres de un borrado solo se nombran con el nodo que sale de la MFT.
+9. **Validación**: manifiestos del corpus en la CI de Windows y comparación con `blkls`/`istat` de TSK
    en el ejecutor Linux del workflow `NTFS corpus` (asignación exacta; dueños exactos salvo la cola
    asignada más allá del tamaño de los datos, que el mapa da a su dueño y `istat` no lista).
 
