@@ -236,7 +236,8 @@ fn print_text(r: &ScanReport) {
 }
 
 /// Ejecuta `raw-scan`. Errores: (2, uso) o (1, operación); código 3 si hay sectores no fiables o
-/// algún resultado no es íntegro.
+/// algún resultado no es íntegro, si la exportación escribió relleno o si el barrido se detuvo en el
+/// máximo de resultados.
 pub fn run(args: Vec<String>) -> Result<(), (u8, String)> {
     let usage = |m: String| (2u8, format!("{m}\n\n{HELP}"));
     let op = |e: &dyn std::fmt::Display| (1u8, e.to_string());
@@ -306,7 +307,7 @@ pub fn run(args: Vec<String>) -> Result<(), (u8, String)> {
         let st = &r.stats;
         let findings: Vec<String> = r.findings.iter().map(finding_json).collect();
         println!(
-            "{{\"status\":{},\"granularity\":{},\"stats\":{{\"area_bytes\":{},\"bytes_scanned\":{},\"hits\":{},\"rejected\":{},\"inside_other\":{},\"unverifiable_hits\":{},\"not_sized\":{},\"unverifiable_starts\":{},\"untrusted_matches\":{},\"untrusted_sectors\":{}}},\"findings\":[{}],\"export\":{}}}",
+            "{{\"status\":{},\"granularity\":{},\"stats\":{{\"area_bytes\":{},\"bytes_scanned\":{},\"hits\":{},\"rejected\":{},\"inside_other\":{},\"unverifiable_hits\":{},\"not_sized\":{},\"unverifiable_starts\":{},\"untrusted_matches\":{},\"untrusted_sectors\":{},\"untrusted_map_truncated\":{},\"forced\":{}}},\"findings\":[{}],\"export\":{}}}",
             crate::json_str(r.status.name()),
             crate::json_str(r.granularity.name()),
             st.area_bytes,
@@ -319,6 +320,8 @@ pub fn run(args: Vec<String>) -> Result<(), (u8, String)> {
             st.unverifiable_starts,
             st.untrusted_matches,
             st.untrusted_sectors,
+            st.untrusted_map_truncated,
+            st.forced,
             findings.join(","),
             export.as_ref().map_or("null".to_string(), export_json)
         );
@@ -358,16 +361,71 @@ pub fn run(args: Vec<String>) -> Result<(), (u8, String)> {
         ),
         ScanStatus::Complete => {}
     }
+    match doubtful(&r, export.as_ref()) {
+        Some(m) => Err((3, m)),
+        None => Ok(()),
+    }
+}
+
+/// Motivo del código de salida 3, si lo hay.
+fn doubtful(r: &ScanReport, export: Option<&RawExportSummary>) -> Option<String> {
     let not_integro = r
         .findings
         .iter()
         .any(|f| f.data_state != mr_api::mr_raw::DataState::Integro);
     if r.stats.untrusted_sectors > 0 || not_integro {
-        return Err((
-            3,
+        return Some(
             "hay sectores no fiables o resultados que no son íntegros (ver la columna Datos)"
                 .into(),
+        );
+    }
+    if let Some(n) = export
+        .map(RawExportSummary::with_untrusted)
+        .filter(|n| *n > 0)
+    {
+        return Some(format!(
+            "{n} ficheros exportados llevan relleno: hay sectores que no se pudieron leer al exportar (ver los .mrbad)"
         ));
     }
-    Ok(())
+    if r.status == ScanStatus::LimitReached {
+        return Some("el barrido se detuvo en el máximo de resultados: origen sin terminar".into());
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mr_api::RawExported;
+
+    #[test]
+    fn fill_written_only_by_the_export_and_a_partial_scan_are_doubtful() {
+        let mut r = ScanReport {
+            status: ScanStatus::Complete,
+            granularity: Granularity::Sector,
+            findings: Vec::new(),
+            stats: Default::default(),
+        };
+        let mut s = RawExportSummary {
+            destination: "d".into(),
+            files: vec![RawExported {
+                offset: 0,
+                path: "f".into(),
+                status: RawExportStatus::Written,
+                bytes: 1024,
+                untrusted_bytes: 0,
+                sha256: String::new(),
+                hash_scope: "contenido",
+            }],
+            cancelled: false,
+        };
+        assert_eq!(doubtful(&r, None), None);
+        assert_eq!(doubtful(&r, Some(&s)), None);
+        // El barrido leyó todo; un sector falló solo al releerlo para exportar.
+        s.files[0].untrusted_bytes = 512;
+        assert!(doubtful(&r, Some(&s)).is_some());
+        // Barrido detenido en el máximo de resultados: no se vio todo el origen.
+        r.status = ScanStatus::LimitReached;
+        assert!(doubtful(&r, None).is_some());
+    }
 }
