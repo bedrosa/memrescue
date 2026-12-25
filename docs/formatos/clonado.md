@@ -15,11 +15,21 @@ orígenes son ficheros y el destino es siempre un fichero.
 
 1. **El origen nunca se escribe.** El destino, cada parte, el registro y las exportaciones pasan
    por `check_output_path` (no son el origen, ni uno de sus segmentos o ficheros externos, ni una
-   ruta de dispositivo `\\.\`, `\\?\GLOBALROOT`..., ni un directorio, ADR-014).
+   ruta de dispositivo `\\.\`, `\\?\GLOBALROOT`..., ni un directorio, ADR-014). Una reanudación es
+   el único caso en que se abre para escribir un fichero que ya existe, así que comprueba además,
+   con los ficheros abiertos y antes de escribir, que ninguno sea el origen con otro nombre (enlace
+   duro): dispositivo e inodo en Unix; en Windows, los modos de uso compartido, que son del fichero
+   y no del nombre (con los destinos abiertos para escribir, cada fichero del origen se abre sin
+   compartir la escritura: si falla, es uno de ellos u otro programa lo está modificando). Si no se
+   puede averiguar, se rechaza.
 2. **Destino nuevo o propio.** Un clonado nuevo exige que no exista ninguna de sus salidas y crea
    las partes en exclusiva (`create_new`). Una reanudación solo abre, sin truncar, los ficheros
-   que nombra el registro, que deben existir, ser ficheros normales, no medir más de lo previsto y
-   pertenecer a un registro que describe el mismo origen (ruta canónica, tamaño, sector y rango).
+   que nombra el registro, que deben existir, ser ficheros normales, tener el tamaño que implica el
+   registro y pertenecer a un registro que describe el mismo origen (ruta canónica, tamaño, sector
+   y rango). Tamaño: exacto en cada parte si el destino ya se finalizó (`destino.finalizado=si`:
+   terminó o se canceló); tras un corte abrupto, al menos hasta el último byte que el registro da
+   por escrito (sin contar lo disperso del origen) y nunca más de lo previsto. Un destino truncado
+   se rechaza: al terminar se alargaría con ceros que el mapa daría por copiados.
 3. **Lo ilegible nunca pasa por dato** (ADR-019): cada sector tiene su estado en el mapa; en el
    destino, los ilegibles llevan el relleno de ilegibles y los saltados el de saltados (ADR-021).
 4. **Reanudación exacta**: el siguiente paso depende solo del registro; una copia cortada en
@@ -29,7 +39,9 @@ orígenes son ficheros y el destino es siempre un fichero.
 6. **Memoria acotada**: un bloque de lectura (como mucho 64 MiB), una cola de dos bloques con el
    hilo de escritura y un mapa de como mucho 1 000 000 de tramos (si un origen muy dañado lo
    superase, el clonado se detiene con un error tipado y el registro sigue siendo válido).
-7. Un solo clonado escribe en un destino: el primer fichero se bloquea en exclusiva.
+7. Un solo clonado escribe en un destino: el primer fichero se bloquea en exclusiva. Una
+   reanudación vuelve a leer el registro con el bloqueo tomado y se niega a seguir si cambió (otro
+   clonado avanzó entretanto).
 
 ## Unidades y estados
 
@@ -115,6 +127,7 @@ conoce):
 | `origen.tamano`, `origen.tamano_sector` | Tamaño en bytes y sector del origen clonado |
 | `origen.rango` | `LBA:SECTORES` si el origen es un rango, partición o volumen de otro (en sectores del padre); vacío si no |
 | `destino.ruta`, `destino.tamano_parte`, `destino.partes` | Ruta absoluta del destino (o base de las partes), tamaño de parte (0 = sin dividir) y número de partes |
+| `destino.finalizado` | `si` si el destino ya se llevó a su tamaño final (al terminar o al cancelar); `no` si aún no. Si falta, se supone `si` en un registro terminado y `no` en los demás |
 | `opciones.direccion`, `opciones.bloque`, `opciones.salto`, `opciones.reintentos` | `directa` o `inversa`, sectores por bloque, sectores de salto y pasadas de reintento |
 | `opciones.relleno_ilegible`, `opciones.relleno_saltado` | Patrones de relleno (8 dígitos hexadecimales) |
 
@@ -222,7 +235,10 @@ los errores a sectores vecinos:
 - Sin fase de barrido (`%`) ni crecimiento exponencial del salto: la pasada 2 en sentido contrario
   lee todo lo saltado. No hay detección de zonas lentas.
 - La identidad del destino en una reanudación se comprueba por ruta, tipo y tamaño, no por
-  contenido: modificar a mano la imagen entre dos ejecuciones no se detecta.
+  contenido: modificar a mano la imagen entre dos ejecuciones sin cambiar su tamaño no se detecta.
+- En Windows, una reanudación se rechaza mientras otro programa tenga el origen abierto para
+  escribir (no se distingue de un enlace duro al origen) o si el sistema de ficheros del destino no
+  aplica los modos de uso compartido.
 - La importación de un mapfile de GNU ddrescue es de consulta: no continúa un rescate de GNU
   ddrescue sobre su imagen.
 - El mismo disco físico como origen y destino no se detecta (hoy los orígenes son imágenes).

@@ -1064,7 +1064,12 @@ y cómo se comprueba la compatibilidad sin copiar código GPL.
    el destino. La exportación (`--mapfile`) es el mismo texto sin `#@`.
 5. **Destino**: siempre nuevo (todas sus salidas se comprueban y no pueden existir; las partes se
    crean en exclusiva) o el propio de un registro que describe el mismo origen, sin truncar y con el
-   primer fichero bloqueado. Los ilegibles llevan `BAD!` y los saltados `SKIP` (ADR-021); lo no
+   primer fichero bloqueado. Al reanudar se abre para escribir un fichero existente, premisa que no
+   cubre la excepción de los enlaces duros de Windows de ADR-026: se comprueba la identidad de los
+   ficheros abiertos (dispositivo e inodo; en Windows, modos de uso compartido de la biblioteca
+   estándar, sin `unsafe` ni dependencias nuevas) y se exige el tamaño que implica el registro
+   (exacto si `destino.finalizado`), porque un destino truncado se completaría con ceros dados por
+   copiados. Los ilegibles llevan `BAD!` y los saltados `SKIP` (ADR-021); lo no
    intentado no se escribe; lo disperso del origen no se lee ni se escribe.
 6. **Importación de mapfiles de GNU ddrescue solo de consulta** (`clone-map`, `read_mapfile`):
    continuar un rescate de GNU ddrescue escribiría en una imagen que MemRescue no creó.
