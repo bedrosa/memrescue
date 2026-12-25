@@ -1056,7 +1056,8 @@ interfaz quedan para otras issues.
    `--names rr|joliet|iso`. Rock Ridge aplica NM, PX, SL, TF y la reubicación CL/PL/RE (los
    directorios de `rr_moved` aparecen en su sitio). SF y zisofs se informan y no se decodifican.
 4. **Sesiones**: se detectan encadenando desde los sectores 0 y 32 por el tamaño de volumen
-   (absoluto o relativo al inicio, como lo escribe libisoburn), con comprobación de direcciones
+   (se prueban el absoluto y el relativo al inicio, como lo escribe libisoburn, y se decide por
+   indicios), numeradas por la posición de su raíz, con comprobación de direcciones
    absolutas para no confundir una ISO guardada como fichero con una sesión y sin contar la copia de
    la última sesión que libisoburn deja al principio. Por defecto se abre la del sector 16 (la que
    ven isoinfo y TSK); `--session N` abre otra.
@@ -1064,13 +1065,20 @@ interfaz quedan para otras issues.
    bruto, para las tablas L y M; las diferencias son anomalías, nunca reparaciones.
 6. **Límites de memoria y de recorrido**: 16 MiB por directorio, profundidad 256, 2^22 entradas,
    32 saltos CE y 64 KiB de área de sistema por registro, 4096 extensiones por fichero, 99 sesiones,
-   8 bloques de catálogo de El Torito; extensiones repetidas cortan la rama (bucles).
+   8 bloques de catálogo de El Torito; extensiones repetidas cortan la rama (bucles). Como los
+   registros pueden compartir áreas y los directorios solaparse, también se acota lo que se
+   multiplica: 1024 bytes por nombre NM, 4096 por enlace, 64 MiB de continuaciones por directorio,
+   512 MiB de rutas y 2 GiB de directorios por recorrido, y topes de problemas guardados. Todo corte
+   se informa con un código.
 7. **Ficheros**: disposición por extensiones (varias extensiones, intercalado, atributos
    extendidos); lo ilegible o fuera del origen se escribe con el patrón de relleno y se cuenta en el
-   informe; un fichero con avisos de disposición no es completo.
+   informe; un fichero con avisos de disposición no es completo. Tras una zona perdida de un
+   directorio no se unen extensiones, y el primer fichero que sigue queda como no verificado aunque
+   casi siempre esté bien: no hay forma de distinguirlo de una continuación. Lo grabado en otro
+   volumen de un conjunto no se lee del disco abierto.
 8. **API y CLI**: `mr-api` gana un módulo `iso` con su propio `IsoApiError` (sin tocar `ApiError` ni
    la ABI) y tareas de comprobación y extracción; la CLI añade `iso-info`, `iso-ls` e `iso-extract`
-   (código 3 si algo no es fiable). Los enlaces simbólicos no se crean en el destino: se informan.
+   (código 3 si algo no es fiable, también si un directorio tiene problemas). Los enlaces simbólicos no se crean en el destino: se informan.
 9. **Corpus** en un ejecutor Ubuntu desechable (`iso-corpus.yml`): imágenes con xorriso y
    genisoimage (Rock Ridge, Joliet, solo ISO, El Torito y dos sesiones) comparadas con isoinfo,
    `xorriso -toc` y The Sleuth Kit; no se versiona ningún binario ni se distribuye ninguna
