@@ -51,6 +51,9 @@ fn changes_end_to_end_never_writes_the_image() {
     assert_eq!(code(&o), 2, "{}", text(&o));
     assert!(text(&o).contains("--allow-changes"));
     assert!(!cs.exists());
+    // Las opciones de lectura del origen no se ignoran en silencio donde no se aplican.
+    let o = cli(&["changes", "show", i, "--changes", c, "--retries", "5"]);
+    assert_eq!(code(&o), 2, "{}", text(&o));
     // Orden de lectura sin fichero de cambios: error de operación.
     assert_eq!(code(&cli(&["changes", "show", i, "--changes", c])), 1);
 

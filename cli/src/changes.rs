@@ -17,7 +17,7 @@ use mr_api::ChangeSession;
 use mr_io::resilient::{OnError, ReadPolicy};
 use mr_io::SectorState;
 
-use super::{hexdump, json_str, open_src, parse, USAGE};
+use super::{hexdump, json_str, open_src, parse, Args, USAGE};
 
 #[derive(Default)]
 struct Own {
@@ -153,6 +153,17 @@ pub fn run(args: Vec<String>) -> Result<(), (u8, String)> {
     if a.json && !matches!(s, "show" | "diff") {
         return Err(usage("--json solo se aplica a changes show y diff"));
     }
+    if has_read_options(&a) && !matches!(s, "read" | "diff" | "export") {
+        return Err(usage(
+            "las opciones de lectura del origen solo se aplican a read, diff y export",
+        ));
+    }
+    if a.retries > 100 {
+        return Err(usage("--retries debe estar entre 0 y 100"));
+    }
+    if a.read_back && a.jump == 0 {
+        return Err(usage("--read-back requiere --jump N (N > 0)"));
+    }
     // Datos de write, antes de abrir nada.
     let payload = if s == "write" {
         let d = match (&own.hex, &own.data) {
@@ -202,10 +213,9 @@ pub fn run(args: Vec<String>) -> Result<(), (u8, String)> {
             format!("no existe el fichero de cambios {}", cs.display()),
         ));
     };
-    let policy = ReadPolicy {
-        on_error: OnError::FillAndContinue,
-        ..ReadPolicy::default()
-    };
+    let policy = read_policy(&a);
+    mr_io::resilient::validate_fill_patterns(policy.bad_fill, policy.skip_fill)
+        .map_err(|e| usage(&e.to_string()))?;
     let ss = u64::from(src.info().sector_size);
     match s {
         "show" => show(&session, a.json),
@@ -237,7 +247,7 @@ pub fn run(args: Vec<String>) -> Result<(), (u8, String)> {
             mutate(&session, s, &own, &a, payload, ss).map_err(|e| op(&e))?;
             if s == "export" {
                 let out = a.output.clone().unwrap_or_default();
-                return export(&session, out);
+                return export(&session, out, policy);
             }
             let rep = mr_api::changes_save(&session, &cs, true).map_err(|e| op(&e))?;
             let sum = session.layer().summary();
@@ -254,11 +264,38 @@ pub fn run(args: Vec<String>) -> Result<(), (u8, String)> {
     Ok(())
 }
 
+/// `true` si se dio alguna opción de lectura del origen (distinta de su valor por defecto).
+fn has_read_options(a: &Args) -> bool {
+    a.retries != ReadPolicy::default().retries
+        || a.jump != 0
+        || a.read_back
+        || a.bad_fill.is_some()
+        || a.skip_fill.is_some()
+        || !a.skip_codes.is_empty()
+        || a.ignore_errors
+}
+
+/// Política de lectura del origen con las opciones comunes de la línea de órdenes.
+fn read_policy(a: &Args) -> ReadPolicy {
+    let d = ReadPolicy::default();
+    ReadPolicy {
+        retries: a.retries,
+        on_error: OnError::FillAndContinue,
+        bad_fill: a.bad_fill.unwrap_or(d.bad_fill),
+        skip_fill: a.skip_fill.unwrap_or(d.skip_fill),
+        jump_sectors: a.jump,
+        read_back: a.read_back,
+        skip_error_codes: a.skip_codes.clone(),
+        ignore_all_errors: a.ignore_errors,
+        ..d
+    }
+}
+
 fn mutate(
     session: &ChangeSession,
     s: &str,
     own: &Own,
-    a: &super::Args,
+    a: &Args,
     payload: Option<Vec<u8>>,
     ss: u64,
 ) -> Result<(), String> {
@@ -433,11 +470,15 @@ fn diff(
     Ok(())
 }
 
-fn export(session: &Arc<ChangeSession>, out: PathBuf) -> Result<(), (u8, String)> {
+fn export(
+    session: &Arc<ChangeSession>,
+    out: PathBuf,
+    policy: ReadPolicy,
+) -> Result<(), (u8, String)> {
     let t = mr_api::start_changes_export_task(
         Arc::clone(session),
         out.clone(),
-        ExportOptions::default(),
+        ExportOptions { policy },
     )
     .map_err(|e| (1u8, e.to_string()))?;
     while t.state() == TaskState::Running {
@@ -467,4 +508,42 @@ fn export(session: &Arc<ChangeSession>, out: PathBuf) -> Result<(), (u8, String)
             r.modified_over_fill + r.source_untrusted
         ),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_options_reach_the_source_policy() {
+        let args = |v: &[&str]| {
+            parse(
+                v.iter()
+                    .map(|s| s.to_string())
+                    .collect::<Vec<_>>()
+                    .into_iter(),
+            )
+        };
+        let none = args(&["x.img"]).unwrap();
+        assert!(!has_read_options(&none));
+        let a = args(&[
+            "x.img",
+            "--retries",
+            "5",
+            "--jump",
+            "8",
+            "--read-back",
+            "--bad-fill",
+            "DEADBEEF",
+            "--skip-codes",
+            "23",
+        ])
+        .unwrap();
+        assert!(has_read_options(&a));
+        let p = read_policy(&a);
+        assert_eq!((p.retries, p.jump_sectors, p.read_back), (5, 8, true));
+        assert_eq!(Some(p.bad_fill), a.bad_fill);
+        assert_eq!(p.skip_error_codes, vec![23]);
+        assert_eq!(p.on_error, OnError::FillAndContinue);
+    }
 }
