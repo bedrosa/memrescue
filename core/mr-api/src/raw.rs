@@ -7,7 +7,7 @@
 //! dispositivo, ni un punto de reanálisis) y escribe cada fichero con [`crate::create_output`]
 //! (que aplica [`crate::check_output_path`]; temporal y publicación sin sustituir). Los bytes de
 //! sectores no fiables se escriben con el patrón de relleno, se cuentan y se listan en un fichero
-//! lateral `.mrbad`; el SHA-256 lleva su ámbito (`contenido` o `escrito_con_relleno`).
+//! lateral `.mrbad`, publicado antes que los datos; el SHA-256 lleva su ámbito (`contenido` o `escrito_con_relleno`).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -138,6 +138,11 @@ pub struct RawExportSummary {
 impl RawExportSummary {
     pub fn count(&self, s: &RawExportStatus) -> usize {
         self.files.iter().filter(|f| &f.status == s).count()
+    }
+    /// Ficheros escritos con bytes de relleno (sectores que no se pudieron leer al exportar,
+    /// aunque el barrido sí los leyera).
+    pub fn with_untrusted(&self) -> usize {
+        self.files.iter().filter(|f| f.untrusted_bytes > 0).count()
     }
     pub fn errors(&self) -> usize {
         self.files
@@ -305,12 +310,18 @@ fn export_one(
     std::fs::create_dir_all(dir).map_err(|e| ApiError::Io(mr_io::IoError::Io(e)))?;
     mr_recover::dest::check_contained(root, dir).map_err(ApiError::InvalidArgument)?;
     let mut out = crate::create_output(src, path, false)?;
+    let mut side = path.as_os_str().to_owned();
+    side.push(".mrbad");
+    let side = PathBuf::from(side);
+    // Un lateral de otra exportación describiría tramos que no son los de este fichero.
+    if std::fs::symlink_metadata(&side).is_ok() {
+        return Err(stale_side(&side));
+    }
     let (untrusted, runs, sha) = copy_finding(src, f, policy, &mut out, ctx, done)?;
-    out.commit()?;
+    let mut published = None;
     if untrusted > 0 {
-        let mut side = path.as_os_str().to_owned();
-        side.push(".mrbad");
-        let mut m = crate::create_output(src, Path::new(&side), false)?;
+        // El lateral se publica antes que los datos: nunca queda un fichero con relleno sin él.
+        let mut m = crate::create_output(src, &side, false).map_err(|e| side_error(e, &side))?;
         let mut text = format!(
             "MemRescue: {} contiene {} bytes no fiables (sectores ilegibles o saltados) escritos con el patrón de relleno; no son datos del origen.\nDesplazamiento del resultado en el origen: {}\nTramos no fiables (relativos al fichero, [inicio, fin)):\n",
             f.name, untrusted, f.offset
@@ -320,9 +331,37 @@ fn export_one(
         }
         m.write_all(text.as_bytes())
             .map_err(|e| ApiError::Io(mr_io::IoError::Io(e)))?;
-        m.commit()?;
+        m.commit().map_err(|e| side_error(e, &side))?;
+        published = Some(&side);
+    }
+    if let Err(e) = out.commit() {
+        // Sin datos publicados, el lateral recién creado no describe nada.
+        if let Some(s) = published {
+            if let Err(r) = std::fs::remove_file(s) {
+                return Err(ApiError::InvalidArgument(format!(
+                    "{e}; además queda el lateral {} sin su fichero: {r}",
+                    mr_recover::dest::display_path(s)
+                )));
+            }
+        }
+        return Err(e);
     }
     Ok((untrusted, sha))
+}
+
+fn stale_side(side: &Path) -> ApiError {
+    ApiError::InvalidArgument(format!(
+        "ya existe el lateral {} de otra exportación: no se escribió el fichero (retire el lateral o use otra carpeta)",
+        mr_recover::dest::display_path(side)
+    ))
+}
+
+/// Un lateral que aparece entretanto no es «el fichero ya existía».
+fn side_error(e: ApiError, side: &Path) -> ApiError {
+    match e {
+        ApiError::OutputExists(_) => stale_side(side),
+        other => other,
+    }
 }
 
 /// [`raw_export`] como tarea en segundo plano.
@@ -447,6 +486,38 @@ mod tests {
         assert_eq!(&written[rel..rel + 4], b"BAD!");
         let side = std::fs::read_to_string(format!("{}.mrbad", e.path.display())).unwrap();
         assert!(side.contains(&format!("{rel}\t{}", rel + 512)));
+    }
+
+    #[test]
+    fn a_stale_sidecar_never_hides_a_file_written_with_fill() {
+        let d = tempfile::tempdir().unwrap();
+        let (_, p) = image(d.path());
+        let mut v = vec![0u8; 64 * 1024];
+        v[4096..4096 + p.len()].copy_from_slice(&p);
+        let dev = mr_io::FaultyDevice::new(mr_io::MemDevice::new(v, 512).unwrap()).with_bad([10]);
+        let src = crate::source_from_device(Arc::new(dev), "memoria");
+        let ctx = TaskContext::detached();
+        let r = raw_scan(&src, &Library::builtin(), &ScanOptions::default(), &ctx).unwrap();
+        let out = d.path().join("s");
+        let opts = RawExportOptions::new(&out);
+        let first = raw_export(&src, &r.findings, &opts, &ctx).unwrap();
+        assert_eq!(first.with_untrusted(), 1);
+        let file = first.files[0].path.clone();
+        let side = PathBuf::from(format!("{}.mrbad", file.display()));
+        std::fs::remove_file(&file).unwrap();
+        std::fs::write(&side, b"anterior").unwrap();
+        let s = raw_export(&src, &r.findings, &opts, &ctx).unwrap();
+        // Ni se publica el fichero ni se dice que ya existía, y el lateral ajeno no se toca.
+        match &s.files[0].status {
+            RawExportStatus::Error(m) => assert!(m.contains(".mrbad"), "{m}"),
+            other => panic!("{other:?}"),
+        }
+        assert!(!file.exists());
+        assert_eq!(std::fs::read(&side).unwrap(), b"anterior");
+        assert_eq!(
+            std::fs::read_dir(file.parent().unwrap()).unwrap().count(),
+            1
+        );
     }
 
     #[test]
