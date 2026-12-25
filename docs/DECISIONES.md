@@ -1269,3 +1269,20 @@ búsqueda (RW-01); `contenedor` se lee y valida pero aún no cambia el comportam
 contiene lo que empieza dentro de él); los calculadores leen por delante del barrido a través de la
 caché, así que un fichero mayor que la caché se lee dos veces. Numeración provisional: puede cambiar al
 integrar las ramas paralelas.
+
+**Adenda (revisión independiente del PR).** Corrige los puntos 4, 5, 6 y 10 donde un resultado podía
+presentarse como mejor de lo que es o perderse; detalle en `formatos/raw.md`:
+- **PDF**: un `%%EOF` ya no basta. Se exige un `startxref` coherente de esa revisión (o `/L` si está
+  linealizado) y que el fichero no continúe detrás; un JPEG no cierra un PDF. Sin eso, el tamaño es
+  estimado.
+- **Contención**: solo oculta otros aciertos lo verificado o lo recorrido sin saltos. Un tamaño sin
+  verificar deja pasar lo que hay dentro, a costa de resultados solapados (una carátula JPEG dentro de
+  un MP4 aparece también suelta en modo byte): se prefiere un resultado de más a perder ficheros.
+- **Búsquedas con sectores saltados**: un pie encontrado tras saltar un sector que pudo contener el
+  verdadero no verifica el final.
+- **Estructura validada y rota en su primer elemento**: se registra en vez de descartarse.
+- **CFB**: el tamaño exige una FAT coherente consigo misma; **RIFF**: se verifica cada segmento AVIX;
+  **ZIP**: se admite el bloque de firma de un APK.
+- **Imágenes hostiles**: sumas comprobadas, cola con máximo (`max_pending`) y presupuesto de pasos.
+- **Exportación y CLI**: el `.mrbad` se publica antes que los datos y un lateral ajeno es un error;
+  código 3 también si la exportación escribió relleno o el barrido se detuvo en el máximo.
