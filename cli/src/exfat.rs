@@ -3,8 +3,8 @@
 //!
 //! Las opciones de origen son las comunes (`--partition N`, `--found N`, `--range`...). Propias:
 //! `--exfat-tolerant` (modo tolerante del volumen: región de arranque con la suma incorrecta,
-//! bitmap o tabla de mayúsculas ausentes; siempre con aviso), `--deleted`, `-r`, `--to DIR` y
-//! `--json`.
+//! bitmap o tabla de mayúsculas ausentes; siempre con aviso), `--exfat-outside-source` (extraer
+//! también lo que está casi todo fuera del origen), `--deleted`, `-r`, `--to DIR` y `--json`.
 
 use std::sync::Arc;
 use std::thread;
@@ -23,12 +23,20 @@ const USAGE_HINT: &str = "ver «memrescue-cli help»";
 
 /// Opción propia que el analizador común no conoce.
 const TOLERANT_FLAG: &str = "--exfat-tolerant";
+/// Opción propia de `exfat-extract`.
+const OUTSIDE_FLAG: &str = "--exfat-outside-source";
+/// Anomalías que se detallan en el texto de `exfat-extract`.
+const MAX_TEXT_ANOMALIES: usize = 50;
 
 /// Ejecuta un comando `exfat-*`. Errores: (2, uso), (1, operación), (3, datos no fiables).
 pub fn run(cmd: &str, args: Vec<String>) -> Result<(), (u8, String)> {
     let usage = |m: &str| (2u8, format!("{m} ({USAGE_HINT})"));
     let tolerant = args.iter().any(|a| a == TOLERANT_FLAG);
-    let rest: Vec<String> = args.into_iter().filter(|a| a != TOLERANT_FLAG).collect();
+    let outside = args.iter().any(|a| a == OUTSIDE_FLAG);
+    let rest: Vec<String> = args
+        .into_iter()
+        .filter(|a| a != TOLERANT_FLAG && a != OUTSIDE_FLAG)
+        .collect();
     let a = crate::parse(rest.into_iter()).map_err(|e| usage(&e))?;
     if a.record.is_some()
         || a.stream.is_some()
@@ -58,6 +66,11 @@ pub fn run(cmd: &str, args: Vec<String>) -> Result<(), (u8, String)> {
     }
     if cmd != "exfat-extract" && a.to.is_some() {
         return Err(usage("--to solo se aplica a exfat-extract"));
+    }
+    if cmd != "exfat-extract" && outside {
+        return Err(usage(&format!(
+            "{OUTSIDE_FLAG} solo se aplica a exfat-extract"
+        )));
     }
     if cmd != "exfat-ls" && a.recursive {
         return Err(usage("-r solo se aplica a exfat-ls"));
@@ -129,6 +142,7 @@ pub fn run(cmd: &str, args: Vec<String>) -> Result<(), (u8, String)> {
                 },
                 destination: dest,
                 include_deleted: a.deleted,
+                include_outside_source: outside,
             };
             extract(v, &src, req, a.json)
         }
@@ -293,9 +307,11 @@ fn flags(e: &DirEntry) -> String {
 }
 
 fn entry_json(v: &ExfatVolume, path: &str, e: &DirEntry) -> String {
-    let rec = v
-        .assess(e)
-        .ok()
+    // Solo un borrado tiene recuperabilidad (calcularla recorre todos sus clústeres).
+    let rec = e
+        .deleted_context()
+        .then(|| v.assess(e).ok())
+        .flatten()
         .and_then(|a| a.recoverability)
         .map_or("null".into(), |r| json_str(r.code()));
     let issues: Vec<String> = e.issues.iter().map(|i| json_str(i.code())).collect();
@@ -347,6 +363,21 @@ fn entry_text(v: &ExfatVolume, path: &str, e: &DirEntry) -> String {
         e.modified.iso().unwrap_or_else(|| "-".into()),
         path
     )
+}
+
+fn dir_anomalies_json(list: &[(String, DirAnomaly)]) -> String {
+    let v: Vec<String> = list
+        .iter()
+        .map(|(p, a)| {
+            format!(
+                "{{\"directory\":{},\"code\":{},\"message\":{}}}",
+                json_str(p),
+                json_str(a.code()),
+                json_str(&a.to_string())
+            )
+        })
+        .collect();
+    v.join(",")
 }
 
 fn dir_anomaly_text(path: &str, a: &DirAnomaly) -> String {
@@ -403,28 +434,18 @@ fn ls(
             }
         }
     }
-    let unreadable = anomalies
+    let losses = anomalies.iter().filter(|(_, a)| a.is_loss()).count();
+    let damaged = items
         .iter()
-        .filter(|(_, a)| matches!(a, DirAnomaly::Untrusted { .. }))
+        .filter(|(_, e)| !e.deleted_context() && e.is_damaged())
         .count();
     if json {
         let it: Vec<String> = items.iter().map(|(p, e)| entry_json(v, p, e)).collect();
-        let an: Vec<String> = anomalies
-            .iter()
-            .map(|(p, a)| {
-                format!(
-                    "{{\"directory\":{},\"code\":{},\"message\":{}}}",
-                    json_str(p),
-                    json_str(a.code()),
-                    json_str(&a.to_string())
-                )
-            })
-            .collect();
         println!(
             "{{\"status\":{},\"entries\":[{}],\"anomalies\":[{}]}}",
             json_str(status.code()),
             it.join(","),
-            an.join(",")
+            dir_anomalies_json(&anomalies)
         );
     } else {
         for (p, e) in &items {
@@ -444,13 +465,28 @@ fn ls(
             eprintln!("{}", dir_anomaly_text(p, a));
         }
     }
-    if unreadable > 0 {
+    if losses > 0 || damaged > 0 || status == TreeStatus::Truncated {
         return Err((
             3,
-            format!("{unreadable} zonas de directorio no fiables: no se interpretaron"),
+            format!(
+                "listado no íntegro: {losses} anomalías por las que pueden faltar entradas, \
+                 {damaged} entradas vivas dañadas{}",
+                if status == TreeStatus::Truncated {
+                    ", recortado por los límites"
+                } else {
+                    ""
+                }
+            ),
         ));
     }
     Ok(())
+}
+
+/// Problemas de la entrada y de la cadena de un fichero extraído: (código, texto).
+fn file_issues(f: &mr_api::ExtractedFile) -> Vec<(&'static str, String)> {
+    let mut v: Vec<_> = f.issues.iter().map(|i| (i.code(), i.to_string())).collect();
+    v.extend(f.chain.iter().map(|c| (c.code(), c.to_string())));
+    v
 }
 
 fn extract(
@@ -463,9 +499,9 @@ fn extract(
     let task = mr_api::start_exfat_extract_task(v, Arc::clone(src), req).map_err(|e| op(&e))?;
     while task.state() == TaskState::Running {
         if !json {
-            let (d, _) = task.progress();
+            let (d, t) = task.progress();
             if d > 0 {
-                eprint!("\r{d} ficheros");
+                eprint!("\r{d} de {t} bytes encontrados");
             }
         }
         thread::sleep(Duration::from_millis(100));
@@ -492,7 +528,7 @@ fn extract(
                     .collect();
                 format!(
                     "{{\"path\":{},\"output\":{},\"deleted\":{},\"recoverability\":{},\
-                     \"intact\":{},\"bytes\":{{{}}},\"error\":{}}}",
+                     \"intact\":{},\"bytes\":{{{}}},\"issues\":[{}],\"error\":{}}}",
                     json_str(&f.source_path),
                     f.output.as_ref().map_or("null".into(), |p| json_str(
                         &mr_api::mr_recover::dest::display_path(p)
@@ -502,13 +538,20 @@ fn extract(
                         .map_or("null".into(), |x| json_str(x.code())),
                     f.is_intact(),
                     counts.join(","),
+                    file_issues(f)
+                        .iter()
+                        .map(|(c, _)| json_str(c))
+                        .collect::<Vec<_>>()
+                        .join(","),
                     f.error.as_deref().map_or("null".into(), json_str)
                 )
             })
             .collect();
         println!(
             "{{\"destination\":{},\"files\":[{}],\"directories\":{},\"bytes\":{},\
-             \"untrusted_bytes\":{},\"beyond_valid_data_bytes\":{},\"failed\":{},\"cancelled\":{}}}",
+             \"untrusted_bytes\":{},\"beyond_valid_data_bytes\":{},\"failed\":{},\"cancelled\":{},\
+             \"truncated\":{},\"complete\":{},\"losses\":{},\"anomalies_total\":{},\
+             \"anomalies\":[{}]}}",
             json_str(&mr_api::mr_recover::dest::display_path(&r.destination)),
             files.join(","),
             r.directories,
@@ -516,7 +559,12 @@ fn extract(
             r.untrusted_bytes,
             r.beyond_valid_bytes,
             r.failed,
-            r.cancelled
+            r.cancelled,
+            r.truncated,
+            r.is_complete(),
+            r.losses,
+            r.anomalies_total,
+            dir_anomalies_json(&r.anomalies)
         );
     } else {
         println!(
@@ -545,6 +593,9 @@ fn extract(
                 (None, None) => "sin contenido".into(),
             };
             println!("  {}: {state}", f.source_path);
+            for (code, text) in file_issues(f) {
+                println!("      {code}: {text}");
+            }
             if let Some(rep) = &f.report {
                 for u in rep.untrusted.iter().take(10) {
                     println!("      {u}");
@@ -563,8 +614,18 @@ fn extract(
             r.beyond_valid_bytes,
             r.failed
         );
-        for (p, a) in r.anomalies.iter().take(50) {
+        // Primero las que implican pérdida: el recorte nunca las tapa con avisos menores.
+        let shown = r.anomalies.iter().filter(|(_, a)| a.is_loss());
+        let shown = shown.chain(r.anomalies.iter().filter(|(_, a)| !a.is_loss()));
+        for (p, a) in shown.take(MAX_TEXT_ANOMALIES) {
             eprintln!("{}", dir_anomaly_text(p, a));
+        }
+        let omitted = r.anomalies_total.saturating_sub(MAX_TEXT_ANOMALIES as u64);
+        if omitted > 0 {
+            eprintln!("  y {omitted} anomalías más (use --json para verlas)");
+        }
+        if r.truncated {
+            eprintln!("  RECORTADO por los límites de elementos o profundidad");
         }
     }
     if r.cancelled {
@@ -573,10 +634,20 @@ fn extract(
     if r.failed > 0 {
         return Err((1, format!("{} ficheros con errores", r.failed)));
     }
-    if intact < r.files.len() {
+    if !r.is_complete() {
         return Err((
             3,
-            "hay ficheros que no son íntegros (borrados o con tramos no fiables)".into(),
+            format!(
+                "extracción no íntegra: {} ficheros no íntegros (borrados, dañados o con tramos no \
+                 fiables), {} anomalías de directorio por las que pueden faltar ficheros{}",
+                r.files.len() - intact,
+                r.losses,
+                if r.truncated {
+                    ", recortada por los límites"
+                } else {
+                    ""
+                }
+            ),
         ));
     }
     Ok(())

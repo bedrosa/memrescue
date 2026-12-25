@@ -108,6 +108,7 @@ fn usage_and_open_errors() {
         vec!["exfat-info", img.as_str(), "-r"],
         vec!["exfat-ls", img.as_str(), "--to", "x"],
         vec!["exfat-ls", img.as_str(), "-o", "x"],
+        vec!["exfat-ls", img.as_str(), "--exfat-outside-source"],
         vec!["exfat-info"],
     ] {
         assert_eq!(run(&args).0, 2, "{args:?}");
@@ -125,4 +126,95 @@ fn usage_and_open_errors() {
     assert_eq!(code, 0, "{err}");
     assert!(err.contains("AVISO"), "{err}");
     assert!(out.contains("boot_checksum_ignored"), "{out}");
+}
+
+/// Extrae todo lo vivo de `bytes` en texto y en JSON: (código, salida, código, JSON).
+fn extract_both(bytes: &[u8]) -> (i32, String, i32, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let img = dir.path().join("i.img");
+    std::fs::write(&img, bytes).unwrap();
+    let img = img.to_string_lossy().into_owned();
+    let to = |n: &str| dir.path().join(n).to_string_lossy().into_owned();
+    let (c1, o1, e1) = run(&["exfat-extract", &img, "--to", &to("a")]);
+    let (c2, o2, _) = run(&["exfat-extract", &img, "--to", &to("b"), "--json"]);
+    (c1, o1 + &e1, c2, o2)
+}
+
+fn one_file() -> mr_fs_exfat::testimg::TestImage {
+    ImageBuilder::new(Geometry::default())
+        .with(Spec::file("/a.bin", &pattern_data(1, 9000)))
+        .with(Spec::dir("/d"))
+        .with(Spec::file("/d/b.bin", b"otro"))
+        .build()
+}
+
+/// `ValidDataLength` borrado por un daño: el fichero sale a ceros y nunca es íntegro.
+#[test]
+fn a_cleared_valid_length_is_not_intact() {
+    let mut img = one_file();
+    img.edit_set("/a.bin", false, |s| s[1][8..16].fill(0));
+    let (c1, text, c2, json) = extract_both(&img.bytes);
+    assert_eq!((c1, c2), (3, 3), "{text}{json}");
+    assert!(text.contains("1 íntegros"), "{text}");
+    assert!(text.contains("set_checksum"), "{text}");
+    assert!(json.contains("\"set_checksum\""), "{json}");
+}
+
+/// `AllocationPossible` a 0 por un daño: un fichero de 0 bytes nunca es íntegro.
+#[test]
+fn a_cleared_allocation_flag_is_not_intact() {
+    let mut img = one_file();
+    img.edit_set("/a.bin", false, |s| s[1][1] &= !1);
+    let (c1, text, c2, json) = extract_both(&img.bytes);
+    assert_eq!((c1, c2), (3, 3), "{text}{json}");
+    assert!(text.contains("1 íntegros"), "{text}");
+    assert!(json.contains("\"allocation_inconsistent\""), "{json}");
+}
+
+/// Un directorio vivo con daños puede ocultar ficheros: código 3 y anomalías en el JSON.
+#[test]
+fn damaged_directories_change_the_exit_code() {
+    // Conjunto vivo mal formado: /a.bin no se puede listar.
+    let mut broken = one_file();
+    broken.edit_set("/a.bin", false, |s| s[0][1] = 1);
+    // La entrada del directorio dañada lo deja vacío.
+    let mut empty = one_file();
+    empty.edit_set("/d", false, |s| s[1][1] &= !1);
+    // Cadena rota: el primer clúster del directorio está fuera del montículo.
+    let mut chain = one_file();
+    chain.edit_set("/d", true, |s| s[1][20..24].fill(0xFF));
+    for (img, code) in [
+        (broken, "broken_set"),
+        (empty, "allocation_inconsistent"),
+        (chain, "first_cluster_invalid"),
+    ] {
+        let (c1, text, c2, json) = extract_both(&img.bytes);
+        assert_eq!((c1, c2), (3, 3), "{code}: {text}{json}");
+        assert!(text.contains(code), "{text}");
+        assert!(json.contains(&format!("\"code\":\"{code}\"")), "{json}");
+        assert!(json.contains("\"anomalies_total\":"), "{json}");
+        // El listado del árbol, con el mismo criterio.
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("i.img");
+        std::fs::write(&p, &img.bytes).unwrap();
+        let (c, out, err) = run(&["exfat-ls", p.to_str().unwrap(), "-r"]);
+        assert_eq!(c, 3, "{code}: {out}{err}");
+    }
+}
+
+/// La lista de anomalías del texto se recorta a 50 y lo dice.
+#[test]
+fn the_text_list_says_how_many_anomalies_it_omits() {
+    let mut b = ImageBuilder::new(Geometry::default());
+    for i in 0..60 {
+        b = b.with(Spec::file(&format!("/f{i}"), b"x"));
+    }
+    let mut img = b.build();
+    for i in 0..60 {
+        img.edit_set(&format!("/f{i}"), false, |s| s[0][1] = 1);
+    }
+    let (c, text, _, json) = extract_both(&img.bytes);
+    assert_eq!(c, 3, "{text}");
+    assert!(text.contains("anomalías más"), "{text}");
+    assert_eq!(json.matches("\"code\":\"broken_set\"").count(), 180);
 }
