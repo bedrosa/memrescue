@@ -592,7 +592,10 @@ impl Reader {
                     pending.iter().map(|&k| (k, k + 1)).collect()
                 };
                 for (a, b) in ranges {
-                    let off = phys + (a * ss) as u64;
+                    // Una banda cerca del final del espacio de direcciones: sin copia legible.
+                    let Some(off) = phys.checked_add((a * ss) as u64) else {
+                        continue;
+                    };
                     let Ok(span) = read_span(self.dev.as_ref(), off, (b - a) * ss, self.retries)
                     else {
                         continue;

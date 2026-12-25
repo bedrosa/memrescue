@@ -53,7 +53,7 @@ pub use tree::{Mode, NodeIssue, NodeProblem, TreeRoot, WalkOutcome};
 pub use volume::{
     BtrfsAnomaly, BtrfsVolume, DirEntry, DirListing, DirProblem, EntryIssue, EntryTarget, Inode,
     InodeId, OpenOptions, Resolved, RootChoice, RootSource, Subvolume, SubvolumeList, SuperChoice,
-    SuperProbe, SuperState, VolumeInfo, WalkItem, WalkSummary,
+    SuperProbe, SuperState, VolumeInfo, WalkItem, WalkLimits, WalkSummary,
 };
 
 use thiserror::Error;

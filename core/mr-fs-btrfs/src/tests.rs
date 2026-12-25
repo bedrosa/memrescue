@@ -10,11 +10,11 @@ use mr_io::{BlockDevice, FaultyDevice, MemDevice};
 use crate::csum::CsumType;
 use crate::file::{CopyPolicy, RangeState, DEFAULT_FILL};
 use crate::items::FileType;
-use crate::node::{objectid, Key};
+use crate::node::{key_type, objectid, Key};
 use crate::testvol::{content, Body, Builder, Image, Options, Segment};
 use crate::tree::Mode;
 use crate::volume::{
-    BtrfsAnomaly, BtrfsVolume, EntryIssue, InodeId, OpenOptions, RootChoice, RootSource,
+    BtrfsAnomaly, BtrfsVolume, EntryIssue, InodeId, OpenOptions, RootChoice, RootSource, WalkLimits,
 };
 use crate::BtrfsError;
 
@@ -646,4 +646,335 @@ fn fuzzed_volumes_never_panic() {
             }
         }
     }
+}
+
+/// Volumen con un único fichero `/x.bin` y su inodo.
+fn one_file(opts: Options, segs: Vec<Segment>, nodatasum: bool) -> (Image, InodeId) {
+    let mut b = Builder::new(opts);
+    let root = b.root();
+    let m = b.file(root, "x.bin", Body::Segments(segs), nodatasum);
+    (
+        b.finish(),
+        InodeId {
+            tree: m.tree,
+            ino: m.ino,
+        },
+    )
+}
+
+/// Copia entera: bytes escritos e informe.
+fn copy_of(vol: &BtrfsVolume, id: InodeId) -> (Vec<u8>, crate::CopyReport) {
+    let l = vol.layout(id).unwrap();
+    let mut out = Vec::new();
+    let r = vol.copy(&l, CopyPolicy::default(), &mut out).unwrap();
+    (out, r)
+}
+
+fn extent_item(kind: u8, comp: u8, ram: u64, reg: [u64; 4]) -> Vec<u8> {
+    let mut b = vec![0u8; 53];
+    b[8..16].copy_from_slice(&ram.to_le_bytes());
+    b[16] = comp;
+    b[20] = kind;
+    for (i, v) in reg.iter().enumerate() {
+        b[21 + i * 8..29 + i * 8].copy_from_slice(&v.to_le_bytes());
+    }
+    b
+}
+
+#[test]
+fn data_without_its_checksum_is_not_trustworthy() {
+    let data = content(21, 40_000);
+    let make = |nodatasum| {
+        one_file(
+            Options::default(),
+            vec![Segment::Data(data.clone())],
+            nodatasum,
+        )
+    };
+    let rot = |img: &mut Image| {
+        let p = img.physical(img.data[0].1)[0];
+        smash(img, p, 5);
+    };
+    // Hoja de checksums dañada y datos alterados.
+    let (mut img, id) = make(false);
+    rot(&mut img);
+    let leaf = img.nodes_of(objectid::CSUM_TREE)[0].logical;
+    let p = img.physical(leaf)[0];
+    smash(&mut img, p, 4000);
+    for opts in [OpenOptions::default(), tolerant()] {
+        let vol = open(&img, opts).unwrap();
+        let (_, r) = copy_of(&vol, id);
+        assert_eq!(r.untrusted_bytes(), 40_000);
+    }
+    // Falta el elemento de checksums de un fichero que debe tenerlos.
+    let (mut img, id) = make(false);
+    rot(&mut img);
+    let first = img.data[0].1;
+    img.patch_item(
+        objectid::CSUM_TREE,
+        Key::new(objectid::EXTENT_CSUM, key_type::EXTENT_CSUM, first),
+        true,
+        |k, _| k[8] -= 1,
+    );
+    let vol = open(&img, OpenOptions::default()).unwrap();
+    assert_eq!(copy_of(&vol, id).1.untrusted_bytes(), 40_000);
+    // Sin árbol de checksums: ningún fichero normal es fiable; uno nodatasum sí.
+    for nodatasum in [false, true] {
+        let (mut img, id) = make(nodatasum);
+        img.patch_item(
+            objectid::ROOT_TREE,
+            Key::new(objectid::CSUM_TREE, key_type::ROOT_ITEM, 0),
+            true,
+            |k, _| k[8] += 1,
+        );
+        let vol = open(&img, OpenOptions::default()).unwrap();
+        assert!(vol
+            .info()
+            .anomalies
+            .contains(&BtrfsAnomaly::CsumTreeMissing));
+        let (out, r) = copy_of(&vol, id);
+        same(&out, &data, "los bytes se escriben");
+        assert_eq!(r.untrusted_bytes(), if nodatasum { 0 } else { 40_000 });
+    }
+    // Lo mismo con un extent comprimido.
+    let (mut img, id) = one_file(
+        Options::default(),
+        vec![Segment::Zlib(b"zeta ".repeat(4000))],
+        false,
+    );
+    let leaf = img.nodes_of(objectid::CSUM_TREE)[0].logical;
+    let p = img.physical(leaf)[0];
+    smash(&mut img, p, 4000);
+    let vol = open(&img, OpenOptions::default()).unwrap();
+    assert_eq!(copy_of(&vol, id).1.untrusted_bytes(), 20_000);
+}
+
+#[test]
+fn an_uninterpretable_extent_is_not_a_hole() {
+    for bad in [
+        extent_item(3, 0, 8192, [64 << 20, 8192, 0, 8192]),
+        extent_item(1, 0, 8192, [64 << 20, 8192, 0, 8192])[..40].to_vec(),
+        // Longitud cero: no cubre nada y dejaría un hueco falso.
+        extent_item(1, 0, 8192, [64 << 20, 8192, 0, 0]),
+        extent_item(2, 0, 8192, [64 << 20, 8192, 0, 0]),
+    ] {
+        let mut b = Builder::new(Options::default());
+        let root = b.root();
+        let m = b.file(
+            root,
+            "x.bin",
+            Body::Segments(vec![Segment::Data(content(22, 8192))]),
+            false,
+        );
+        b.raw_item(m.tree, Key::new(m.ino, key_type::EXTENT_DATA, 0), bad);
+        let vol = open(&b.finish(), OpenOptions::default()).unwrap();
+        let id = InodeId {
+            tree: m.tree,
+            ino: m.ino,
+        };
+        let l = vol.layout(id).unwrap();
+        assert!(!l.complete && !l.implicit_holes);
+        assert!(l.issues.iter().any(|i| i.code() == "bad_extent_item"));
+        let (out, r) = copy_of(&vol, id);
+        assert_eq!(r.untrusted_bytes(), 8192);
+        assert!(out.chunks(4).all(|c| c == DEFAULT_FILL));
+    }
+    // Extent en línea más corto que lo que declara: lo que falta no es un hueco.
+    let mut b = Builder::new(Options::default());
+    let root = b.root();
+    let m = b.file(root, "i.txt", Body::Inline(vec![b'a'; 100]), false);
+    let mut short = vec![0u8; 21];
+    short[8..16].copy_from_slice(&100u64.to_le_bytes());
+    short.extend_from_slice(&[b'a'; 60]);
+    b.raw_item(m.tree, Key::new(m.ino, key_type::EXTENT_DATA, 0), short);
+    let vol = open(&b.finish(), OpenOptions::default()).unwrap();
+    let id = InodeId {
+        tree: m.tree,
+        ino: m.ino,
+    };
+    assert_eq!(copy_of(&vol, id).1.untrusted_bytes(), 40);
+}
+
+#[test]
+fn zeros_from_suspect_nodes_are_suspect() {
+    let key = |id: InodeId, off| Key::new(id.ino, key_type::EXTENT_DATA, off);
+    let make = || {
+        one_file(
+            Options::default(),
+            vec![Segment::Data(content(23, 8192))],
+            false,
+        )
+    };
+    type Patch = fn(&mut [u8], &mut [u8]);
+    let patches: [(&str, Patch); 3] = [
+        ("tipo reservado", |_, d| d[20] = 2),
+        ("disk_bytenr a cero", |_, d| d[21..29].fill(0)),
+        ("clave desplazada", |k, _| {
+            k[9..17].copy_from_slice(&8192u64.to_le_bytes())
+        }),
+    ];
+    for (what, f) in patches {
+        let (mut img, id) = make();
+        img.patch_item(id.tree, key(id, 0), false, f);
+        let vol = open(&img, tolerant()).unwrap();
+        let (_, r) = copy_of(&vol, id);
+        assert_eq!(r.untrusted_bytes(), 8192, "{what}");
+        assert_eq!(r.count(RangeState::Suspect), 8192, "{what}");
+    }
+    // NODATASUM en un inodo sospechoso: no basta para dar los datos por buenos.
+    let (mut img, id) = make();
+    img.patch_item(
+        id.tree,
+        Key::new(id.ino, key_type::INODE_ITEM, 0),
+        false,
+        |_, d| d[64] = 1,
+    );
+    let vol = open(&img, tolerant()).unwrap();
+    assert_eq!(copy_of(&vol, id).1.untrusted_bytes(), 8192);
+}
+
+#[test]
+fn extents_near_the_address_limit_do_not_panic() {
+    let top = 0xFFFF_FFFF_FFFF_F000u64;
+    for (kind, item) in [
+        (
+            "normal",
+            extent_item(1, 0, 1 << 20, [top, 1 << 20, 0, 1 << 20]),
+        ),
+        (
+            "un sector",
+            extent_item(1, 0, 1 << 20, [top, 4096, 0, 1 << 20]),
+        ),
+        (
+            "zlib",
+            extent_item(1, 1, 1 << 20, [top, 1 << 20, 0, 1 << 20]),
+        ),
+        (
+            "último byte",
+            extent_item(1, 0, 1 << 20, [u64::MAX, 1, 0, 1 << 20]),
+        ),
+    ] {
+        let mut b = Builder::new(Options::default());
+        let root = b.root();
+        let m = b.file(
+            root,
+            "x.bin",
+            Body::Segments(vec![Segment::Prealloc(1 << 20)]),
+            false,
+        );
+        b.raw_item(m.tree, Key::new(m.ino, key_type::EXTENT_DATA, 0), item);
+        let vol = open(&b.finish(), OpenOptions::default()).unwrap();
+        let id = InodeId {
+            tree: m.tree,
+            ino: m.ino,
+        };
+        let (out, r) = copy_of(&vol, id);
+        assert_eq!(out.len(), 1 << 20, "{kind}");
+        assert_eq!(r.count(RangeState::Unmapped), 1 << 20, "{kind}");
+    }
+}
+
+#[test]
+fn a_stripe_near_the_address_limit_does_not_panic() {
+    let (mut img, id) = one_file(
+        Options {
+            data_dup: true,
+            ..Options::default()
+        },
+        vec![Segment::Data(content(24, 16_384))],
+        false,
+    );
+    // La primera copia falla en el segundo sector y la segunda «está» al final del espacio.
+    let first = img.data[0].1;
+    let p = img.physical(first)[0];
+    smash(&mut img, p, 4096 + 7);
+    img.patch_item(
+        objectid::CHUNK_TREE,
+        Key::new(objectid::FIRST_CHUNK_TREE, key_type::CHUNK_ITEM, 64 << 20),
+        true,
+        |_, d| d[48 + 32 + 8..48 + 32 + 16].copy_from_slice(&(u64::MAX - 100).to_le_bytes()),
+    );
+    let vol = open(&img, OpenOptions::default()).unwrap();
+    let (_, r) = copy_of(&vol, id);
+    assert_eq!(r.count(RangeState::ChecksumMismatch), 4096);
+    assert_eq!(r.count(RangeState::Verified), 12_288);
+}
+
+/// Cadena de `n` directorios anidados con nombres de 255 bytes.
+fn deep_chain(n: usize) -> Image {
+    let mut b = Builder::new(Options::default());
+    let mut d = b.root();
+    for _ in 0..n {
+        d = b.mkdir(d, &"d".repeat(255));
+    }
+    b.file(d, "fondo.txt", Body::Inline(b"x".to_vec()), false);
+    b.finish()
+}
+
+#[test]
+fn deep_directory_chains_have_bounded_paths() {
+    let vol = open(&deep_chain(200), OpenOptions::default()).unwrap();
+    let mut longest = 0;
+    let s = vol
+        .walk(vol.top().unwrap(), "", &mut |it| {
+            longest = longest.max(it.path.len());
+            true
+        })
+        .unwrap()
+        .unwrap();
+    assert!(longest <= (32 << 10) + 1024, "ruta de {longest} bytes");
+    assert_eq!(s.too_deep, 1);
+    assert!(!s.is_reliable() && !s.messages().is_empty());
+    // Límites del recorrido completo: entradas y suma de las rutas.
+    for limits in [
+        WalkLimits {
+            entries: 10,
+            ..WalkLimits::default()
+        },
+        WalkLimits {
+            total_path_bytes: 10 * 11 / 2 * 256,
+            ..WalkLimits::default()
+        },
+    ] {
+        let mut n = 0;
+        let s = vol
+            .walk_limited(vol.top().unwrap(), "", limits, &mut |_| {
+                n += 1;
+                true
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!((n, s.entries, s.limited), (10, 10, true));
+        assert!(!s.is_reliable());
+    }
+}
+
+#[test]
+fn an_incomplete_root_tree_is_an_anomaly() {
+    // Bastantes subvolúmenes para que el árbol de raíces tenga varias hojas.
+    let mut b = Builder::new(Options::default());
+    let root = b.root();
+    for i in 0..30 {
+        b.subvolume(root, &format!("s{i}"));
+    }
+    let mut img = b.finish();
+    let has = |img: &Image| {
+        open(img, OpenOptions::default())
+            .unwrap()
+            .info()
+            .anomalies
+            .iter()
+            .any(|a| a.code() == "root_tree_incomplete")
+    };
+    assert!(!has(&img));
+    let last = img
+        .nodes_of(objectid::ROOT_TREE)
+        .iter()
+        .filter(|n| n.level == 0)
+        .map(|n| n.logical)
+        .max()
+        .unwrap();
+    let p = img.physical(last)[0];
+    smash(&mut img, p, 4000);
+    assert!(has(&img));
 }

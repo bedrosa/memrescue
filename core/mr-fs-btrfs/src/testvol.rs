@@ -105,6 +105,8 @@ pub struct Image {
     pub data: Vec<(Made, u64, u64)>,
     meta_stripes: Vec<u64>,
     data_stripes: Vec<u64>,
+    nodesize: usize,
+    csum: CsumType,
 }
 
 const SYS_LOGICAL: u64 = 1 << 20;
@@ -134,6 +136,47 @@ impl Image {
         } else {
             Vec::new()
         }
+    }
+
+    /// Modifica los datos de un elemento de la última generación de `tree` (pruebas de daños).
+    /// `f` recibe los 17 bytes de la clave y los datos. Con `resign` se recalcula el checksum del
+    /// nodo; sin él la hoja queda con el checksum erróneo.
+    pub fn patch_item(
+        &mut self,
+        tree: u64,
+        key: Key,
+        resign: bool,
+        f: impl Fn(&mut [u8], &mut [u8]),
+    ) {
+        let ns = self.nodesize;
+        let leaves: Vec<u64> = self
+            .nodes_of(tree)
+            .iter()
+            .filter(|n| n.level == 0)
+            .flat_map(|n| self.physical(n.logical))
+            .collect();
+        let mut found = false;
+        for p in leaves {
+            let node = &mut self.bytes[p as usize..p as usize + ns];
+            let le32 = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize;
+            let count = le32(&node[96..]);
+            for s in 0..count {
+                let at = 101 + s * 25;
+                if Key::parse(&node[at..]) != key {
+                    continue;
+                }
+                let off = 101 + le32(&node[at + 17..]);
+                let len = le32(&node[at + 21..]);
+                let (head, data) = node.split_at_mut(off);
+                f(&mut head[at..at + 17], &mut data[..len]);
+                found = true;
+            }
+            if resign {
+                let c = csum::compute(self.csum, &node[32..]).expect("checksum soportado");
+                node[..32].copy_from_slice(&c);
+            }
+        }
+        assert!(found, "elemento {key:?} no encontrado");
     }
 
     /// Nodos de la última generación de un árbol.
@@ -286,6 +329,7 @@ impl Builder {
         };
         let mut trees = BTreeMap::new();
         trees.insert(oid::FS_TREE, Tree::new(oid::FS_TREE, 1));
+        let (nodesize, csum) = (opts.nodesize as usize, opts.csum);
         Builder {
             opts,
             trees,
@@ -303,6 +347,8 @@ impl Builder {
                 data: Vec::new(),
                 meta_stripes,
                 data_stripes,
+                nodesize,
+                csum,
             },
             backups: Vec::new(),
         }

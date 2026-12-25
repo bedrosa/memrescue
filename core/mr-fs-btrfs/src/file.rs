@@ -3,7 +3,12 @@
 //!
 //! Estados (`RangeState`): solo `verified` (coincide con su checksum o está dentro de un nodo
 //! comprobado), `data` (leído sin checksum que comprobar) y `sparse` (hueco o reservado: ceros)
-//! son fiables. `suspect` (extent de un nodo aceptado en modo tolerante), `possibly_overwritten`
+//! son fiables. `data` y `sparse` exigen además metadatos comprobados: un fichero sin `NODATASUM`
+//! cuyo checksum no se encuentra (nodo dañado, elemento ausente, sin árbol de checksums) es
+//! `unverified`, y los ceros que salen de un nodo sospechoso son `suspect`.
+//!
+//! `suspect` (extent o hueco de un nodo aceptado en modo tolerante), `unverified`,
+//! `possibly_overwritten`
 //! (vista de una generación anterior sin checksum que lo confirme) y `checksum_mismatch` tienen
 //! bytes del disco que no se garantizan; `unreadable`, `unmapped`, `outside_source`, `damaged` y
 //! `unsupported` no tienen datos y se rellenan con el patrón.
@@ -35,6 +40,8 @@ pub enum RangeState {
     Data,
     Sparse,
     Suspect,
+    /// Leído, pero falta el checksum que debería tener.
+    Unverified,
     PossiblyOverwritten,
     ChecksumMismatch,
     Unreadable,
@@ -45,11 +52,12 @@ pub enum RangeState {
 }
 
 impl RangeState {
-    pub const ALL: [RangeState; 11] = [
+    pub const ALL: [RangeState; 12] = [
         RangeState::Verified,
         RangeState::Data,
         RangeState::Sparse,
         RangeState::Suspect,
+        RangeState::Unverified,
         RangeState::PossiblyOverwritten,
         RangeState::ChecksumMismatch,
         RangeState::Unreadable,
@@ -84,6 +92,7 @@ impl RangeState {
             RangeState::Data => "data",
             RangeState::Sparse => "sparse",
             RangeState::Suspect => "suspect",
+            RangeState::Unverified => "unverified",
             RangeState::PossiblyOverwritten => "possibly_overwritten",
             RangeState::ChecksumMismatch => "checksum_mismatch",
             RangeState::Unreadable => "unreadable",
@@ -100,6 +109,7 @@ impl RangeState {
             RangeState::Data => "datos sin checksum",
             RangeState::Sparse => "hueco",
             RangeState::Suspect => "METADATOS SOSPECHOSOS",
+            RangeState::Unverified => "NO VERIFICADO (falta su checksum)",
             RangeState::PossiblyOverwritten => "POSIBLEMENTE SOBRESCRITO",
             RangeState::ChecksumMismatch => "CHECKSUM ERRÓNEO",
             RangeState::Unreadable => "ILEGIBLE",
@@ -137,7 +147,7 @@ pub enum LayoutIssue {
     TooManyExtents,
     /// Los extents no se pudieron leer enteros: lo no cubierto queda sin mapa.
     Incomplete,
-    /// Algún extent sale de un nodo sospechoso.
+    /// Algún nodo recorrido (inodo o extents) es sospechoso.
     Suspect,
 }
 
@@ -176,12 +186,14 @@ pub struct FileLayout {
     pub size: u64,
     pub kind: FileType,
     pub nodatasum: bool,
+    /// Fiabilidad del nodo del inodo (tamaño, `nodatasum`).
+    pub inode_trust: Trust,
     pub extents: Vec<Extent>,
     pub issues: Vec<LayoutIssue>,
     /// Los tramos sin extent se leen como huecos (ceros), como hace Linux, solo si la lista de
     /// extents está completa; si no, quedan sin mapa.
     pub implicit_holes: bool,
-    /// Lista completa (sin nodos dañados en el rango del inodo).
+    /// Lista completa (sin nodos dañados ni elementos no interpretables en el rango del inodo).
     pub complete: bool,
     /// Vista de una generación anterior.
     pub older_generation: bool,
@@ -267,10 +279,16 @@ impl Builder {
         self.mark(at, b.len() as u64, state, None);
     }
 
-    fn zeros(&mut self, n: u64) {
+    /// Ceros de un hueco o reservado: solo son fiables si lo son los metadatos que lo dicen.
+    fn zeros(&mut self, n: u64, suspect: bool) {
         let at = self.pos();
         self.data.resize(self.data.len() + n as usize, 0);
-        self.mark(at, n, RangeState::Sparse, None);
+        let state = if suspect {
+            RangeState::Suspect
+        } else {
+            RangeState::Sparse
+        };
+        self.mark(at, n, state, None);
     }
 
     fn pattern(&mut self, n: u64, state: RangeState, lba: Option<u64>) {
@@ -299,6 +317,8 @@ impl BtrfsVolume {
         let mut extents: Vec<Extent> = Vec::new();
         let mut issues = Vec::new();
         let mut too_many = false;
+        let mut bad_item = false;
+        let sector = u64::from(self.r.sectorsize);
         let o = self.r.walk(
             &t,
             Key::new(id.ino, key_type::EXTENT_DATA, 0),
@@ -308,34 +328,38 @@ impl BtrfsVolume {
                     too_many = true;
                     return false;
                 }
-                match FileExtent::parse(d) {
-                    Ok(item) => {
-                        let len = match &item.body {
-                            ExtentBody::Inline(raw) => {
-                                if item.compression == Compression::None {
-                                    raw.len() as u64
-                                } else {
-                                    item.ram_bytes
-                                }
-                            }
-                            ExtentBody::Regular { num_bytes, .. }
-                            | ExtentBody::Prealloc { num_bytes, .. } => *num_bytes,
-                        };
-                        extents.push(Extent {
+                let parsed = FileExtent::parse(d).ok().and_then(|item| {
+                    let len = match &item.body {
+                        // Lo declarado que falte en el elemento es un daño, no un hueco (un
+                        // extent en línea no pasa de un sector).
+                        ExtentBody::Inline(raw) if item.compression == Compression::None => {
+                            (raw.len() as u64).max(item.ram_bytes.min(sector))
+                        }
+                        ExtentBody::Inline(_) => item.ram_bytes,
+                        ExtentBody::Regular { num_bytes, .. }
+                        | ExtentBody::Prealloc { num_bytes, .. } => *num_bytes,
+                    };
+                    (len > 0 && k.offset.checked_add(len).is_some()).then_some((item, len))
+                });
+                match parsed {
+                    Some((item, len)) => extents.push(Extent {
+                        file_offset: k.offset,
+                        len,
+                        item,
+                        trust,
+                    }),
+                    None => {
+                        bad_item = true;
+                        issues.push(LayoutIssue::BadExtentItem {
                             file_offset: k.offset,
-                            len,
-                            item,
-                            trust,
                         });
                     }
-                    Err(_) => issues.push(LayoutIssue::BadExtentItem {
-                        file_offset: k.offset,
-                    }),
                 }
                 true
             },
         );
-        let complete = o.complete && !too_many;
+        // Un elemento no interpretable deja un tramo desconocido: no puede leerse como hueco.
+        let complete = o.complete && !too_many && !bad_item;
         outcome.merge(o);
         if too_many {
             issues.push(LayoutIssue::TooManyExtents);
@@ -343,7 +367,7 @@ impl BtrfsVolume {
         if !complete {
             issues.push(LayoutIssue::Incomplete);
         }
-        if extents.iter().any(|e| e.trust == Trust::Suspect) || inode.trust == Trust::Suspect {
+        if outcome.suspect || inode.trust == Trust::Suspect {
             issues.push(LayoutIssue::Suspect);
         }
         // Solapes: el posterior se recorta por delante.
@@ -378,13 +402,9 @@ impl BtrfsVolume {
             size: inode.item.size,
             kind: inode.item.file_type(),
             nodatasum: inode.item.flags & inode_flags::NODATASUM != 0,
+            inode_trust: inode.trust,
             extents: clean,
-            issues: {
-                if inode.trust == Trust::Suspect && !issues.contains(&LayoutIssue::Suspect) {
-                    issues.push(LayoutIssue::Suspect);
-                }
-                issues
-            },
+            issues,
             implicit_holes: complete,
             complete,
             older_generation: self.info().is_older_generation(),
@@ -446,7 +466,16 @@ impl BtrfsVolume {
     ) -> (Vec<u8>, Vec<(u64, u64, SectorStatus)>) {
         let ss = u64::from(self.r.sectorsize);
         let a = logical - logical % ss;
-        let e = (logical + len).div_ceil(ss) * ss;
+        let Some(e) = logical
+            .checked_add(len)
+            .and_then(|end| end.checked_next_multiple_of(ss))
+        else {
+            // Se sale del espacio de direcciones: ningún chunk puede cubrirlo.
+            return (
+                vec![0; len as usize],
+                vec![(0, len, SectorStatus::Unmapped)],
+            );
+        };
         let n = ((e - a) / ss) as usize;
         let csums = if use_csums {
             self.data_csums(a, n)
@@ -480,6 +509,10 @@ impl BtrfsVolume {
         let st = match s {
             SectorStatus::Verified => RangeState::Verified,
             SectorStatus::NoCsum if l.older_generation => RangeState::PossiblyOverwritten,
+            // Solo un fichero NODATASUM puede no tener checksum; en los demás falta (nodo de
+            // checksums dañado o sospechoso, elemento ausente, árbol no legible).
+            SectorStatus::NoCsum if !l.nodatasum => RangeState::Unverified,
+            SectorStatus::NoCsum if l.inode_trust == Trust::Suspect => RangeState::Suspect,
             SectorStatus::NoCsum => RangeState::Data,
             SectorStatus::Mismatch => RangeState::ChecksumMismatch,
             SectorStatus::Unreadable(lba) => return (RangeState::Unreadable, Some(lba)),
@@ -581,7 +614,7 @@ impl BtrfsVolume {
                 let next = l.extents.get(i).map_or(end, |e| e.file_offset).min(end);
                 let n = next - pos;
                 if l.implicit_holes {
-                    b.zeros(n);
+                    b.zeros(n, l.outcome.suspect);
                 } else {
                     b.pattern(n, RangeState::Unmapped, None);
                 }
@@ -594,8 +627,9 @@ impl BtrfsVolume {
                 || e.item.encryption != 0
                 || e.item.other_encoding != 0;
             match &e.item.body {
-                ExtentBody::Prealloc { .. } => b.zeros(n),
-                ExtentBody::Regular { disk_bytenr: 0, .. } => b.zeros(n),
+                ExtentBody::Prealloc { .. } | ExtentBody::Regular { disk_bytenr: 0, .. } => {
+                    b.zeros(n, e.trust == Trust::Suspect)
+                }
                 ExtentBody::Inline(raw) if !compressed => {
                     let st = if e.trust == Trust::Verified {
                         RangeState::Verified
@@ -705,7 +739,7 @@ impl BtrfsVolume {
         let l = self.layout(id)?;
         let n = (l.size as usize).min(4096);
         let c = self.read(&l, 0, n, DEFAULT_FILL)?;
-        let ok = c.all_trustworthy();
+        let ok = c.all_trustworthy() && l.issues.is_empty() && l.size <= 4096;
         Ok((c.data, ok))
     }
 }
@@ -715,7 +749,7 @@ impl BtrfsVolume {
 pub struct CopyReport {
     pub bytes: u64,
     /// Bytes por estado (en el orden de [`RangeState::ALL`]).
-    pub by_state: [u64; 11],
+    pub by_state: [u64; RangeState::ALL.len()],
     /// Tramos no fiables (como mucho [`MAX_REPORTED_RANGES`]).
     pub untrusted: Vec<FileRange>,
     pub untrusted_truncated: bool,

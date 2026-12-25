@@ -380,11 +380,19 @@ pub enum EntryIssue {
     SubvolumeUnreadable,
     /// El nombre contiene `/` o NUL.
     InvalidName,
-    /// Entrada leída de un nodo sospechoso (modo tolerante).
+    /// Entrada o inodo leídos de un nodo sospechoso (modo tolerante).
     Suspect,
 }
 
 impl EntryIssue {
+    /// `true` si el contenido de la entrada falta o no es el que dice (no es un simple aviso).
+    pub fn is_loss(self) -> bool {
+        matches!(
+            self,
+            EntryIssue::InodeMissing | EntryIssue::TypeMismatch | EntryIssue::SubvolumeUnreadable
+        )
+    }
+
     pub fn code(self) -> &'static str {
         match self {
             EntryIssue::InodeMissing => "inode_missing",
@@ -454,10 +462,49 @@ pub struct DirListing {
     pub truncated: bool,
 }
 
+impl DirListing {
+    /// Problemas del listado, o `None` si no hay ninguno.
+    pub fn problem(&self, path: &str) -> Option<DirProblem> {
+        let p = DirProblem {
+            path: path.to_string(),
+            issues: self.outcome.issues.clone(),
+            complete: self.outcome.complete,
+            suspect: self.outcome.suspect,
+            malformed_items: self.malformed_items,
+            truncated: self.truncated,
+        };
+        (!p.issues.is_empty() || !p.is_reliable()).then_some(p)
+    }
+}
+
 /// Máximo de entradas de un listado.
 pub const MAX_DIR_ENTRIES: usize = 1 << 21;
 /// Profundidad máxima de rutas y de recorridos.
 pub const MAX_DEPTH: usize = 4096;
+/// Bytes máximos de una ruta: en un directorio con una ruta más larga no se entra.
+pub const MAX_PATH_BYTES: usize = 32 << 10;
+/// Bytes de rutas de subvolúmenes que se reconstruyen en un listado.
+const MAX_SUBVOL_PATH_BYTES: usize = 64 << 20;
+/// Máximo de directorios con problemas que guarda un recorrido.
+pub const MAX_WALK_PROBLEMS: usize = 10_000;
+
+/// Límites de un recorrido: acotan la memoria de quien guarda las rutas visitadas aunque el
+/// volumen tenga cadenas de directorios muy profundas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WalkLimits {
+    pub entries: u64,
+    /// Suma de los bytes de las rutas de todas las entradas visitadas.
+    pub total_path_bytes: u64,
+}
+
+impl Default for WalkLimits {
+    fn default() -> Self {
+        WalkLimits {
+            entries: 1 << 22,
+            total_path_bytes: 512 << 20,
+        }
+    }
+}
 
 /// Subvolumen o instantánea.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -486,6 +533,15 @@ pub struct SubvolumeList {
     /// Subvolumen por defecto (entrada `default` del directorio del árbol de raíces).
     pub default: Option<u64>,
     pub outcome: WalkOutcome,
+    /// Elementos ROOT_ITEM o ROOT_BACKREF no interpretables.
+    pub malformed_items: u32,
+}
+
+impl SubvolumeList {
+    /// `true` si no puede faltar ningún subvolumen.
+    pub fn is_complete(&self) -> bool {
+        self.outcome.complete && self.malformed_items == 0
+    }
 }
 
 /// Resultado de resolver una ruta.
@@ -513,8 +569,41 @@ pub struct DirProblem {
     pub path: String,
     pub issues: Vec<NodeIssue>,
     pub complete: bool,
+    /// Alguna entrada (o su ausencia) sale de un nodo sospechoso.
+    pub suspect: bool,
     pub malformed_items: u32,
     pub truncated: bool,
+}
+
+impl DirProblem {
+    /// `false` si pueden faltar entradas o no se garantizan las que hay (los daños compensados
+    /// por otra copia no cuentan).
+    pub fn is_reliable(&self) -> bool {
+        self.complete && !self.suspect && self.malformed_items == 0 && !self.truncated
+    }
+
+    /// Descripción de cada problema.
+    pub fn messages(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.issues.iter().map(|i| i.to_string()).collect();
+        if !self.complete {
+            v.push("listado incompleto (nodos no utilizables)".into());
+        }
+        if self.suspect {
+            v.push("entradas de nodos sospechosos: pueden faltar o no ser correctas".into());
+        }
+        if self.malformed_items > 0 {
+            v.push(format!(
+                "{} elementos no interpretables: faltan entradas",
+                self.malformed_items
+            ));
+        }
+        if self.truncated {
+            v.push(format!(
+                "más de {MAX_DIR_ENTRIES} entradas: el resto no se lista"
+            ));
+        }
+        v
+    }
 }
 
 /// Resumen de un recorrido.
@@ -523,8 +612,60 @@ pub struct WalkSummary {
     pub directories: u64,
     pub entries: u64,
     pub problems: Vec<DirProblem>,
+    /// Directorios con problemas que no caben en `problems` ([`MAX_WALK_PROBLEMS`]).
+    pub problems_omitted: u64,
     /// Directorios a los que se volvía (ciclos) y no se siguieron.
     pub cycles: u64,
+    /// Directorios en los que no se entró por [`MAX_DEPTH`] o [`MAX_PATH_BYTES`].
+    pub too_deep: u64,
+    /// El recorrido se detuvo por [`WalkLimits`]: faltan entradas.
+    pub limited: bool,
+}
+
+impl WalkSummary {
+    /// `true` si se vio todo el subárbol a partir de metadatos comprobados.
+    pub fn is_reliable(&self) -> bool {
+        self.problems.iter().all(DirProblem::is_reliable)
+            && self.problems_omitted == 0
+            && self.cycles == 0
+            && self.too_deep == 0
+            && !self.limited
+    }
+
+    /// Problemas del recorrido en conjunto (los de cada directorio están en `problems`).
+    pub fn messages(&self) -> Vec<String> {
+        let mut v = Vec::new();
+        if self.cycles > 0 {
+            v.push(format!("{} directorios repetidos no seguidos", self.cycles));
+        }
+        if self.too_deep > 0 {
+            v.push(format!(
+                "{} directorios demasiado profundos no recorridos (máximo {MAX_DEPTH} niveles y rutas de {MAX_PATH_BYTES} bytes)",
+                self.too_deep
+            ));
+        }
+        if self.limited {
+            v.push(format!(
+                "límite del recorrido alcanzado tras {} entradas: el resto no se incluye",
+                self.entries
+            ));
+        }
+        if self.problems_omitted > 0 {
+            v.push(format!(
+                "{} directorios más con problemas",
+                self.problems_omitted
+            ));
+        }
+        v
+    }
+
+    fn add_problem(&mut self, p: DirProblem) {
+        if self.problems.len() < MAX_WALK_PROBLEMS {
+            self.problems.push(p);
+        } else {
+            self.problems_omitted += 1;
+        }
+    }
 }
 
 /// Volumen Btrfs abierto (solo lectura).
@@ -883,6 +1024,14 @@ impl BtrfsVolume {
             }
             _ => vol.info.anomalies.push(BtrfsAnomaly::CsumTreeMissing),
         }
+        let o = vol
+            .r
+            .walk(&vol.root_tree, Key::MIN, Key::MAX, &mut |_, _, _| true);
+        if !o.complete || o.suspect {
+            vol.info.anomalies.push(BtrfsAnomaly::RootTreeIncomplete {
+                issues: o.issues.len(),
+            });
+        }
         Ok(vol)
     }
 
@@ -997,6 +1146,7 @@ impl BtrfsVolume {
                 for it in items {
                     by_item.push((it, trust));
                 }
+                truncated |= by_item.len() >= MAX_DIR_ENTRIES;
                 by_item.len() < MAX_DIR_ENTRIES
             },
         );
@@ -1018,8 +1168,12 @@ impl BtrfsVolume {
             entries.push(self.entry(dir, it, index, issues));
         }
         for (it, trust) in by_item {
-            if index_names.contains(&it.name) || entries.len() >= MAX_DIR_ENTRIES {
+            if index_names.contains(&it.name) {
                 continue;
+            }
+            if entries.len() >= MAX_DIR_ENTRIES {
+                truncated = true;
+                break;
             }
             let mut issues = vec![EntryIssue::OnlyInDirItem];
             if trust == Trust::Suspect {
@@ -1052,14 +1206,19 @@ impl BtrfsVolume {
             let sub = it.location.objectid;
             kind = FileType::Directory;
             // El enlace solo vale si el árbol de raíces tiene la referencia (padre, nombre).
-            let (r, _) = self
+            let (r, o) = self
                 .r
                 .get(&self.root_tree, Key::new(dir.tree, key_type::ROOT_REF, sub));
             let linked = r
                 .and_then(|(d, _)| RootRef::parse(&d))
                 .is_some_and(|rr| rr.dirid == dir.ino && rr.name == it.name);
             if !linked {
-                issues.push(EntryIssue::SubvolumeNotLinked);
+                // Si el árbol de raíces no se pudo leer ahí, no se sabe si el enlace existe.
+                issues.push(if o.complete {
+                    EntryIssue::SubvolumeNotLinked
+                } else {
+                    EntryIssue::SubvolumeUnreadable
+                });
                 (
                     EntryTarget::Subvolume {
                         id: sub,
@@ -1109,6 +1268,11 @@ impl BtrfsVolume {
             }
             (EntryTarget::Inode(id), ino)
         };
+        if inode.as_ref().is_some_and(|i| i.trust == Trust::Suspect)
+            && !issues.contains(&EntryIssue::Suspect)
+        {
+            issues.push(EntryIssue::Suspect);
+        }
         DirEntry {
             name: it.name,
             kind,
@@ -1173,11 +1337,23 @@ impl BtrfsVolume {
 
     /// Recorre el subárbol de `start` en preorden (cada directorio antes que su contenido),
     /// entrando en los subvolúmenes enlazados. `base` es la ruta del inicio. El visitante
-    /// devuelve `false` para cancelar (resultado `None`).
+    /// devuelve `false` para cancelar (resultado `None`). Usa los [`WalkLimits`] por defecto.
     pub fn walk(
         &self,
         start: InodeId,
         base: &str,
+        visit: &mut dyn FnMut(&WalkItem) -> bool,
+    ) -> Result<Option<WalkSummary>, BtrfsError> {
+        self.walk_limited(start, base, WalkLimits::default(), visit)
+    }
+
+    /// Como [`BtrfsVolume::walk`], con límites propios. Al alcanzarlos el recorrido termina con
+    /// `limited`.
+    pub fn walk_limited(
+        &self,
+        start: InodeId,
+        base: &str,
+        limits: WalkLimits,
         visit: &mut dyn FnMut(&WalkItem) -> bool,
     ) -> Result<Option<WalkSummary>, BtrfsError> {
         let mut summary = WalkSummary::default();
@@ -1187,42 +1363,35 @@ impl BtrfsVolume {
         // Pila: (directorio, ruta, índice de visita del directorio, profundidad).
         let mut stack: Vec<(InodeId, String, Option<usize>, usize)> = vec![(start, base, None, 0)];
         let mut counter = 0usize;
+        let mut path_bytes = 0u64;
         while let Some((dir, path, parent_index, depth)) = stack.pop() {
             summary.directories += 1;
+            let shown = if path.is_empty() { "/" } else { path.as_str() };
             let l = match self.list_dir(dir) {
                 Ok(l) => l,
-                Err(e) => {
-                    summary.problems.push(DirProblem {
-                        path: path.clone(),
+                Err(_) => {
+                    summary.add_problem(DirProblem {
+                        path: shown.into(),
                         issues: Vec::new(),
                         complete: false,
+                        suspect: false,
                         malformed_items: 0,
                         truncated: false,
                     });
-                    let _ = e;
                     continue;
                 }
             };
-            if !l.outcome.complete
-                || !l.outcome.issues.is_empty()
-                || l.malformed_items > 0
-                || l.truncated
-            {
-                summary.problems.push(DirProblem {
-                    path: if path.is_empty() {
-                        "/".into()
-                    } else {
-                        path.clone()
-                    },
-                    issues: l.outcome.issues.clone(),
-                    complete: l.outcome.complete,
-                    malformed_items: l.malformed_items,
-                    truncated: l.truncated,
-                });
+            if let Some(p) = l.problem(shown) {
+                summary.add_problem(p);
             }
             let mut subdirs = Vec::new();
             for e in l.entries {
                 let p = format!("{path}/{}", e.display_name());
+                path_bytes = path_bytes.saturating_add(p.len() as u64);
+                if summary.entries >= limits.entries || path_bytes > limits.total_path_bytes {
+                    summary.limited = true;
+                    return Ok(Some(summary));
+                }
                 let item = WalkItem {
                     path: p.clone(),
                     entry: e,
@@ -1236,7 +1405,9 @@ impl BtrfsVolume {
                 }
                 if item.entry.is_dir() {
                     if let Some(id) = item.entry.id() {
-                        if depth + 1 >= MAX_DEPTH || !seen.insert(id) {
+                        if depth + 1 >= MAX_DEPTH || p.len() > MAX_PATH_BYTES {
+                            summary.too_deep += 1;
+                        } else if !seen.insert(id) {
                             summary.cycles += 1;
                         } else {
                             subdirs.push((id, p, Some(item.index), depth + 1));
@@ -1255,6 +1426,7 @@ impl BtrfsVolume {
         let t = self.fs_tree(id.tree)?;
         let (ri, _) = self.root_item(id.tree)?;
         let mut parts: Vec<Vec<u8>> = Vec::new();
+        let mut bytes = 0usize;
         let mut cur = id.ino;
         let mut seen = HashSet::new();
         while cur != ri.root_dirid {
@@ -1282,6 +1454,10 @@ impl BtrfsVolume {
                 },
             );
             let (parent, name) = found?;
+            bytes += name.len() + 1;
+            if bytes > MAX_PATH_BYTES {
+                return None;
+            }
             parts.push(name);
             cur = parent;
         }
@@ -1297,6 +1473,7 @@ impl BtrfsVolume {
     pub fn subvolumes(&self) -> SubvolumeList {
         let mut items: HashMap<u64, (RootItem, Trust)> = HashMap::new();
         let mut backrefs: HashMap<u64, (u64, RootRef)> = HashMap::new();
+        let mut malformed = 0u32;
         let mut outcome = self.r.walk(
             &self.root_tree,
             Key::new(objectid::FS_TREE, 0, 0),
@@ -1310,11 +1487,15 @@ impl BtrfsVolume {
                     key_type::ROOT_ITEM => {
                         if let Some(ri) = RootItem::parse(d) {
                             items.insert(id, (ri, t));
+                        } else {
+                            malformed = malformed.saturating_add(1);
                         }
                     }
                     key_type::ROOT_BACKREF => {
                         if let Some(rr) = RootRef::parse(d) {
                             backrefs.entry(id).or_insert((k.offset, rr));
+                        } else {
+                            malformed = malformed.saturating_add(1);
                         }
                     }
                     _ => {}
@@ -1346,8 +1527,13 @@ impl BtrfsVolume {
         ids.sort_unstable();
         let mut paths: HashMap<u64, Option<String>> = HashMap::new();
         let mut out = Vec::new();
+        let mut path_bytes = 0usize;
         for &id in &ids {
-            let path = self.subvol_path(id, &backrefs, &mut paths, 0);
+            // Con demasiadas rutas largas, las siguientes quedan sin reconstruir (`None`).
+            let path = (path_bytes <= MAX_SUBVOL_PATH_BYTES)
+                .then(|| self.subvol_path(id, &backrefs, &mut paths, 0))
+                .flatten();
+            path_bytes += path.as_ref().map_or(0, String::len);
             let (ri, trust) = items[&id].clone();
             let br = backrefs.get(&id);
             out.push(Subvolume {
@@ -1369,6 +1555,7 @@ impl BtrfsVolume {
             subvolumes: out,
             default,
             outcome,
+            malformed_items: malformed,
         }
     }
 
@@ -1397,7 +1584,8 @@ impl BtrfsVolume {
                 ino: rr.dirid,
             })?;
             let base = pp.trim_end_matches('/');
-            Some(format!("{base}{dir}/{}", String::from_utf8_lossy(&rr.name)))
+            let path = format!("{base}{dir}/{}", String::from_utf8_lossy(&rr.name));
+            (path.len() <= MAX_PATH_BYTES).then_some(path)
         })();
         memo.insert(id, r.clone());
         r
