@@ -37,6 +37,8 @@ pub mod volume;
 pub mod testiso;
 
 #[cfg(test)]
+mod damage_tests;
+#[cfg(test)]
 mod volume_tests;
 
 pub use descriptor::{DescriptorType, ValidationMode, VdError, VdNote, VolumeDescriptor};
@@ -82,6 +84,9 @@ pub enum IsoError {
     InvalidPath { path: String, reason: String },
     #[error("{path}: un componente intermedio no es un directorio")]
     NotADirectory { path: String },
+    /// Un componente intermedio es un directorio que no se puede leer desde este origen.
+    #[error("{path}: el directorio «{component}» no es legible (reubicación rota o grabado en otro volumen del conjunto)")]
+    DirectoryUnavailable { path: String, component: String },
     #[error("lectura de {len} bytes (máximo {max} por petición)")]
     ReadTooLarge { len: usize, max: usize },
     /// Incoherencia interna (nunca debería ocurrir con datos del origen).
@@ -100,6 +105,7 @@ impl IsoError {
             IsoError::NotFound { .. } => "not_found",
             IsoError::InvalidPath { .. } => "invalid_path",
             IsoError::NotADirectory { .. } => "not_a_directory",
+            IsoError::DirectoryUnavailable { .. } => "directory_unavailable",
             IsoError::ReadTooLarge { .. } => "read_too_large",
             IsoError::Internal(_) => "internal",
         }

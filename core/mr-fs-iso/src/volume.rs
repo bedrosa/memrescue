@@ -32,7 +32,7 @@ use crate::dir::{flags, parse_record, RawRecord, RecordError};
 use crate::eltorito::{parse_catalog, BootCatalog, CatalogIssue, MAX_CATALOG_BLOCKS};
 use crate::file::{
     copy_layout, layout_of, read_layout, Chunk, CopyError, CopyPolicy, CopyReport, Extent,
-    FileLayout,
+    FileLayout, LayoutIssue,
 };
 use crate::names::{iso_name, joliet_name, text16, text8, ucs2_units};
 use crate::pathtable::{parse_path_table, PathTableEntry, PathTableIssue, MAX_PATH_TABLE};
@@ -55,6 +55,20 @@ pub const MAX_SESSIONS: usize = 99;
 pub const MAX_EXTENTS_PER_FILE: usize = 4096;
 /// Elementos que se guardan de cada lista del contraste de la tabla de rutas.
 pub const MAX_REPORTED: usize = 1000;
+/// Bytes de áreas de continuación SUSP que se leen por directorio: muchos registros pueden
+/// compartir un área. Un directorio de 16 MiB con nombres largos legítimos no llega.
+pub const MAX_LISTING_CONTINUATION_BYTES: usize = 64 << 20;
+/// Problemas que se guardan por directorio, sin contar los de sus sectores.
+pub const MAX_LISTING_ISSUES: usize = 10_000;
+/// Problemas que se guardan por recorrido; después solo los de sectores no leídos.
+pub const MAX_WALK_ISSUES: usize = 200_000;
+/// Bytes de rutas que se entregan en un recorrido (nombres largos a mucha profundidad).
+pub const MAX_WALK_PATH_BYTES: usize = 512 << 20;
+/// Bytes de directorios y de sus áreas de continuación que se leen en un recorrido (los
+/// directorios de una imagen hostil se pueden solapar).
+pub const MAX_WALK_DIR_BYTES: u64 = 2 << 30;
+/// Sectores tras el terminador en los que se busca la secuencia de ECMA-167.
+pub const MAX_UDF_SECTORS: u64 = 16;
 
 /// Espacio de nombres del árbol que se presenta.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
@@ -198,6 +212,9 @@ pub struct Session {
     pub created: TimeField,
     /// Es la que describe la secuencia del sector 16.
     pub at_sector_16: bool,
+    /// Si `volume_space_size` es relativo a `start` (libisoburn) o absoluto; `None` = no hay
+    /// indicios para decidirlo (se toma el límite más amplio, `start` más el tamaño).
+    pub size_is_relative: Option<bool>,
 }
 
 /// Rock Ridge en el volumen.
@@ -441,19 +458,38 @@ pub struct DirEntry {
     pub flags: u8,
     pub extents: Vec<Extent>,
     pub size: u64,
-    /// `false` si es multiextensión y falta el registro final.
+    /// `false` si es multiextensión y falta algún registro.
     pub complete: bool,
+    /// `false` si es el primer registro tras una zona perdida del directorio: puede ser la
+    /// continuación de un fichero multiextensión cuyo principio se ha perdido.
+    pub start_verified: bool,
     pub recorded: TimeField,
     pub rock: Option<RockRidge>,
     /// Byte del origen del (primer) registro.
     pub record_offset: u64,
-    /// Directorio reubicado por Rock Ridge (`CL`): la extensión es la del directorio real.
+    /// Directorio reubicado por Rock Ridge (`CL`): la extensión es la del directorio real, o
+    /// ninguna si no es legible.
     pub relocated: bool,
 }
 
 impl DirEntry {
     pub fn is_dir(&self) -> bool {
         self.flags & flags::DIRECTORY != 0
+    }
+
+    /// Directorio que no se puede leer desde este origen: reubicación rota o grabado en otro
+    /// volumen del conjunto.
+    pub fn is_unavailable_dir(&self) -> bool {
+        self.is_dir()
+            && self
+                .extents
+                .first()
+                .is_none_or(|x| x.other_volume.is_some())
+    }
+
+    /// Volumen del conjunto donde está (alguna de sus extensiones), si no es el abierto.
+    pub fn other_volume(&self) -> Option<u16> {
+        self.extents.iter().find_map(|x| x.other_volume)
     }
 
     pub fn is_hidden(&self) -> bool {
@@ -508,6 +544,7 @@ pub enum ListingIssue {
         offset: u64,
         lbas: Vec<u64>,
     },
+    /// El directorio sigue más allá del final del origen (desde este byte).
     SectorOutsideSource {
         offset: u64,
     },
@@ -525,7 +562,7 @@ pub enum ListingIssue {
     DotMismatch {
         found: u32,
     },
-    /// Multiextensión sin su último registro.
+    /// Multiextensión a la que le falta algún registro.
     MultiExtentBroken {
         name: String,
     },
@@ -546,6 +583,22 @@ pub enum ListingIssue {
     JolietOddName {
         name: String,
     },
+    /// Directorio grabado en otro volumen del conjunto: no se recorre.
+    OtherVolume {
+        name: String,
+        volume: u16,
+    },
+    /// Primer fichero tras una zona perdida: puede faltar su principio.
+    StartUnverified {
+        name: String,
+    },
+    /// Los registros piden más de [`MAX_LISTING_CONTINUATION_BYTES`] de áreas de continuación:
+    /// el resto del directorio no se lista.
+    ContinuationLimit {
+        entries: usize,
+    },
+    /// Más de [`MAX_LISTING_ISSUES`] (o [`MAX_WALK_ISSUES`]) problemas: el resto no se guarda.
+    TooManyIssues,
 }
 
 impl ListingIssue {
@@ -562,6 +615,10 @@ impl ListingIssue {
             ListingIssue::EndianMismatch { .. } => "record_both_endian_mismatch",
             ListingIssue::RelocationTarget { .. } => "rr_relocation_target",
             ListingIssue::JolietOddName { .. } => "joliet_odd_name",
+            ListingIssue::OtherVolume { .. } => "other_volume",
+            ListingIssue::StartUnverified { .. } => "start_unverified",
+            ListingIssue::ContinuationLimit { .. } => "listing_continuations_limit",
+            ListingIssue::TooManyIssues => "listing_issues_limit",
         }
     }
 
@@ -582,7 +639,7 @@ impl fmt::Display for ListingIssue {
                 "sector del directorio ilegible (byte {offset}, LBA {lbas:?}): sus registros no se interpretan"
             ),
             ListingIssue::SectorOutsideSource { offset } => {
-                write!(f, "sector del directorio fuera del origen (byte {offset})")
+                write!(f, "el directorio sigue fuera del origen (desde el byte {offset})")
             }
             ListingIssue::Record { offset, error } => {
                 write!(f, "registro del byte {offset}: {error}: el resto del sector no se lee")
@@ -596,7 +653,7 @@ impl fmt::Display for ListingIssue {
                 write!(f, "la entrada «.» apunta al bloque {found}")
             }
             ListingIssue::MultiExtentBroken { name } => {
-                write!(f, "{name}: multiextensión sin su último registro")
+                write!(f, "{name}: multiextensión con registros perdidos")
             }
             ListingIssue::Susp { name, issue } => write!(f, "{name}: {issue}"),
             ListingIssue::EndianMismatch { name, fields } => write!(
@@ -610,6 +667,22 @@ impl fmt::Display for ListingIssue {
             ListingIssue::JolietOddName { name } => {
                 write!(f, "{name}: identificador Joliet de longitud impar")
             }
+            ListingIssue::OtherVolume { name, volume } => write!(
+                f,
+                "{name}: directorio grabado en el volumen {volume} del conjunto: no se lee"
+            ),
+            ListingIssue::StartUnverified { name } => write!(
+                f,
+                "{name}: el registro anterior se ha perdido: puede faltar el principio"
+            ),
+            ListingIssue::ContinuationLimit { entries } => write!(
+                f,
+                "las áreas de continuación suman más de {MAX_LISTING_CONTINUATION_BYTES} bytes: \
+                 solo se listan {entries} entradas"
+            ),
+            ListingIssue::TooManyIssues => {
+                write!(f, "demasiados problemas: el resto no se detalla")
+            }
         }
     }
 }
@@ -622,6 +695,8 @@ pub struct DirListing {
     pub issues: Vec<ListingIssue>,
     /// Entradas reubicadas (`RE`) ocultas en Rock Ridge.
     pub relocated_hidden: usize,
+    /// Bytes de áreas de continuación SUSP que han pedido sus registros.
+    pub continuation_bytes: usize,
 }
 
 impl DirListing {
@@ -665,7 +740,7 @@ pub struct WalkSummary {
     pub cycles: u64,
     /// Directorios no seguidos por superar [`MAX_DEPTH`].
     pub depth_limited: u64,
-    /// Se alcanzó [`MAX_TREE_ENTRIES`].
+    /// Se alcanzó [`MAX_TREE_ENTRIES`], [`MAX_WALK_PATH_BYTES`] o [`MAX_WALK_DIR_BYTES`].
     pub truncated: bool,
 }
 
@@ -757,7 +832,8 @@ pub struct PathTableCheck {
     pub missing_in_table: Vec<(String, u32)>,
     /// Mismo bloque con otro nombre o padre.
     pub mismatched: Vec<(String, u32)>,
-    /// El recorrido del árbol se detuvo en un límite o tiene sectores ilegibles.
+    /// El recorrido del árbol se detuvo en un límite, tiene sectores ilegibles o registros mal
+    /// formados, o hay directorios en otro volumen del conjunto.
     pub tree_incomplete: bool,
 }
 
@@ -860,7 +936,7 @@ fn read_sequence(
             }
         };
         if is_udf_marker(&b) {
-            seq.udf = true;
+            seq.udf |= is_nsr(&b);
             seq.slots.push(DescriptorSlot {
                 sector,
                 state: SlotState::Udf(String::from_utf8_lossy(&b[1..6]).into_owned()),
@@ -929,10 +1005,44 @@ fn read_sequence(
         seq.slots.push(DescriptorSlot { sector, state });
         if end {
             seq.terminated = true;
+            find_udf(dev, sector + 1, retries, &mut seq)?;
             break;
         }
     }
     Ok(seq)
+}
+
+/// `true` si es el descriptor `NSR02` o `NSR03`, el que declara un sistema ECMA-167 (UDF).
+fn is_nsr(b: &[u8]) -> bool {
+    matches!(&b[1..6], b"NSR02" | b"NSR03")
+}
+
+/// Busca la secuencia de reconocimiento de ECMA-167 desde `first`: en un disco puente se graba
+/// tras el terminador de ISO9660. Termina en `TEA01` o en el primer sector que no es de la
+/// secuencia; uno ilegible ahí no es un descriptor ISO9660 y no se informa como tal.
+fn find_udf(
+    dev: &dyn BlockDevice,
+    first: u64,
+    retries: u32,
+    seq: &mut Sequence,
+) -> Result<(), IsoError> {
+    for sector in first..first + MAX_UDF_SECTORS {
+        let Ok(b) = read_sector(dev, sector, retries)? else {
+            break;
+        };
+        if !is_udf_marker(&b) {
+            break;
+        }
+        seq.udf |= is_nsr(&b);
+        seq.slots.push(DescriptorSlot {
+            sector,
+            state: SlotState::Udf(String::from_utf8_lossy(&b[1..6]).into_owned()),
+        });
+        if &b[1..6] == b"TEA01" {
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// Primario de la sesión que empieza en `start` (tolerante, sin los demás descriptores).
@@ -966,7 +1076,53 @@ fn same_session(a: &VolumeDescriptor, b: &VolumeDescriptor) -> bool {
     a.root.extent == b.root.extent && a.block_size == b.block_size && a.volume_id == b.volume_id
 }
 
+/// Inicios posibles de la sesión que sigue a una que termina en el sector `end`: ahí mismo,
+/// alineado a 16 o 32 sectores, o tras los huecos entre sesiones de un CD.
+fn next_starts(end: u64) -> [u64; 5] {
+    [
+        end,
+        end.next_multiple_of(16),
+        end.next_multiple_of(32),
+        end + 6900,
+        end + 11_400,
+    ]
+}
+
+/// Decide si el tamaño de la sesión que empieza en `p` es relativo a su inicio; `next` es el
+/// inicio de la sesión siguiente.
+fn size_is_relative(p: u64, vd: &VolumeDescriptor, next: Option<u64>) -> Option<bool> {
+    if p == 0 {
+        return Some(false);
+    }
+    let size = sectors_of(vd.volume_space_size, vd.block_size);
+    // Con un tamaño absoluto, la raíz y las tablas quedarían fuera del volumen.
+    if size <= p + FIRST_DESCRIPTOR
+        || [vd.root.extent, vd.l_path_table, vd.m_path_table]
+            .iter()
+            .any(|&b| b >= vd.volume_space_size)
+    {
+        return Some(true);
+    }
+    let q = next?;
+    if q < p + size {
+        return Some(false);
+    }
+    match (
+        next_starts(p + size).contains(&q),
+        next_starts(size).contains(&q),
+    ) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        _ => None,
+    }
+}
+
 /// Detecta las sesiones: la del sector 16 y las encadenadas por el tamaño de volumen.
+///
+/// El tamaño de una sesión en `p > 0` puede ser absoluto o relativo a su inicio (libisoburn): se
+/// prueban las dos lecturas. Las sesiones se numeran por la posición de su raíz, que siempre es
+/// absoluta: así la copia de la última sesión que libisoburn deja en el sector 16 no pasa por la
+/// más antigua aunque la original no se encuentre.
 ///
 /// Una sesión en `p > 0` solo se acepta si su primario usa direcciones absolutas coherentes con
 /// esa posición (raíz y final más allá de `p + 16`): así una imagen ISO guardada como fichero
@@ -977,7 +1133,7 @@ pub fn detect_sessions(dev: &dyn BlockDevice, retries: u32) -> Result<Vec<Sessio
     let mut queue: VecDeque<u64> = VecDeque::from([0u64, 32]);
     let mut tried = HashSet::new();
     while let Some(p) = queue.pop_front() {
-        if found.len() >= MAX_SESSIONS || tried.len() > 4 * MAX_SESSIONS {
+        if found.len() >= MAX_SESSIONS || tried.len() > 10 * MAX_SESSIONS {
             break;
         }
         if !tried.insert(p) || p + FIRST_DESCRIPTOR >= source_sectors {
@@ -986,29 +1142,16 @@ pub fn detect_sessions(dev: &dyn BlockDevice, retries: u32) -> Result<Vec<Sessio
         let Some(vd) = probe_session(dev, p, retries)? else {
             continue;
         };
-        // El tamaño de volumen de una sesión añadida puede ser absoluto (hasta su final desde el
-        // sector 0) o relativo a su inicio (libisoburn); la raíz siempre es absoluta.
         let size = sectors_of(vd.volume_space_size, vd.block_size);
         let root = sectors_of(vd.root.extent, vd.block_size);
         if p > 0 && root <= p + FIRST_DESCRIPTOR {
             continue;
         }
-        let end = if p > 0 && size <= p + FIRST_DESCRIPTOR {
-            p + size
-        } else {
-            size
-        };
-        for c in [
-            end,
-            end.next_multiple_of(16),
-            end.next_multiple_of(32),
-            end + 6900,
-            end + 11_400,
-        ] {
-            if c > p {
-                queue.push_back(c);
-            }
+        let mut ends = vec![size];
+        if p > 0 {
+            ends.push(p + size);
         }
+        queue.extend(ends.into_iter().flat_map(next_starts).filter(|&c| c > p));
         found.push((p, vd));
     }
     found.sort_by_key(|(p, _)| *p);
@@ -1020,8 +1163,14 @@ pub fn detect_sessions(dev: &dyn BlockDevice, retries: u32) -> Result<Vec<Sessio
         .first()
         .filter(|(p, _)| *p == 0)
         .map(|(_, v)| v.clone());
+    let starts: Vec<u64> = found.iter().map(|(p, _)| *p).collect();
+    let mut kept: Vec<(u64, VolumeDescriptor)> =
+        found.into_iter().skip(usize::from(copy_of_later)).collect();
+    kept.sort_by_key(|(p, vd)| (sectors_of(vd.root.extent, vd.block_size), *p));
     let mut out = Vec::new();
-    for (p, vd) in found.into_iter().skip(usize::from(copy_of_later)) {
+    for (p, vd) in kept {
+        let next = starts.iter().copied().find(|&q| q > p);
+        let size_is_relative = size_is_relative(p, &vd, next);
         let at_sector_16 = at16.as_ref().is_some_and(|z| same_session(z, &vd));
         out.push(Session {
             number: out.len() as u32 + 1,
@@ -1032,13 +1181,25 @@ pub fn detect_sessions(dev: &dyn BlockDevice, retries: u32) -> Result<Vec<Sessio
             volume_id: vd.volume_id,
             created: vd.created,
             at_sector_16,
+            size_is_relative,
         });
     }
     Ok(out)
 }
 
-/// Registros de un directorio (byte del origen de cada uno) y problemas de su lectura.
-pub type RawDir = (Vec<(u64, RawRecord)>, Vec<ListingIssue>);
+/// Registro de un directorio con su posición.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirRecord {
+    /// Byte del origen.
+    pub offset: u64,
+    pub record: RawRecord,
+    /// Entre el registro anterior y este se ha perdido una parte del directorio (sector no leído o
+    /// registro mal formado): puede haber registros que no se ven.
+    pub gap_before: bool,
+}
+
+/// Registros de un directorio y problemas de su lectura.
+pub type RawDir = (Vec<DirRecord>, Vec<ListingIssue>);
 
 /// Volumen ISO9660 abierto.
 pub struct IsoVolume {
@@ -1228,9 +1389,19 @@ impl IsoVolume {
             });
         }
         let source_bytes = dev.size();
-        if used.volume_bytes() > source_bytes {
+        // Con un tamaño relativo, el volumen llega hasta el inicio de la sesión más el tamaño.
+        let relative = sessions
+            .iter()
+            .any(|s| s.start == start && s.size_is_relative == Some(true));
+        let volume_bytes = used.volume_bytes()
+            + if relative {
+                start * SECTOR_SIZE as u64
+            } else {
+                0
+            };
+        if volume_bytes > source_bytes {
             anomalies.push(IsoAnomaly::VolumeTruncated {
-                volume_bytes: used.volume_bytes(),
+                volume_bytes,
                 source_bytes,
             });
         }
@@ -1332,6 +1503,12 @@ impl IsoVolume {
         }
     }
 
+    /// Volumen del conjunto donde está grabado lo que describe `r`, si no es el abierto. Con un
+    /// conjunto de un solo volumen el número se ignora: un disco suelto mal masterizado se lee.
+    fn other_volume(vd: &VolumeDescriptor, r: &RawRecord) -> Option<u16> {
+        (vd.volume_set_size > 1 && r.volume_seq != vd.volume_seq).then_some(r.volume_seq)
+    }
+
     /// Registros de un directorio tal como están (sin interpretar nombres).
     pub fn read_dir_raw(&self, d: DirRef) -> Result<RawDir, IsoError> {
         let mut issues = Vec::new();
@@ -1345,7 +1522,8 @@ impl IsoVolume {
         let mut records = Vec::new();
         let chunk = 1 << 20;
         let mut done = 0usize;
-        while done < total {
+        let mut gap = false;
+        'dir: while done < total {
             let n = (total - done).min(chunk);
             let base = start + done as u64;
             let s = read_span(&*self.dev, base, n, self.info.options.retries)?;
@@ -1354,26 +1532,39 @@ impl IsoVolume {
                 let offset = base + a as u64;
                 if !s.trusted(a, z) {
                     let lbas = s.untrusted_in(a, z);
-                    issues.push(if lbas.is_empty() {
-                        ListingIssue::SectorOutsideSource { offset }
-                    } else {
-                        ListingIssue::SectorUnreadable { offset, lbas }
-                    });
+                    if lbas.is_empty() {
+                        // A partir de aquí no queda nada que leer: un solo problema.
+                        issues.push(ListingIssue::SectorOutsideSource { offset });
+                        break 'dir;
+                    }
+                    issues.push(ListingIssue::SectorUnreadable { offset, lbas });
+                    gap = true;
                     continue;
                 }
                 let sec = &s.data[a..z];
                 let mut pos = 0usize;
-                while pos < SECTOR_SIZE && sec[pos] != 0 {
+                while pos < SECTOR_SIZE {
+                    // Longitud 0 y todo a cero: relleno del final del sector (ECMA-119 6.8.1.1).
+                    // Si detrás hay bytes, es un registro dañado, no relleno.
+                    if sec[pos] == 0 && sec[pos..].iter().all(|&x| x == 0) {
+                        break;
+                    }
                     match parse_record(&sec[pos..]) {
-                        Ok(rec) => {
-                            pos += usize::from(rec.len);
-                            records.push((offset + (pos - usize::from(rec.len)) as u64, rec));
+                        Ok(record) => {
+                            let at = offset + pos as u64;
+                            pos += usize::from(record.len);
+                            records.push(DirRecord {
+                                offset: at,
+                                record,
+                                gap_before: std::mem::take(&mut gap),
+                            });
                         }
                         Err(error) => {
                             issues.push(ListingIssue::Record {
                                 offset: offset + pos as u64,
                                 error,
                             });
+                            gap = true;
                             break;
                         }
                     }
@@ -1381,8 +1572,8 @@ impl IsoVolume {
             }
             done += n;
         }
-        match records.first() {
-            Some((_, r)) if r.is_self() => {
+        match records.first().map(|x| &x.record) {
+            Some(r) if r.is_self() => {
                 if r.extent != d.extent {
                     issues.push(ListingIssue::DotMismatch { found: r.extent });
                 }
@@ -1409,25 +1600,56 @@ impl IsoVolume {
     /// Lista un directorio en el espacio de nombres en uso.
     pub fn list_dir(&self, d: DirRef) -> Result<DirListing, IsoError> {
         let (records, mut issues) = self.read_dir_raw(d)?;
+        // Los problemas de los sectores (acotados por el tamaño del directorio) no cuentan.
+        let max_issues = issues.len() + MAX_LISTING_ISSUES;
         let mut entries: Vec<DirEntry> = Vec::new();
+        let mut continuation_bytes = 0usize;
+        let mut gap = false;
+        // Fichero multiextensión cerrado sin terminar: los registros siguientes con su mismo
+        // identificador son su continuación, nunca un fichero completo.
+        let mut broken: Option<(Vec<u8>, bool)> = None;
+        let vd = self.info.descriptor();
         let mut relocated_hidden = 0usize;
         let mut pending: Option<DirEntry> = None;
+        let mut limit = false;
         let ns = self.info.namespace;
-        for (offset, r) in records {
+        for DirRecord {
+            offset,
+            record: r,
+            gap_before,
+        } in records
+        {
+            gap |= gap_before;
             if r.is_self() || r.is_parent() {
                 continue;
             }
+            if issues.len() > max_issues {
+                issues.truncate(max_issues);
+                issues.push(ListingIssue::TooManyIssues);
+            }
+            let after_gap = std::mem::take(&mut gap);
             let su = match self.rr_skip {
                 Some(skip) => Some(parse_system_use(&r.system_use, skip, &self.ce())?),
                 None => None,
             };
+            continuation_bytes += su.as_ref().map_or(0, |s| s.continuation_bytes);
+            if continuation_bytes > MAX_LISTING_CONTINUATION_BYTES {
+                limit = true;
+                break;
+            }
+            let associated = r.flags & flags::ASSOCIATED != 0;
             if let Some(p) = pending.take() {
-                if p.ident == r.ident && p.extents.len() < MAX_EXTENTS_PER_FILE {
+                if !after_gap
+                    && p.ident == r.ident
+                    && p.is_associated() == associated
+                    && p.extents.len() < MAX_EXTENTS_PER_FILE
+                {
                     pending = Some(p);
                 } else {
                     issues.push(ListingIssue::MultiExtentBroken {
                         name: p.name.clone(),
                     });
+                    broken = Some((p.ident.clone(), p.is_associated()));
                     entries.push(DirEntry {
                         complete: false,
                         ..p
@@ -1440,6 +1662,7 @@ impl IsoVolume {
                 ext_attr_len: r.ext_attr_len,
                 unit_size: r.unit_size,
                 gap: r.gap,
+                other_volume: Self::other_volume(vd, &r),
             };
             if let Some(p) = pending.as_mut() {
                 // Siguiente registro del mismo fichero multiextensión.
@@ -1494,6 +1717,17 @@ impl IsoVolume {
                     continue;
                 }
             }
+            let continues = broken
+                .as_ref()
+                .is_some_and(|(i, a)| *i == r.ident && *a == associated);
+            if !continues {
+                broken = None;
+            }
+            // Tras una zona perdida no se sabe si este registro empieza su fichero.
+            let start_verified = !after_gap || continues || r.is_dir() || r.size == 0;
+            if !start_verified {
+                issues.push(ListingIssue::StartUnverified { name: name.clone() });
+            }
             let mut e = DirEntry {
                 name,
                 units,
@@ -1503,14 +1737,20 @@ impl IsoVolume {
                 flags: r.flags,
                 extents: vec![ext],
                 size: u64::from(r.size),
-                complete: true,
+                complete: !continues,
+                start_verified,
                 recorded: r.recorded,
                 rock: su.map(|s| s.rock),
                 record_offset: offset,
                 relocated: false,
             };
             if let Some(cl) = e.rock.as_ref().and_then(|x| x.child_link) {
-                match self.relocated_dir(cl)? {
+                // Con `CL` la entrada es siempre un directorio, se pueda leer o no.
+                let target = match ext.other_volume {
+                    Some(_) => None,
+                    None => self.relocated_dir(cl)?,
+                };
+                match target {
                     Some(t) => {
                         e.flags |= flags::DIRECTORY;
                         e.relocated = true;
@@ -1520,14 +1760,26 @@ impl IsoVolume {
                             ext_attr_len: t.ext_attr_len,
                             unit_size: 0,
                             gap: 0,
+                            other_volume: None,
                         }];
                         e.size = u64::from(t.size);
                     }
-                    None => issues.push(ListingIssue::RelocationTarget {
-                        name: e.name.clone(),
-                        block: cl,
-                    }),
+                    None => {
+                        e.flags |= flags::DIRECTORY;
+                        e.relocated = true;
+                        e.extents = Vec::new();
+                        e.size = 0;
+                        issues.push(ListingIssue::RelocationTarget {
+                            name: e.name.clone(),
+                            block: cl,
+                        });
+                    }
                 }
+            } else if let (true, Some(volume)) = (e.is_dir(), ext.other_volume) {
+                issues.push(ListingIssue::OtherVolume {
+                    name: e.name.clone(),
+                    volume,
+                });
             }
             if r.flags & flags::MULTI_EXTENT != 0 && !e.is_dir() {
                 pending = Some(e);
@@ -1544,17 +1796,28 @@ impl IsoVolume {
                 ..p
             });
         }
+        if issues.len() > max_issues {
+            issues.truncate(max_issues);
+            issues.push(ListingIssue::TooManyIssues);
+        }
+        if limit {
+            issues.push(ListingIssue::ContinuationLimit {
+                entries: entries.len(),
+            });
+        }
         Ok(DirListing {
             dir: d,
             entries,
             issues,
             relocated_hidden,
+            continuation_bytes,
         })
     }
 
-    /// Directorio de una entrada.
+    /// Directorio de una entrada; `None` si no lo es o no se puede leer desde este origen
+    /// ([`DirEntry::is_unavailable_dir`]).
     pub fn subdir(&self, e: &DirEntry) -> Option<DirRef> {
-        if !e.is_dir() {
+        if !e.is_dir() || e.is_unavailable_dir() {
             return None;
         }
         e.extents.first().map(|x| DirRef {
@@ -1565,7 +1828,8 @@ impl IsoVolume {
     }
 
     /// Resuelve una ruta absoluta (`/` o `\`). Se prefiere la coincidencia exacta; si no, sin
-    /// distinguir mayúsculas.
+    /// distinguir mayúsculas. Un fichero asociado tiene el mismo identificador que el principal y
+    /// va antes: solo se elige si no hay otro.
     pub fn resolve(&self, path: &str) -> Result<Resolved, IsoError> {
         let invalid = |reason: &str| IsoError::InvalidPath {
             path: path.to_string(),
@@ -1583,19 +1847,31 @@ impl IsoVolume {
         for (i, part) in parts.iter().enumerate() {
             if i > 0 {
                 let cur = entry.as_ref().expect("componente anterior");
-                dir = self.subdir(cur).ok_or_else(|| IsoError::NotADirectory {
-                    path: path.to_string(),
+                dir = self.subdir(cur).ok_or_else(|| {
+                    if cur.is_unavailable_dir() {
+                        IsoError::DirectoryUnavailable {
+                            path: path.to_string(),
+                            component: cur.name.clone(),
+                        }
+                    } else {
+                        IsoError::NotADirectory {
+                            path: path.to_string(),
+                        }
+                    }
                 })?;
             }
             let l = self.list_dir(dir)?;
-            let found = l
-                .entries
-                .iter()
-                .find(|e| e.name == *part)
-                .or_else(|| {
-                    let low = part.to_lowercase();
-                    l.entries.iter().find(|e| e.name.to_lowercase() == low)
-                })
+            let pick = |same: &dyn Fn(&DirEntry) -> bool| {
+                let mut all = l.entries.iter().filter(|e| same(e));
+                let first = all.next()?;
+                if !first.is_associated() {
+                    return Some(first);
+                }
+                Some(all.find(|e| !e.is_associated()).unwrap_or(first))
+            };
+            let low = part.to_lowercase();
+            let found = pick(&|e| e.name == *part)
+                .or_else(|| pick(&|e| e.name.to_lowercase() == low))
                 .cloned();
             match found {
                 Some(e) => entry = Some(e),
@@ -1623,8 +1899,25 @@ impl IsoVolume {
         let mut queue: VecDeque<(DirRef, String, usize, Option<usize>)> =
             VecDeque::from([(start, base.trim_end_matches('/').to_string(), 0, None)]);
         let mut count = 0usize;
+        let mut path_bytes = 0usize;
+        let mut dir_bytes = 0u64;
+        let mut issue_count = 0usize;
         while let Some((d, path, depth, parent)) = queue.pop_front() {
-            let l = self.list_dir(d)?;
+            dir_bytes += self.dir_cost(d);
+            if dir_bytes > MAX_WALK_DIR_BYTES {
+                s.truncated = true;
+                return Ok(Some(s));
+            }
+            let mut l = self.list_dir(d)?;
+            dir_bytes += l.continuation_bytes as u64;
+            if issue_count + l.issues.len() > MAX_WALK_ISSUES {
+                let before = l.issues.len();
+                l.issues.retain(ListingIssue::is_unreadable);
+                if l.issues.len() < before {
+                    l.issues.push(ListingIssue::TooManyIssues);
+                }
+            }
+            issue_count += l.issues.len();
             if !l.issues.is_empty() {
                 s.problems.push(DirProblem {
                     path: if path.is_empty() {
@@ -1632,11 +1925,16 @@ impl IsoVolume {
                     } else {
                         path.clone()
                     },
-                    issues: l.issues.clone(),
+                    issues: l.issues,
                 });
             }
             for e in l.entries {
                 if count >= MAX_TREE_ENTRIES {
+                    s.truncated = true;
+                    return Ok(Some(s));
+                }
+                path_bytes += path.len() + 1 + e.name.len();
+                if path_bytes > MAX_WALK_PATH_BYTES {
                     s.truncated = true;
                     return Ok(Some(s));
                 }
@@ -1671,27 +1969,43 @@ impl IsoVolume {
         Ok(Some(s))
     }
 
+    /// Bytes del origen que se leen al listar `d`.
+    fn dir_cost(&self, d: DirRef) -> u64 {
+        let start = u64::from(d.extent) * u64::from(self.block_size);
+        let left = self.info.source_bytes.saturating_sub(start);
+        u64::from(d.size.min(MAX_DIR_BYTES)).min(left)
+    }
+
     /// Disposición de un fichero.
     pub fn layout(&self, e: &DirEntry) -> FileLayout {
-        layout_of(&e.extents, self.block_size, self.volume_end(), e.complete)
+        let mut l = layout_of(&e.extents, self.block_size, self.volume_end(), e.complete);
+        if !e.start_verified {
+            l.issues.push(LayoutIssue::StartUnverified);
+        }
+        l
     }
 
     /// Final del volumen en bloques: el tamaño declarado, o el inicio de la sesión más el tamaño
-    /// cuando la sesión añadida lo da relativo a su inicio (raíz más allá del tamaño).
+    /// si la sesión lo da relativo a su inicio. Si no se puede decidir se toma este último sin
+    /// pasar del origen, para no marcar como fuera del volumen ficheros que no lo están.
     fn volume_end(&self) -> u32 {
         let vd = self.info.descriptor();
-        let start = self
+        let size = u64::from(vd.volume_space_size);
+        let bs = u64::from(self.block_size);
+        // La sesión del inicio: la copia del sector 16 tiene su propio tamaño, que es absoluto.
+        let start = self.info.session_start * SECTOR_SIZE as u64 / bs;
+        let relative = self
             .info
-            .session_in_use
-            .and_then(|n| self.info.sessions.get(n as usize - 1))
-            .map_or(0, |s| {
-                s.start * SECTOR_SIZE as u64 / u64::from(self.block_size)
-            });
-        if start > 0 && vd.root.extent >= vd.volume_space_size {
-            u32::try_from(start + u64::from(vd.volume_space_size)).unwrap_or(u32::MAX)
-        } else {
-            vd.volume_space_size
-        }
+            .sessions
+            .iter()
+            .find(|s| s.start == self.info.session_start)
+            .map_or(Some(false), |s| s.size_is_relative);
+        let end = match relative {
+            Some(false) => size,
+            Some(true) => start + size,
+            None => (start + size).min(self.info.source_bytes / bs).max(size),
+        };
+        u32::try_from(end).unwrap_or(u32::MAX)
     }
 
     /// Lee `len` bytes desde `offset`.
@@ -1789,27 +2103,44 @@ impl IsoVolume {
             (None, Some(b)) => (Some('M'), b),
             (None, None) => (None, Vec::new()),
         };
-        // Árbol: bloque → (identificador, bloque del padre, ruta).
-        let mut tree: HashMap<u32, (Vec<u8>, u32, String)> = HashMap::new();
+        // Árbol: bloque → (identificador, bloque del padre). Las rutas no se guardan (en un árbol
+        // hostil suman mucho más que la imagen): se reconstruyen solo las que se informan.
+        let mut tree: HashMap<u32, (Vec<u8>, u32)> = HashMap::new();
         let root = DirRef::of(&vd.root);
-        tree.insert(root.extent, (vec![0], root.extent, "/".into()));
-        let mut queue = VecDeque::from([(root, String::new(), 0usize)]);
+        tree.insert(root.extent, (vec![0], root.extent));
+        let mut queue = VecDeque::from([(root, 0usize)]);
         let mut incomplete = false;
+        let mut dir_bytes = 0u64;
+        // Directorios grabados en otro volumen del conjunto: no se recorren ni se dan por ausentes.
+        let mut elsewhere: HashSet<u32> = HashSet::new();
         let total = table.len().max(1) as u64;
-        while let Some((d, path, depth)) = queue.pop_front() {
+        while let Some((d, depth)) = queue.pop_front() {
             if obs.cancelled() {
                 return Ok(None);
             }
             obs.progress((tree.len() as u64).min(total), total);
+            dir_bytes += self.dir_cost(d);
+            if dir_bytes > MAX_WALK_DIR_BYTES {
+                incomplete = true;
+                break;
+            }
             let (records, issues) = self.read_dir_raw(d)?;
-            if issues
-                .iter()
-                .any(|i| i.is_unreadable() || matches!(i, ListingIssue::TooLarge { .. }))
-            {
+            if issues.iter().any(|i| {
+                i.is_unreadable()
+                    || matches!(
+                        i,
+                        ListingIssue::TooLarge { .. } | ListingIssue::Record { .. }
+                    )
+            }) {
                 incomplete = true;
             }
-            for (_, r) in records {
+            for r in records.into_iter().map(|x| x.record) {
                 if !r.is_dir() || r.is_self() || r.is_parent() {
+                    continue;
+                }
+                if Self::other_volume(vd, &r).is_some() {
+                    incomplete = true;
+                    elsewhere.insert(r.extent);
                     continue;
                 }
                 if tree.contains_key(&r.extent) {
@@ -1819,30 +2150,45 @@ impl IsoVolume {
                     incomplete = true;
                     continue;
                 }
-                let p = format!("{path}/{}", decode(&r.ident));
-                tree.insert(r.extent, (r.ident.clone(), d.extent, p.clone()));
-                queue.push_back((DirRef::of(&r), p, depth + 1));
+                queue.push_back((DirRef::of(&r), depth + 1));
+                tree.insert(r.extent, (r.ident, d.extent));
             }
         }
         obs.progress(total, total);
-        // Rutas de la tabla.
-        let mut paths: Vec<String> = Vec::with_capacity(table.len());
-        for (i, e) in table.iter().enumerate() {
-            let p = if i == 0 {
-                "/".to_string()
-            } else {
-                let parent = usize::from(e.parent);
-                match paths
-                    .get(parent.wrapping_sub(1))
-                    .filter(|_| parent >= 1 && parent <= i)
-                {
-                    Some(pp) if pp == "/" => format!("/{}", decode(&e.ident)),
-                    Some(pp) => format!("{pp}/{}", decode(&e.ident)),
-                    None => format!("?/{}", decode(&e.ident)),
+        // Une los identificadores recogidos de abajo arriba.
+        let join = |prefix: &str, parts: Vec<&[u8]>| {
+            let names: Vec<String> = parts.iter().rev().map(|b| decode(b)).collect();
+            format!("{prefix}/{}", names.join("/"))
+        };
+        // Ruta de la entrada `i` de la tabla: `?/` si la cadena de padres no es válida y `.../` si
+        // pasa de MAX_DEPTH. Cada padre debe tener un número menor, así que no hay ciclos.
+        let table_path = |mut i: usize| {
+            let mut parts: Vec<&[u8]> = Vec::new();
+            loop {
+                if i == 0 {
+                    return join("", parts);
                 }
-            };
-            paths.push(p);
-        }
+                if parts.len() >= MAX_DEPTH {
+                    return join("...", parts);
+                }
+                parts.push(&table[i].ident);
+                match usize::from(table[i].parent) {
+                    p if p >= 1 && p <= i => i = p - 1,
+                    _ => return join("?", parts),
+                }
+            }
+        };
+        let tree_path = |mut block: u32| {
+            let mut parts: Vec<&[u8]> = Vec::new();
+            while block != root.extent && parts.len() < MAX_DEPTH {
+                let Some((ident, parent)) = tree.get(&block) else {
+                    return join("?", parts);
+                };
+                parts.push(ident);
+                block = *parent;
+            }
+            join("", parts)
+        };
         let mut check = PathTableCheck {
             which,
             size: vd.path_table_size,
@@ -1860,13 +2206,16 @@ impl IsoVolume {
         if used.is_none() {
             return Ok(Some(check));
         }
-        let push = |v: &mut Vec<(String, u32)>, x: (String, u32)| {
+        let push = |v: &mut Vec<(String, u32)>, i: usize, block: u32| {
             if v.len() < MAX_REPORTED {
-                v.push(x);
+                v.push((table_path(i), block));
             }
         };
         let mut in_table = HashSet::new();
         for (i, e) in table.iter().enumerate() {
+            if i % 4096 == 0 && obs.cancelled() {
+                return Ok(None);
+            }
             in_table.insert(e.extent);
             let parent_extent = if i == 0 {
                 e.extent
@@ -1877,28 +2226,29 @@ impl IsoVolume {
                 }
             };
             match tree.get(&e.extent) {
-                None => push(&mut check.missing_in_tree, (paths[i].clone(), e.extent)),
-                Some((ident, pe, _)) => {
+                None if elsewhere.contains(&e.extent) => {}
+                None => push(&mut check.missing_in_tree, i, e.extent),
+                Some((ident, pe)) => {
                     let same = if i == 0 {
                         e.extent == root.extent
                     } else {
                         *ident == e.ident && *pe == parent_extent
                     };
                     if !same {
-                        push(&mut check.mismatched, (paths[i].clone(), e.extent));
+                        push(&mut check.mismatched, i, e.extent);
                     }
                 }
             }
         }
-        let mut extra: Vec<(String, u32)> = tree
-            .iter()
-            .filter(|(x, _)| !in_table.contains(*x))
-            .map(|(x, (_, _, p))| (p.clone(), *x))
+        let mut extra: Vec<u32> = tree
+            .keys()
+            .copied()
+            .filter(|x| !in_table.contains(x))
             .collect();
-        extra.sort();
-        for x in extra {
-            push(&mut check.missing_in_table, x);
-        }
+        extra.sort_unstable();
+        extra.truncate(MAX_REPORTED);
+        check.missing_in_table = extra.into_iter().map(|x| (tree_path(x), x)).collect();
+        check.missing_in_table.sort();
         Ok(Some(check))
     }
 }

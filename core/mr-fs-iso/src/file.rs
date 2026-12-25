@@ -5,7 +5,7 @@
 //! |---|---|---|
 //! | `data` | del disco, en la posición que dicen los registros | sí |
 //! | `unreadable` | sector ilegible o saltado del origen | no: patrón |
-//! | `unmapped` | sin extensión conocida (multiextensión incompleta, límite de tramos) | no: patrón |
+//! | `unmapped` | sin extensión conocida (límite de tramos) o grabada en otro volumen del conjunto | no: patrón |
 //! | `outside_source` | más allá del final del origen | no: patrón |
 //!
 //! **Memoria acotada**: como mucho [`MAX_SEGMENTS`] tramos por fichero, lecturas de [`MAX_READ`]
@@ -80,6 +80,9 @@ pub struct Extent {
     /// Intercalado: bloques de datos por unidad y bloques de hueco (0 = contiguo).
     pub unit_size: u8,
     pub gap: u8,
+    /// Número del volumen del conjunto donde está grabada, si no es el abierto: su bloque no se
+    /// refiere a este origen y no se lee.
+    pub other_volume: Option<u16>,
 }
 
 /// Problema de la disposición.
@@ -93,8 +96,13 @@ pub enum LayoutIssue {
     BadInterleave,
     /// Demasiados tramos: el resto queda sin extensión.
     TooManySegments,
-    /// Multiextensión sin el registro final: puede faltar contenido.
+    /// Multiextensión a la que le falta algún registro: puede faltar contenido.
     MultiExtentIncomplete,
+    /// Primer registro tras una zona perdida del directorio: puede ser la continuación de un
+    /// fichero multiextensión cuyo principio se ha perdido.
+    StartUnverified,
+    /// Extensión grabada en otro volumen del conjunto: sus bytes no se leen.
+    OtherVolume { volume: u16 },
 }
 
 impl LayoutIssue {
@@ -105,6 +113,8 @@ impl LayoutIssue {
             LayoutIssue::BadInterleave => "bad_interleave",
             LayoutIssue::TooManySegments => "too_many_segments",
             LayoutIssue::MultiExtentIncomplete => "multi_extent_incomplete",
+            LayoutIssue::StartUnverified => "start_unverified",
+            LayoutIssue::OtherVolume { .. } => "other_volume",
         }
     }
 }
@@ -126,8 +136,15 @@ impl fmt::Display for LayoutIssue {
             LayoutIssue::MultiExtentIncomplete => {
                 write!(
                     f,
-                    "fichero multiextensión sin su último registro: puede faltar contenido"
+                    "fichero multiextensión con registros perdidos: puede faltar contenido"
                 )
+            }
+            LayoutIssue::StartUnverified => write!(
+                f,
+                "el registro anterior del directorio se ha perdido: puede faltar el principio"
+            ),
+            LayoutIssue::OtherVolume { volume } => {
+                write!(f, "grabado en el volumen {volume} del conjunto: no se lee")
             }
         }
     }
@@ -159,7 +176,7 @@ impl FileLayout {
 }
 
 /// Disposición de las extensiones de un fichero (en orden). `volume_blocks` es el tamaño del
-/// volumen declarado; `complete` = falso si la multiextensión no tiene su registro final.
+/// volumen declarado; `complete` = falso si a la multiextensión le falta algún registro.
 pub fn layout_of(
     extents: &[Extent],
     block_size: u32,
@@ -181,6 +198,14 @@ pub fn layout_of(
         let size = u64::from(e.size);
         if i + 1 < extents.len() && size % bs != 0 {
             l.issues.push(LayoutIssue::PartialExtent { index: i });
+        }
+        if let (Some(volume), true) = (e.other_volume, size > 0) {
+            let i = LayoutIssue::OtherVolume { volume };
+            if !l.issues.contains(&i) {
+                l.issues.push(i);
+            }
+            file_pos += size;
+            continue;
         }
         let first = u64::from(e.block) + u64::from(e.ext_attr_len);
         let blocks = size.div_ceil(bs);
@@ -526,6 +551,7 @@ mod tests {
             ext_attr_len: 0,
             unit_size: 0,
             gap: 0,
+            other_volume: None,
         }
     }
 

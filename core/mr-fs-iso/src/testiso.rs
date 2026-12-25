@@ -44,6 +44,9 @@ pub struct Options {
     pub joliet: bool,
     pub rock_ridge: bool,
     pub el_torito: bool,
+    /// Secuencia de reconocimiento de ECMA-167 (`BEA01`, `NSR02`, `TEA01`) tras el terminador,
+    /// como en los discos puente UDF.
+    pub udf_bridge: bool,
     pub volume_id: String,
 }
 
@@ -53,6 +56,7 @@ impl Default for Options {
             joliet: true,
             rock_ridge: true,
             el_torito: false,
+            udf_bridge: false,
             volume_id: "MEMRESCUE".into(),
         }
     }
@@ -471,6 +475,9 @@ impl Builder {
         });
         let term = next;
         next += 1;
+        if o.udf_bridge {
+            next += 3;
+        }
         let trees: Vec<bool> = if o.joliet {
             vec![false, true]
         } else {
@@ -718,6 +725,13 @@ impl Builder {
         t[0] = 255;
         t[1..6].copy_from_slice(b"CD001");
         t[6] = 1;
+        if o.udf_bridge {
+            for (i, id) in [b"BEA01", b"NSR02", b"TEA01"].into_iter().enumerate() {
+                let at = (term as usize + 1 + i) * BS;
+                img[at + 1..at + 6].copy_from_slice(id);
+                img[at + 6] = 1;
+            }
+        }
         Image {
             bytes: img,
             nodes,
@@ -738,6 +752,7 @@ pub fn two_sessions(first: &[(&str, Vec<u8>)], second: &[(&str, Vec<u8>)]) -> Ve
         joliet: false,
         rock_ridge: true,
         el_torito: false,
+        udf_bridge: false,
         volume_id: "SESION".into(),
     };
     let mk = |files: &[(&str, Vec<u8>)]| {

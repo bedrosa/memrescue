@@ -19,7 +19,9 @@
 //!
 //! **Límites** (datos del origen): como mucho [`MAX_CE_HOPS`] áreas de continuación por registro,
 //! [`MAX_SU_BYTES`] bytes en total y detección exacta de bucles (`CE` que vuelve a un área ya
-//! leída). Un área de continuación ilegible no se interpreta.
+//! leída). Un área de continuación ilegible no se interpreta. Lo que se conserva de cada registro
+//! también está acotado ([`MAX_NAME_BYTES`], [`MAX_SYMLINK_BYTES`], [`MAX_RECORD_ISSUES`]): muchos
+//! registros pueden apuntar a la misma área.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -33,6 +35,12 @@ use crate::time::{parse_long, parse_short, TimeField};
 pub const MAX_CE_HOPS: u32 = 32;
 /// Bytes de uso del sistema por registro (área del registro y continuaciones).
 pub const MAX_SU_BYTES: usize = 64 * 1024;
+/// Bytes de un nombre `NM` (ningún sistema POSIX habitual pasa de 255).
+pub const MAX_NAME_BYTES: usize = 1024;
+/// Bytes del destino de un enlace simbólico (`PATH_MAX` habitual).
+pub const MAX_SYMLINK_BYTES: usize = 4096;
+/// Problemas que se guardan por registro (después, [`SuspIssue::TooManyIssues`]).
+pub const MAX_RECORD_ISSUES: usize = 16;
 
 /// Identificadores de extensión de Rock Ridge (RRIP 1.09, 1.10 y 1.12).
 pub const RRIP_IDS: [&str; 3] = ["RRIP_1991A", "IEEE_P1282", "IEEE_1282"];
@@ -87,6 +95,12 @@ pub enum SuspIssue {
     NameRepeated,
     /// Fichero disperso (`SF`): no se interpreta, se lee como si no lo fuera.
     SparseUnsupported,
+    /// Nombre de más de [`MAX_NAME_BYTES`]: se corta.
+    NameTooLong,
+    /// Destino de más de [`MAX_SYMLINK_BYTES`]: se corta.
+    SymlinkTooLong,
+    /// Más de [`MAX_RECORD_ISSUES`] problemas en el registro: el resto no se guarda.
+    TooManyIssues,
 }
 
 impl SuspIssue {
@@ -103,6 +117,9 @@ impl SuspIssue {
             SuspIssue::SkipBeyondArea => "susp_skip_beyond_area",
             SuspIssue::NameRepeated => "rr_name_repeated",
             SuspIssue::SparseUnsupported => "rr_sparse_unsupported",
+            SuspIssue::NameTooLong => "rr_name_too_long",
+            SuspIssue::SymlinkTooLong => "rr_symlink_too_long",
+            SuspIssue::TooManyIssues => "susp_too_many_issues",
         }
     }
 }
@@ -143,6 +160,16 @@ impl fmt::Display for SuspIssue {
             SuspIssue::NameRepeated => write!(f, "nombre Rock Ridge (NM) repetido: se usa el primero"),
             SuspIssue::SparseUnsupported => {
                 write!(f, "fichero disperso Rock Ridge (SF): no se interpreta")
+            }
+            SuspIssue::NameTooLong => {
+                write!(f, "nombre Rock Ridge (NM) de más de {MAX_NAME_BYTES} bytes: se corta")
+            }
+            SuspIssue::SymlinkTooLong => write!(
+                f,
+                "destino del enlace simbólico (SL) de más de {MAX_SYMLINK_BYTES} bytes: se corta"
+            ),
+            SuspIssue::TooManyIssues => {
+                write!(f, "más de {MAX_RECORD_ISSUES} problemas en el registro: el resto no se detalla")
             }
         }
     }
@@ -203,9 +230,20 @@ pub struct SystemUse {
     pub rock: RockRidge,
     pub issues: Vec<SuspIssue>,
     pub continuations: u32,
+    /// Bytes de áreas de continuación pedidos.
+    pub continuation_bytes: usize,
 }
 
 impl SystemUse {
+    /// Añade un problema sin pasar de [`MAX_RECORD_ISSUES`].
+    fn issue(&mut self, i: SuspIssue) {
+        match self.issues.len().cmp(&MAX_RECORD_ISSUES) {
+            std::cmp::Ordering::Less => self.issues.push(i),
+            std::cmp::Ordering::Equal => self.issues.push(SuspIssue::TooManyIssues),
+            std::cmp::Ordering::Greater => {}
+        }
+    }
+
     /// `true` si `ER` declara Rock Ridge.
     pub fn declares_rock_ridge(&self) -> bool {
         self.extensions
@@ -232,7 +270,7 @@ pub fn parse_system_use(
         sl_sep: false,
     };
     let Some(first) = area.get(skip..) else {
-        st.su.issues.push(SuspIssue::SkipBeyondArea);
+        st.su.issue(SuspIssue::SkipBeyondArea);
         return Ok(st.su);
     };
     let mut cur = first.to_vec();
@@ -246,41 +284,36 @@ pub fn parse_system_use(
             break;
         };
         if st.su.continuations >= MAX_CE_HOPS {
-            st.su.issues.push(SuspIssue::TooManyContinuations);
+            st.su.issue(SuspIssue::TooManyContinuations);
             break;
         }
         if !seen.insert((block, offset)) {
-            st.su
-                .issues
-                .push(SuspIssue::ContinuationLoop { block, offset });
+            st.su.issue(SuspIssue::ContinuationLoop { block, offset });
             break;
         }
         if u64::from(offset) + u64::from(len) > 2048 {
             st.su
-                .issues
-                .push(SuspIssue::ContinuationBeyondBlock { block, offset, len });
+                .issue(SuspIssue::ContinuationBeyondBlock { block, offset, len });
         }
         total = total.saturating_add(len as usize);
         if total > MAX_SU_BYTES {
-            st.su.issues.push(SuspIssue::TooLarge);
+            st.su.issue(SuspIssue::TooLarge);
             break;
         }
         if len == 0 {
             break;
         }
         st.su.continuations += 1;
+        st.su.continuation_bytes += len as usize;
         match src.fetch(block, offset, len)? {
             CeFetch::Data(d) => cur = d,
             CeFetch::Unreadable(lbas) => {
                 st.su
-                    .issues
-                    .push(SuspIssue::ContinuationUnreadable { block, lbas });
+                    .issue(SuspIssue::ContinuationUnreadable { block, lbas });
                 break;
             }
             CeFetch::OutsideSource => {
-                st.su
-                    .issues
-                    .push(SuspIssue::ContinuationOutsideSource { block });
+                st.su.issue(SuspIssue::ContinuationOutsideSource { block });
                 break;
             }
         }
@@ -299,11 +332,11 @@ fn entries(b: &[u8], first_area: bool, st: &mut State) -> Option<(u32, u32, u32)
         }
         let len = usize::from(b[pos + 2]);
         if len < 4 || pos + len > b.len() {
-            st.su.issues.push(SuspIssue::Malformed { signature: s });
+            st.su.issue(SuspIssue::Malformed { signature: s });
             break;
         }
         let d = &b[pos + 4..pos + len];
-        let short = |st: &mut State| st.su.issues.push(SuspIssue::ShortEntry { signature: s });
+        let short = |st: &mut State| st.su.issue(SuspIssue::ShortEntry { signature: s });
         match &s {
             // Fin de esta área (una `CE` anterior se sigue igualmente).
             b"ST" => break,
@@ -360,14 +393,18 @@ fn entries(b: &[u8], first_area: bool, st: &mut State) -> Option<(u32, u32, u32)
                     short(st);
                 } else if st.nm_done {
                     if !st.su.issues.contains(&SuspIssue::NameRepeated) {
-                        st.su.issues.push(SuspIssue::NameRepeated);
+                        st.su.issue(SuspIssue::NameRepeated);
                     }
                 } else {
                     let fl = d[0];
                     // CURRENT (0x02) y PARENT (0x04) solo aparecen en `.` y `..`: sin nombre.
                     if fl & 0x06 == 0 {
                         let name = st.su.rock.name.get_or_insert_with(Vec::new);
-                        name.extend_from_slice(&d[1..]);
+                        let room = MAX_NAME_BYTES - name.len();
+                        name.extend_from_slice(&d[1..][..room.min(d.len() - 1)]);
+                        if d.len() - 1 > room && !st.su.issues.contains(&SuspIssue::NameTooLong) {
+                            st.su.issue(SuspIssue::NameTooLong);
+                        }
                     }
                     st.nm_done = fl & 0x01 == 0;
                 }
@@ -409,7 +446,7 @@ fn entries(b: &[u8], first_area: bool, st: &mut State) -> Option<(u32, u32, u32)
                 st.su.rock_ridge_entries = true;
                 st.su.rock.sparse = true;
                 if !st.su.issues.contains(&SuspIssue::SparseUnsupported) {
-                    st.su.issues.push(SuspIssue::SparseUnsupported);
+                    st.su.issue(SuspIssue::SparseUnsupported);
                 }
             }
             b"ZF" => {
@@ -431,14 +468,26 @@ fn entries(b: &[u8], first_area: bool, st: &mut State) -> Option<(u32, u32, u32)
     ce
 }
 
-fn symlink(mut c: &[u8], st: &mut State) {
-    let path = st.su.rock.symlink.get_or_insert_with(Vec::new);
+fn symlink(c: &[u8], st: &mut State) {
+    let mut path = st.su.rock.symlink.take().unwrap_or_default();
+    if path.len() < MAX_SYMLINK_BYTES {
+        components(c, &mut path, st);
+        if path.len() > MAX_SYMLINK_BYTES {
+            path.truncate(MAX_SYMLINK_BYTES);
+            st.su.issue(SuspIssue::SymlinkTooLong);
+        }
+    } else if !st.su.issues.contains(&SuspIssue::SymlinkTooLong) {
+        st.su.issue(SuspIssue::SymlinkTooLong);
+    }
+    st.su.rock.symlink = Some(path);
+}
+
+/// Añade a `path` los componentes de una entrada `SL` (menos de 1 KiB por entrada).
+fn components(mut c: &[u8], path: &mut Vec<u8>, st: &mut State) {
     while c.len() >= 2 {
         let (fl, n) = (c[0], usize::from(c[1]));
         let Some(content) = c.get(2..2 + n) else {
-            st.su
-                .issues
-                .push(SuspIssue::ShortEntry { signature: *b"SL" });
+            st.su.issue(SuspIssue::ShortEntry { signature: *b"SL" });
             return;
         };
         c = &c[2 + n..];
@@ -471,9 +520,7 @@ fn timestamps(d: &[u8], st: &mut State) {
             continue;
         }
         let Some(raw) = d.get(at..at + size) else {
-            st.su
-                .issues
-                .push(SuspIssue::ShortEntry { signature: *b"TF" });
+            st.su.issue(SuspIssue::ShortEntry { signature: *b"TF" });
             return;
         };
         at += size;
