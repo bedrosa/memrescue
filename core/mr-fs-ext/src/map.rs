@@ -8,9 +8,16 @@
 //! sin mapa (puntero imposible, bloque del árbol ilegible o dañado). Nada se adivina: un puntero
 //! fuera del volumen o un nodo dañado dejan su parte sin mapa.
 //!
-//! **Memoria acotada**: como mucho [`MAX_RUNS`] tramos por fichero (los contiguos se unen) y
-//! profundidad máxima 5 del árbol de extents (la del núcleo).
+//! Los huecos de un fichero vivo solo son ceros fiables si el mapa que los deja es coherente: con
+//! extents descartados, nodos dañados o con la suma incorrecta, o un límite alcanzado, lo que falta
+//! es `Unmapped`.
+//!
+//! **Memoria y trabajo acotados**: como mucho [`MAX_RUNS`] tramos por fichero (los contiguos se
+//! unen), profundidad máxima 5 del árbol de extents (la del núcleo), [`MAX_MAP_BLOCKS`] bloques de
+//! mapa por fichero, cada uno leído una sola vez (uno repetido es un mapa dañado: su rama queda sin
+//! mapa), y [`MAX_MAP_ISSUES`] problemas detallados (el resto se cuenta).
 
+use std::collections::HashSet;
 use std::fmt;
 
 use crate::read::{le16, le32};
@@ -19,6 +26,13 @@ use crate::ExtError;
 
 /// Máximo de tramos por fichero.
 pub const MAX_RUNS: usize = 1 << 20;
+/// Máximo de bloques del árbol o indirectos por fichero. El mayor fichero con punteros necesita
+/// unos 2^21 (bloques de 8 KiB: 2^32 bloques de datos y 2048 punteros por bloque).
+pub const MAX_MAP_BLOCKS: u64 = 1 << 22;
+/// Máximo de problemas del mapa que se guardan uno a uno.
+pub const MAX_MAP_ISSUES: usize = 1000;
+/// Bloques lógicos que admite un inodo con extents (`ee_block` de 32 bits).
+const MAX_EXTENT_BLOCKS: u64 = u32::MAX as u64;
 /// Profundidad máxima del árbol de extents.
 pub const MAX_EXTENT_DEPTH: u16 = 5;
 /// Firma de la cabecera de un nodo de extents.
@@ -103,6 +117,12 @@ pub enum MapIssue {
     MapBlockReused { block: u64 },
     /// Demasiados tramos: el resto queda sin mapa.
     TooManyRuns,
+    /// Bloque del árbol o indirecto ya usado en el mismo mapa (ciclo o puntero dañado).
+    MapBlockRepeated { block: u64 },
+    /// Demasiados bloques de mapa: el resto queda sin mapa.
+    TooManyMapBlocks,
+    /// Más problemas de los que se guardan.
+    MoreIssues { count: u64 },
 }
 
 impl MapIssue {
@@ -117,6 +137,9 @@ impl MapIssue {
             MapIssue::MapBlockOutside { .. } => "map_block_outside_source",
             MapIssue::MapBlockReused { .. } => "map_block_reused",
             MapIssue::TooManyRuns => "too_many_runs",
+            MapIssue::MapBlockRepeated { .. } => "map_block_repeated",
+            MapIssue::TooManyMapBlocks => "too_many_map_blocks",
+            MapIssue::MoreIssues { .. } => "more_map_issues",
         }
     }
 }
@@ -157,8 +180,82 @@ impl fmt::Display for MapIssue {
                 "el bloque del mapa {block} está asignado hoy: sus punteros pueden ser de otro fichero"
             ),
             MapIssue::TooManyRuns => write!(f, "demasiados tramos: el resto queda sin mapa"),
+            MapIssue::MapBlockRepeated { block } => write!(
+                f,
+                "el bloque del mapa {block} aparece más de una vez en el mismo fichero: su rama queda sin mapa"
+            ),
+            MapIssue::TooManyMapBlocks => {
+                write!(f, "demasiados bloques de mapa: el resto queda sin mapa")
+            }
+            MapIssue::MoreIssues { count } => {
+                write!(f, "{count} problemas más del mapa (no se detallan)")
+            }
         }
     }
+}
+
+impl MapIssue {
+    /// `true` si el problema quita validez a los huecos: puede faltar algo del mapa sin que se
+    /// sepa dónde.
+    fn hides_blocks(&self) -> bool {
+        matches!(
+            self,
+            MapIssue::ExtentHeader { .. }
+                | MapIssue::ExtentOutside { .. }
+                | MapIssue::ExtentOrder { .. }
+                | MapIssue::ExtentChecksum { .. }
+                | MapIssue::TooManyRuns
+                | MapIssue::MapBlockRepeated { .. }
+                | MapIssue::TooManyMapBlocks
+        )
+    }
+}
+
+/// Problemas de un mapa: los primeros [`MAX_MAP_ISSUES`] y el recuento del resto.
+#[derive(Default)]
+struct Issues {
+    list: Vec<MapIssue>,
+    more: u64,
+    hides_blocks: bool,
+    too_many_runs: bool,
+    too_many_blocks: bool,
+}
+
+impl Issues {
+    fn push(&mut self, i: MapIssue) {
+        self.hides_blocks |= i.hides_blocks();
+        // Los límites se anotan una vez y siempre se guardan.
+        let seen = match i {
+            MapIssue::TooManyRuns => Some(&mut self.too_many_runs),
+            MapIssue::TooManyMapBlocks => Some(&mut self.too_many_blocks),
+            _ => None,
+        };
+        match seen {
+            Some(true) => {}
+            Some(s) => {
+                *s = true;
+                self.list.push(i);
+            }
+            None if self.list.len() < MAX_MAP_ISSUES => self.list.push(i),
+            None => self.more += 1,
+        }
+    }
+
+    fn into_vec(mut self) -> Vec<MapIssue> {
+        if self.more > 0 {
+            self.list.push(MapIssue::MoreIssues { count: self.more });
+        }
+        self.list
+    }
+}
+
+/// Bloques lógicos que puede tener un inodo según su tipo de mapa.
+pub(crate) fn max_blocks(sb: &Superblock, extents: bool) -> u64 {
+    if extents {
+        return MAX_EXTENT_BLOCKS;
+    }
+    let per = u64::from(sb.block_size / 4);
+    (12 + per + per * per + per * per * per).min(MAX_EXTENT_BLOCKS)
 }
 
 /// Mapa resultante.
@@ -234,12 +331,19 @@ pub(crate) struct MapParams<'a> {
     pub deleted: bool,
     /// Semilla de suma del inodo (con `metadata_csum`).
     pub csum_seed: Option<u32>,
+    /// La suma del inodo es incorrecta: los huecos de su mapa tampoco son de fiar.
+    pub unverified: bool,
+    /// Límite de bloques de mapa ([`MAX_MAP_BLOCKS`]).
+    pub max_map_blocks: u64,
+    /// Cancelación (se consulta en cada bloque de mapa).
+    pub cancelled: &'a dyn Fn() -> bool,
 }
 
 /// Normaliza los tramos encontrados (ordenados por bloque lógico) para que cubran exactamente
-/// `[0, blocks)`: los huecos son `Hole` en un vivo y `Unmapped` en un borrado.
-fn finish(found: Vec<Run>, p: &MapParams<'_>, issues: &mut Vec<MapIssue>) -> Vec<Run> {
-    let gap = if p.deleted {
+/// `[0, blocks)`: los huecos son `Hole` en un vivo con el mapa coherente y `Unmapped` en un borrado o
+/// si el mapa tiene un problema que puede haber escondido bloques.
+fn finish(found: Vec<Run>, p: &MapParams<'_>, issues: &mut Issues) -> Vec<Run> {
+    let gap = if p.deleted || p.unverified || issues.hides_blocks {
         RunKind::Unmapped
     } else {
         RunKind::Hole
@@ -316,9 +420,22 @@ fn map_block(
     src: &dyn BlockSource,
     b: u64,
     p: &MapParams<'_>,
-    issues: &mut Vec<MapIssue>,
+    issues: &mut Issues,
+    seen: &mut HashSet<u64>,
     suspect: &mut bool,
 ) -> Result<Option<Vec<u8>>, ExtError> {
+    if (p.cancelled)() {
+        return Err(ExtError::Cancelled);
+    }
+    if seen.contains(&b) {
+        issues.push(MapIssue::MapBlockRepeated { block: b });
+        return Ok(None);
+    }
+    if seen.len() as u64 >= p.max_map_blocks {
+        issues.push(MapIssue::TooManyMapBlocks);
+        return Ok(None);
+    }
+    seen.insert(b);
     if p.deleted && src.block_alloc(b)? != Alloc::Free {
         if !*suspect {
             issues.push(MapIssue::MapBlockReused { block: b });
@@ -372,9 +489,9 @@ pub(crate) fn map_extents(
     root: &[u8; 60],
     p: &MapParams<'_>,
 ) -> Result<BlockMap, ExtError> {
-    let mut issues = Vec::new();
+    let mut issues = Issues::default();
     let mut found = Vec::new();
-    let mut meta = 0u64;
+    let mut seen = HashSet::new();
     match header(root, 4) {
         Err(reason) => {
             issues.push(MapIssue::ExtentHeader {
@@ -398,15 +515,15 @@ pub(crate) fn map_extents(
                 p,
                 &mut found,
                 &mut issues,
-                &mut meta,
+                &mut seen,
             )?;
         }
     }
     let runs = finish(found, p, &mut issues);
     Ok(BlockMap {
         runs,
-        issues,
-        meta_blocks: meta,
+        issues: issues.into_vec(),
+        meta_blocks: seen.len() as u64,
     })
 }
 
@@ -420,14 +537,18 @@ fn walk_node(
     suspect: bool,
     p: &MapParams<'_>,
     found: &mut Vec<Run>,
-    issues: &mut Vec<MapIssue>,
-    meta: &mut u64,
+    issues: &mut Issues,
+    seen: &mut HashSet<u64>,
 ) -> Result<(), ExtError> {
     let n = usize::from(h.entries);
     let end_of_fs = p.sb.blocks_count;
     let next_logical = |found: &Vec<Run>| found.last().map_or(0, |r| r.logical + r.len);
     if h.depth == 0 {
         for i in 0..n {
+            if found.len() > MAX_RUNS {
+                issues.push(MapIssue::TooManyRuns);
+                return Ok(());
+            }
             let o = 12 + 12 * i;
             let lblk = u64::from(le32(node, o));
             let raw_len = le16(node, o + 4);
@@ -463,15 +584,15 @@ fn walk_node(
                     suspect,
                 },
             });
-            if found.len() > MAX_RUNS {
-                issues.push(MapIssue::TooManyRuns);
-                return Ok(());
-            }
         }
         return Ok(());
     }
     let bs = p.sb.block_size as usize;
     for i in 0..n {
+        if found.len() > MAX_RUNS {
+            issues.push(MapIssue::TooManyRuns);
+            return Ok(());
+        }
         let o = 12 + 12 * i;
         let lblk = u64::from(le32(node, o));
         let child = u64::from(le32(node, o + 4)) | (u64::from(le16(node, o + 8)) << 32);
@@ -505,8 +626,7 @@ fn walk_node(
             break;
         }
         let mut s = suspect;
-        *meta += 1;
-        let Some(data) = map_block(src, child, p, issues, &mut s)? else {
+        let Some(data) = map_block(src, child, p, issues, seen, &mut s)? else {
             unmapped(found);
             continue;
         };
@@ -548,11 +668,8 @@ fn walk_node(
             p,
             found,
             issues,
-            meta,
+            seen,
         )?;
-        if found.len() > MAX_RUNS {
-            return Ok(());
-        }
     }
     let _ = at;
     Ok(())
@@ -564,12 +681,12 @@ pub(crate) fn map_indirect(
     iblock: &[u8; 60],
     p: &MapParams<'_>,
 ) -> Result<BlockMap, ExtError> {
-    let mut issues = Vec::new();
+    let mut issues = Issues::default();
     let mut acc = Acc {
         runs: Vec::new(),
         full: false,
     };
-    let mut meta = 0u64;
+    let mut seen = HashSet::new();
     let per = u64::from(p.sb.block_size / 4);
     let ptr = |i: usize| u64::from(le32(iblock, 4 * i));
     let mut logical = 0u64;
@@ -594,20 +711,20 @@ pub(crate) fn map_indirect(
             p,
             &mut acc,
             &mut issues,
-            &mut meta,
+            &mut seen,
             false,
         )?;
         logical = logical.saturating_add(span);
         span = span.saturating_mul(per);
     }
-    let runs = finish(acc.runs, p, &mut issues);
-    if acc.full && !issues.contains(&MapIssue::TooManyRuns) {
+    if acc.full {
         issues.push(MapIssue::TooManyRuns);
     }
+    let runs = finish(acc.runs, p, &mut issues);
     Ok(BlockMap {
         runs,
-        issues,
-        meta_blocks: meta,
+        issues: issues.into_vec(),
+        meta_blocks: seen.len() as u64,
     })
 }
 
@@ -616,7 +733,7 @@ fn leaf(
     logical: u64,
     p: &MapParams<'_>,
     acc: &mut Acc,
-    issues: &mut Vec<MapIssue>,
+    issues: &mut Issues,
     suspect: bool,
 ) {
     let kind = if ptr == 0 {
@@ -652,8 +769,8 @@ fn indirect(
     span: u64,
     p: &MapParams<'_>,
     acc: &mut Acc,
-    issues: &mut Vec<MapIssue>,
-    meta: &mut u64,
+    issues: &mut Issues,
+    seen: &mut HashSet<u64>,
     suspect: bool,
 ) -> Result<(), ExtError> {
     if ptr == 0 || logical >= p.blocks {
@@ -672,9 +789,8 @@ fn indirect(
         });
         return Ok(());
     }
-    *meta += 1;
     let mut s = suspect;
-    let Some(data) = map_block(src, ptr, p, issues, &mut s)? else {
+    let Some(data) = map_block(src, ptr, p, issues, seen, &mut s)? else {
         acc.push(Run {
             logical,
             len: cover,
@@ -693,8 +809,138 @@ fn indirect(
         if level == 1 {
             leaf(q, l, p, acc, issues, s);
         } else {
-            indirect(src, q, level - 1, l, child_span, p, acc, issues, meta, s)?;
+            indirect(src, q, level - 1, l, child_span, p, acc, issues, seen, s)?;
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::superblock::{parse_superblock, tests::minimal, SuperMode};
+
+    const PER_LEAF: u64 = (65536 - 12) / 12;
+
+    fn header_bytes(b: &mut [u8], entries: u64, max: u64, depth: u16) {
+        b[0..2].copy_from_slice(&EXTENT_MAGIC.to_le_bytes());
+        b[2..4].copy_from_slice(&(entries as u16).to_le_bytes());
+        b[4..6].copy_from_slice(&(max as u16).to_le_bytes());
+        b[6..8].copy_from_slice(&depth.to_le_bytes());
+    }
+
+    fn index(b: &mut [u8], i: u64, lblk: u64, child: u64) {
+        let o = 12 + 12 * i as usize;
+        b[o..o + 4].copy_from_slice(&(lblk as u32).to_le_bytes());
+        b[o + 4..o + 8].copy_from_slice(&(child as u32).to_le_bytes());
+    }
+
+    /// Bloque 1: índice con `leaves` hojas (bloques 10 y siguientes) llenas de extents de un
+    /// bloque, todos contiguos.
+    struct Contiguous {
+        leaves: u64,
+    }
+
+    impl BlockSource for Contiguous {
+        fn block(&self, b: u64) -> Result<BlockData, ExtError> {
+            let mut d = vec![0u8; 65536];
+            if b == 1 {
+                header_bytes(&mut d, self.leaves, PER_LEAF, 1);
+                for i in 0..self.leaves {
+                    index(&mut d, i, i * PER_LEAF, 10 + i);
+                }
+            } else {
+                header_bytes(&mut d, PER_LEAF, PER_LEAF, 0);
+                for i in 0..PER_LEAF {
+                    let l = (b - 10) * PER_LEAF + i;
+                    let o = 12 + 12 * i as usize;
+                    d[o..o + 4].copy_from_slice(&(l as u32).to_le_bytes());
+                    d[o + 4] = 1;
+                    d[o + 8..o + 12].copy_from_slice(&(1000 + l as u32).to_le_bytes());
+                }
+            }
+            Ok(BlockData::Ok(d))
+        }
+        fn block_alloc(&self, _: u64) -> Result<Alloc, ExtError> {
+            Ok(Alloc::Used)
+        }
+    }
+
+    fn big_superblock() -> Superblock {
+        let mut sb = parse_superblock(&minimal(), SuperMode::Tolerant).unwrap();
+        sb.block_size = 65536;
+        sb.blocks_count = 1 << 32;
+        sb
+    }
+
+    /// Lista de extents por encima de `MAX_RUNS`: el resto del fichero vivo queda sin mapa.
+    #[test]
+    fn the_tail_after_too_many_extents_is_unmapped() {
+        let sb = big_superblock();
+        let leaves = MAX_RUNS as u64 / PER_LEAF + 2;
+        let blocks = leaves * PER_LEAF;
+        let mut root = [0u8; 60];
+        header_bytes(&mut root, 1, 4, 2);
+        index(&mut root, 0, 0, 1);
+        let p = MapParams {
+            sb: &sb,
+            blocks,
+            deleted: false,
+            csum_seed: None,
+            unverified: false,
+            max_map_blocks: MAX_MAP_BLOCKS,
+            cancelled: &|| false,
+        };
+        let m = map_extents(&Contiguous { leaves }, &root, &p).unwrap();
+        assert!(m.issues.contains(&MapIssue::TooManyRuns));
+        let last = m.runs.last().unwrap();
+        assert_eq!(last.kind, RunKind::Unmapped);
+        assert_eq!(last.logical + last.len, blocks);
+    }
+
+    /// Bloque de punteros `b`: todos apuntan a bloques distintos según `b`.
+    struct Fan;
+
+    impl BlockSource for Fan {
+        fn block(&self, b: u64) -> Result<BlockData, ExtError> {
+            let mut d = vec![0u8; 1024];
+            for i in 0..256u64 {
+                let v = (100 + (b % 1000) * 256 + i) as u32;
+                d[4 * i as usize..4 * i as usize + 4].copy_from_slice(&v.to_le_bytes());
+            }
+            Ok(BlockData::Ok(d))
+        }
+        fn block_alloc(&self, _: u64) -> Result<Alloc, ExtError> {
+            Ok(Alloc::Used)
+        }
+    }
+
+    #[test]
+    fn map_block_budget_and_cancellation() {
+        let mut sb = parse_superblock(&minimal(), SuperMode::Tolerant).unwrap();
+        sb.blocks_count = 1 << 32;
+        let mut root = [0u8; 60];
+        root[52] = 1; // doble indirecto en el bloque 1
+        let p = MapParams {
+            sb: &sb,
+            blocks: 12 + 256 + 65536,
+            deleted: false,
+            csum_seed: None,
+            unverified: false,
+            max_map_blocks: 10,
+            cancelled: &|| false,
+        };
+        let m = map_indirect(&Fan, &root, &p).unwrap();
+        assert_eq!(m.meta_blocks, 10);
+        assert_eq!(m.issues, vec![MapIssue::TooManyMapBlocks]);
+        assert_eq!(m.runs.last().unwrap().kind, RunKind::Unmapped);
+        let p = MapParams {
+            cancelled: &|| true,
+            ..p
+        };
+        assert!(matches!(
+            map_indirect(&Fan, &root, &p),
+            Err(ExtError::Cancelled)
+        ));
+    }
 }

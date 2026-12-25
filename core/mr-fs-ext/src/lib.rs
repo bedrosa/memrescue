@@ -79,6 +79,9 @@ pub enum ExtError {
     NotADirectory { path: String },
     #[error("lectura de {len} bytes (máximo {max} por petición)")]
     ReadTooLarge { len: usize, max: usize },
+    /// Cancelado por el observador.
+    #[error("operación cancelada")]
+    Cancelled,
     /// Incoherencia interna (nunca debería ocurrir con datos del origen).
     #[error("error interno del lector Ext: {0}")]
     Internal(&'static str),
@@ -95,6 +98,7 @@ impl ExtError {
             ExtError::InvalidPath { .. } => "invalid_path",
             ExtError::NotADirectory { .. } => "not_a_directory",
             ExtError::ReadTooLarge { .. } => "read_too_large",
+            ExtError::Cancelled => "cancelled",
             ExtError::Internal(_) => "internal",
         }
     }

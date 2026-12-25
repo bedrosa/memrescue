@@ -26,7 +26,10 @@ use crate::file::{
 };
 use crate::group::{check_locations, parse_desc, GroupDesc, GroupProblem, GroupState};
 use crate::inode::{flags, parse_inode, FileType, Inode, ROOT_INO};
-use crate::map::{map_extents, map_indirect, Alloc, BlockData, BlockSource, MapParams, RunKind};
+use crate::map::{
+    map_extents, map_indirect, max_blocks, Alloc, BlockData, BlockSource, MapParams, RunKind,
+    MAX_MAP_BLOCKS, MAX_RUNS,
+};
 use crate::read::{read_span, Span};
 use crate::superblock::{
     compat, incompat, parse_superblock, SuperError, SuperMode, SuperNote, Superblock,
@@ -42,6 +45,10 @@ pub const MAX_DEPTH: usize = 256;
 pub const MAX_TREE_ENTRIES: usize = 1 << 22;
 /// Entradas máximas de un directorio.
 pub const MAX_DIR_ENTRIES: usize = 1 << 21;
+/// Bloques máximos que se leen de un directorio.
+pub const MAX_DIR_BLOCKS: u64 = 1 << 20;
+/// Problemas de un directorio que se guardan uno a uno (el resto se cuenta).
+pub const MAX_DIR_ISSUES: usize = 10_000;
 /// Inodos borrados máximos de una búsqueda.
 pub const MAX_DELETED_INODES: usize = 1 << 20;
 /// Anomalías de grupo que se guardan una a una (el resto se cuenta).
@@ -484,6 +491,13 @@ impl DirEntry {
         self.file_type() == FileType::Directory
     }
 
+    /// Entrada (viva o borrada) cuyo inodo no se pudo leer, o viva con un inodo sin tipo válido:
+    /// no se sabe qué contiene.
+    pub fn is_unreadable(&self) -> bool {
+        self.status == EntryStatus::Unavailable
+            || (self.status == EntryStatus::Live && self.file_type() == FileType::Unknown)
+    }
+
     pub fn size(&self) -> u64 {
         self.info.as_ref().map_or(0, |i| i.size)
     }
@@ -553,6 +567,13 @@ pub enum ListingIssue {
         reason: &'static str,
     },
     TooManyEntries,
+    /// Más bloques de los que se leen de un directorio ([`MAX_DIR_BLOCKS`]).
+    TooManyBlocks,
+    /// Más problemas de los que se guardan; `incomplete` = alguno puede esconder entradas.
+    MoreIssues {
+        count: u64,
+        incomplete: bool,
+    },
     /// Entrada viva cuyo inodo está libre según su mapa de bits.
     LiveEntryFreeInode {
         name: Vec<u8>,
@@ -573,6 +594,8 @@ impl ListingIssue {
             ListingIssue::BlockReused { .. } => "dir_block_reused",
             ListingIssue::HtreeInvalid { .. } => "htree_invalid",
             ListingIssue::TooManyEntries => "too_many_entries",
+            ListingIssue::TooManyBlocks => "too_many_dir_blocks",
+            ListingIssue::MoreIssues { .. } => "more_dir_issues",
             ListingIssue::LiveEntryFreeInode { .. } => "live_entry_free_inode",
         }
     }
@@ -583,6 +606,24 @@ impl ListingIssue {
             self,
             ListingIssue::BlockUnreadable { .. } | ListingIssue::BlockOutside { .. }
         )
+    }
+
+    /// `true` si por este problema el listado puede no ser completo o correcto (bloques ilegibles,
+    /// sin mapa o dañados, sumas incorrectas, límites, inodo no disponible, entrada viva de un
+    /// inodo libre). No lo son un índice hash no válido (el directorio se lee entero de forma
+    /// lineal) ni lo normal en un directorio borrado: mapa borrado o bloques ya reutilizados.
+    pub fn is_incomplete(&self) -> bool {
+        match self {
+            ListingIssue::HtreeInvalid { .. }
+            | ListingIssue::BlockReused { .. }
+            | ListingIssue::Layout(
+                LayoutIssue::MapErased
+                | LayoutIssue::BlocksAllocated { .. }
+                | LayoutIssue::Encrypted,
+            ) => false,
+            ListingIssue::MoreIssues { incomplete, .. } => *incomplete,
+            _ => true,
+        }
     }
 }
 
@@ -613,6 +654,12 @@ impl fmt::Display for ListingIssue {
                 "índice hash no válido ({reason}): el directorio se lee de forma lineal"
             ),
             ListingIssue::TooManyEntries => write!(f, "demasiadas entradas: el resto no se lee"),
+            ListingIssue::TooManyBlocks => {
+                write!(f, "demasiados bloques de directorio: el resto no se lee")
+            }
+            ListingIssue::MoreIssues { count, .. } => {
+                write!(f, "{count} problemas más del directorio (no se detallan)")
+            }
             ListingIssue::LiveEntryFreeInode { name, inode } => write!(
                 f,
                 "la entrada viva «{}» apunta al inodo {inode}, libre en su mapa de bits",
@@ -640,6 +687,30 @@ impl DirListing {
     /// Bloques ilegibles (entradas no interpretadas).
     pub fn unreadable_blocks(&self) -> usize {
         self.issues.iter().filter(|i| i.is_unreadable()).count()
+    }
+
+    /// `true` si pueden faltar entradas o no ser correctas.
+    pub fn is_incomplete(&self) -> bool {
+        self.issues.iter().any(ListingIssue::is_incomplete)
+    }
+
+    /// Anota un problema: los primeros [`MAX_DIR_ISSUES`] y el recuento del resto.
+    fn note(&mut self, i: ListingIssue) {
+        if self.issues.len() < MAX_DIR_ISSUES {
+            self.issues.push(i);
+            return;
+        }
+        let inc = i.is_incomplete();
+        match self.issues.last_mut() {
+            Some(ListingIssue::MoreIssues { count, incomplete }) => {
+                *count += 1;
+                *incomplete |= inc;
+            }
+            _ => self.issues.push(ListingIssue::MoreIssues {
+                count: 1,
+                incomplete: inc,
+            }),
+        }
     }
 
     /// Entradas vivas.
@@ -673,6 +744,13 @@ pub struct DirProblem {
     pub issues: Vec<ListingIssue>,
 }
 
+impl DirProblem {
+    /// `true` si el listado del directorio puede no ser completo o correcto.
+    pub fn is_incomplete(&self) -> bool {
+        self.issues.iter().any(ListingIssue::is_incomplete)
+    }
+}
+
 /// Resumen de un recorrido.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WalkSummary {
@@ -680,7 +758,16 @@ pub struct WalkSummary {
     pub problems: Vec<DirProblem>,
     /// Directorios ya visitados que se vuelven a encontrar (no se siguen).
     pub cycles: usize,
+    /// No se recorrió todo: límite de entradas ([`MAX_TREE_ENTRIES`]) o de profundidad
+    /// ([`MAX_DEPTH`]).
     pub truncated: bool,
+}
+
+impl WalkSummary {
+    /// `true` si pueden faltar entradas en el recorrido.
+    pub fn is_incomplete(&self) -> bool {
+        self.truncated || self.cycles > 0 || self.problems.iter().any(DirProblem::is_incomplete)
+    }
 }
 
 /// Observador de operaciones largas.
@@ -713,6 +800,13 @@ pub struct DeletedScan {
     pub unreadable_inodes: u64,
     /// Grupos nunca inicializados (sin examinar).
     pub uninit_groups: u32,
+}
+
+impl DeletedScan {
+    /// `true` si pueden faltar inodos borrados.
+    pub fn is_incomplete(&self) -> bool {
+        self.truncated || self.unreadable_inodes > 0 || !self.unusable_groups.is_empty()
+    }
 }
 
 #[derive(Debug)]
@@ -1260,6 +1354,16 @@ impl ExtVolume {
     /// Disposición de los datos del inodo `i`; `deleted` = inodo libre (se comprueba la
     /// asignación de cada bloque y los huecos no se presentan como ceros).
     pub fn layout(&self, i: &Inode, deleted: bool) -> Result<FileLayout, ExtError> {
+        self.layout_with(i, deleted, &NoObserver)
+    }
+
+    /// Como [`ExtVolume::layout`], cancelable ([`ExtError::Cancelled`]).
+    pub fn layout_with(
+        &self,
+        i: &Inode,
+        deleted: bool,
+        obs: &dyn Observer,
+    ) -> Result<FileLayout, ExtError> {
         let sb = &self.info.sb;
         let bs = sb.block_size;
         let mut issues = Vec::new();
@@ -1297,7 +1401,15 @@ impl ExtVolume {
                 layout.issues.push(LayoutIssue::InlineIncomplete);
             }
             d.truncate(i.size.min(d.len() as u64) as usize);
-            let complete = d.len() as u64 == i.size;
+            let complete = d.len() as u64 == i.size && i.checksum_ok != Some(false);
+            // Los datos en línea caben en el inodo: un tamaño mayor que un bloque es imposible.
+            if i.size > u64::from(bs) {
+                layout.issues.push(LayoutIssue::SizeImpossible {
+                    declared: i.size,
+                    max: u64::from(bs),
+                });
+                layout.size = d.len() as u64;
+            }
             layout.inline = Some(d);
             if deleted {
                 layout.recoverability = Some(if i.size == 0 {
@@ -1311,15 +1423,21 @@ impl ExtVolume {
             }
             return Ok(layout);
         }
-        let blocks = i.size.div_ceil(u64::from(bs));
+        let extents = i.has_flag(flags::EXTENTS);
+        let max = max_blocks(sb, extents);
+        let declared = i.size.div_ceil(u64::from(bs));
+        let blocks = declared.min(max);
         let seed = sb.metadata_csum().then(|| i.csum_seed(sb));
         let p = MapParams {
             sb,
             blocks,
             deleted,
             csum_seed: seed,
+            unverified: i.checksum_ok == Some(false),
+            max_map_blocks: MAX_MAP_BLOCKS,
+            cancelled: &|| obs.cancelled(),
         };
-        let map = if i.has_flag(flags::EXTENTS) {
+        let mut map = if extents {
             map_extents(self, &i.block, &p)?
         } else {
             map_indirect(self, &i.block, &p)?
@@ -1327,8 +1445,24 @@ impl ExtVolume {
         layout
             .issues
             .extend(map.issues.iter().cloned().map(LayoutIssue::Map));
+        if declared > max {
+            layout.issues.push(LayoutIssue::SizeImpossible {
+                declared: i.size,
+                max: max * u64::from(bs),
+            });
+            while map
+                .runs
+                .last()
+                .is_some_and(|r| !matches!(r.kind, RunKind::Mapped { .. }))
+            {
+                map.runs.pop();
+            }
+            let end = map.runs.last().map_or(0, |r| r.logical + r.len);
+            layout.size = end * u64::from(bs);
+        }
         let (mut free, mut used, mut unknown, mut needed, mut mapped) =
             (0u64, 0u64, 0u64, 0u64, 0u64);
+        let mut too_many = false;
         for r in &map.runs {
             match r.kind {
                 RunKind::Hole => layout.extents.push(Extent {
@@ -1372,6 +1506,20 @@ impl ExtVolume {
                         continue;
                     }
                     for k in 0..r.len {
+                        if k % 4096 == 0 && obs.cancelled() {
+                            return Err(ExtError::Cancelled);
+                        }
+                        if layout.extents.len() >= MAX_RUNS {
+                            // Los bloques que no se examinan cuentan como necesarios y no libres.
+                            too_many = true;
+                            layout.extents.push(Extent {
+                                logical: r.logical + k,
+                                len: r.len - k,
+                                physical: None,
+                                state: RangeState::Unmapped,
+                            });
+                            break;
+                        }
                         let a = if suspect {
                             Alloc::Used
                         } else {
@@ -1396,6 +1544,9 @@ impl ExtVolume {
                 }
             }
         }
+        if too_many {
+            layout.issues.push(LayoutIssue::TooManyExtents);
+        }
         if used > 0 {
             layout
                 .issues
@@ -1410,7 +1561,12 @@ impl ExtVolume {
             layout.recoverability = Some(if i.size == 0 || mapped == 0 {
                 layout.issues.push(LayoutIssue::MapErased);
                 Recoverability::None
-            } else if free == needed {
+            } else if free == needed
+                && layout
+                    .issues
+                    .iter()
+                    .all(|i| matches!(i, LayoutIssue::Encrypted | LayoutIssue::Compressed))
+            {
                 Recoverability::Full
             } else if free > 0 {
                 Recoverability::Partial
@@ -1426,9 +1582,18 @@ impl ExtVolume {
     /// Disposición de los datos de una entrada (vivos, borrados con su inodo libre, y sin datos
     /// en los demás casos).
     pub fn entry_layout(&self, e: &DirEntry) -> Result<FileLayout, ExtError> {
+        self.entry_layout_with(e, &NoObserver)
+    }
+
+    /// Como [`ExtVolume::entry_layout`], cancelable ([`ExtError::Cancelled`]).
+    pub fn entry_layout_with(
+        &self,
+        e: &DirEntry,
+        obs: &dyn Observer,
+    ) -> Result<FileLayout, ExtError> {
         match (&e.status, &e.info) {
-            (EntryStatus::Live, Some(i)) => self.layout(i, false),
-            (EntryStatus::Deleted, Some(i)) => self.layout(i, true),
+            (EntryStatus::Live, Some(i)) => self.layout_with(i, false, obs),
+            (EntryStatus::Deleted, Some(i)) => self.layout_with(i, true, obs),
             (s, _) => Ok(FileLayout {
                 ino: e.inode,
                 size: 0,
@@ -1555,12 +1720,12 @@ impl ExtVolume {
         let inode = match self.inode(ino)? {
             InodeRead::Ok(i) => i,
             _ => {
-                l.issues.push(ListingIssue::InodeUnavailable);
+                l.note(ListingIssue::InodeUnavailable);
                 return Ok(l);
             }
         };
         if !inode.is_dir() {
-            l.issues.push(ListingIssue::NotADirectory);
+            l.note(ListingIssue::NotADirectory);
             return Ok(l);
         }
         let sb = &self.info.sb;
@@ -1585,7 +1750,7 @@ impl ExtVolume {
             let p = parse_block(&inode.block[4..], &o);
             raws.extend(p.entries);
             for i in p.issues {
-                l.issues.push(ListingIssue::Block {
+                l.note(ListingIssue::Block {
                     logical: 0,
                     issue: i,
                 });
@@ -1595,7 +1760,7 @@ impl ExtVolume {
                     let p = parse_block(x, &o);
                     raws.extend(p.entries);
                     for i in p.issues {
-                        l.issues.push(ListingIssue::Block {
+                        l.note(ListingIssue::Block {
                             logical: 1,
                             issue: i,
                         });
@@ -1606,11 +1771,12 @@ impl ExtVolume {
             let layout = self.layout(&inode, in_deleted)?;
             for i in &layout.issues {
                 if !matches!(i, LayoutIssue::BlocksAllocated { .. }) {
-                    l.issues.push(ListingIssue::Layout(i.clone()));
+                    l.note(ListingIssue::Layout(i.clone()));
                 }
             }
             let indexed = inode.has_flag(flags::INDEX);
             let bs = u64::from(sb.block_size);
+            let mut visited = 0u64;
             'ext: for e in &layout.extents {
                 match (e.state, e.physical) {
                     (RangeState::Data, Some(phys)) => {
@@ -1619,15 +1785,19 @@ impl ExtVolume {
                             if logical * bs >= inode.size.max(bs) {
                                 break 'ext;
                             }
+                            if visited >= MAX_DIR_BLOCKS {
+                                l.note(ListingIssue::TooManyBlocks);
+                                break 'ext;
+                            }
+                            visited += 1;
                             let data = match self.read_block(phys + k)? {
                                 BlockData::Ok(d) => d,
                                 BlockData::Unreadable(lbas) => {
-                                    l.issues
-                                        .push(ListingIssue::BlockUnreadable { logical, lbas });
+                                    l.note(ListingIssue::BlockUnreadable { logical, lbas });
                                     continue;
                                 }
                                 BlockData::Outside => {
-                                    l.issues.push(ListingIssue::BlockOutside { logical });
+                                    l.note(ListingIssue::BlockOutside { logical });
                                     continue;
                                 }
                             };
@@ -1637,16 +1807,14 @@ impl ExtVolume {
                                 o.dx_root = true;
                                 match parse_dx_root(&data, sb.block_size) {
                                     Ok(r) => l.htree = Some(r),
-                                    Err(reason) => {
-                                        l.issues.push(ListingIssue::HtreeInvalid { reason })
-                                    }
+                                    Err(reason) => l.note(ListingIssue::HtreeInvalid { reason }),
                                 }
                             } else if indexed && parse_dx_node(&data, sb.block_size).is_some() {
                                 continue;
                             }
                             let p = parse_block(&data, &o);
                             for i in p.issues {
-                                l.issues.push(ListingIssue::Block { logical, issue: i });
+                                l.note(ListingIssue::Block { logical, issue: i });
                             }
                             for r in p.entries {
                                 if r.name == b"." {
@@ -1661,19 +1829,19 @@ impl ExtVolume {
                                 raws.push(r);
                             }
                             if raws.len() > MAX_DIR_ENTRIES {
-                                l.issues.push(ListingIssue::TooManyEntries);
+                                l.note(ListingIssue::TooManyEntries);
                                 break 'ext;
                             }
                         }
                     }
                     (RangeState::PossiblyOverwritten, _) => {
-                        for k in 0..e.len {
-                            l.issues.push(ListingIssue::BlockReused {
+                        for k in 0..e.len.min(MAX_DIR_BLOCKS) {
+                            l.note(ListingIssue::BlockReused {
                                 logical: e.logical + k,
                             });
                         }
                     }
-                    (RangeState::Unmapped, _) => l.issues.push(ListingIssue::BlockUnmapped {
+                    (RangeState::Unmapped, _) => l.note(ListingIssue::BlockUnmapped {
                         logical: e.logical,
                         blocks: e.len,
                     }),
@@ -1687,7 +1855,7 @@ impl ExtVolume {
             }
             let e = self.classify(&r, in_deleted)?;
             if e.status == EntryStatus::Live && self.inode_allocation(e.inode)? == Alloc::Free {
-                l.issues.push(ListingIssue::LiveEntryFreeInode {
+                l.note(ListingIssue::LiveEntryFreeInode {
                     name: e.name.clone(),
                     inode: e.inode,
                 });
@@ -1812,10 +1980,11 @@ impl ExtVolume {
                 let my_index = index;
                 index += 1;
                 let e = item.entry;
-                let descend = e.is_dir()
-                    && matches!(e.status, EntryStatus::Live | EntryStatus::Deleted)
-                    && depth + 1 < MAX_DEPTH;
-                if descend {
+                let descend =
+                    e.is_dir() && matches!(e.status, EntryStatus::Live | EntryStatus::Deleted);
+                if descend && depth + 1 >= MAX_DEPTH {
+                    s.truncated = true;
+                } else if descend {
                     let d = e.status == EntryStatus::Deleted;
                     if seen.insert((e.inode, d)) {
                         subdirs.push((e.inode, d, p, Some(my_index), depth + 1));

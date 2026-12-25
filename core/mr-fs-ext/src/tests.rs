@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use mr_io::{BlockDevice, FaultyDevice, MemDevice};
 
-use crate::testvol::{content, Builder, Options};
+use crate::testvol::{content, inode_offset, put32, Builder, Options};
 use crate::*;
 
 fn open(img: Vec<u8>) -> ExtVolume {
@@ -417,4 +417,192 @@ fn names_are_lossless() {
         "año".encode_utf16().collect::<Vec<_>>()
     );
     assert_eq!(name_units(&[b'a', 0xFF, b'b']), vec![0x61, 0xDCFF, 0x62]);
+}
+
+fn ext4_without_checksums() -> Options {
+    Options {
+        metadata_csum: false,
+        ..Options::ext4()
+    }
+}
+
+/// Sector ilegible en la tabla de inodos: los ficheros vivos de ese sector no están completos.
+#[test]
+fn unreadable_inode_is_never_a_complete_empty_file() {
+    let mut b = Builder::new(Options::ext4());
+    let root = b.root();
+    let inos: Vec<u32> = (0..8)
+        .map(|k| b.file(root, &format!("f{k}"), &content(k, 1000)))
+        .collect();
+    let img = b.finish();
+    let lba = (inode_offset(&img, inos[4]) / 512) as u64;
+    let dev: Arc<dyn BlockDevice> =
+        Arc::new(FaultyDevice::new(MemDevice::new(img, 512).unwrap()).with_bad([lba]));
+    let vol = ExtVolume::open(dev, OpenOptions::default()).unwrap();
+    let bad: Vec<DirEntry> = vol
+        .list_dir(ROOT_INO)
+        .unwrap()
+        .entries
+        .into_iter()
+        .filter(|e| e.status == EntryStatus::Unavailable)
+        .collect();
+    assert_eq!(bad.len(), 2);
+    for e in &bad {
+        let l = vol.entry_layout(e).unwrap();
+        assert!(l.issues.contains(&LayoutIssue::InodeUnavailable));
+        assert!(!l.is_complete());
+    }
+}
+
+/// Un extent dañado descarta los siguientes: su sitio es `unmapped`, nunca un hueco fiable.
+#[test]
+fn skipped_extents_are_unmapped_and_not_trusted_zeros() {
+    let mut b = Builder::new(ext4_without_checksums());
+    let root = b.root();
+    let data = content(7, 4 * 4096);
+    let ino = b.fragmented_file(root, "f", &data);
+    let mut img = b.finish();
+    let at = inode_offset(&img, ino) + 0x28 + 12;
+    put32(&mut img, at, 1_000_000);
+    let vol = open(img);
+    let e = entry(&vol, ROOT_INO, "f", false);
+    let l = vol.entry_layout(&e).unwrap();
+    assert!(l
+        .issues
+        .iter()
+        .any(|i| matches!(i, LayoutIssue::Map(MapIssue::ExtentOrder { .. }))));
+    assert!(!l.is_complete());
+    let (_, rep) = read_all(&vol, &l);
+    assert_eq!(rep.count(RangeState::Sparse), 0);
+    assert_eq!(rep.untrusted_bytes(), data.len() as u64);
+}
+
+/// Sumas incorrectas del inodo o de un nodo de extents: el fichero no es íntegro.
+#[test]
+fn wrong_checksums_make_the_file_incomplete() {
+    let mut b = Builder::new(Options::ext4());
+    let root = b.root();
+    let ino = b.fragmented_file(root, "f", &content(7, 13 * 4096));
+    let good = b.finish();
+    let at = inode_offset(&good, ino);
+    // Hoja de extents: el segundo extent apunta a otro bloque del volumen.
+    let leaf = u32::from_le_bytes(good[at + 0x38..at + 0x3C].try_into().unwrap()) as usize * 4096;
+    let mut img = good.clone();
+    img[leaf + 12 + 12 + 8] ^= 1;
+    let vol = open(img);
+    let l = vol
+        .entry_layout(&entry(&vol, ROOT_INO, "f", false))
+        .unwrap();
+    assert!(l
+        .issues
+        .iter()
+        .any(|i| matches!(i, LayoutIssue::Map(MapIssue::ExtentChecksum { .. }))));
+    assert!(!l.is_complete());
+    let mut img = good;
+    img[at + 0x10] ^= 1;
+    let vol = open(img);
+    let l = vol
+        .entry_layout(&entry(&vol, ROOT_INO, "f", false))
+        .unwrap();
+    assert_eq!(l.issues, vec![LayoutIssue::InodeChecksum]);
+    assert!(!l.is_complete());
+}
+
+/// Lo mismo en un borrado: con una suma incorrecta la recuperabilidad no puede ser `full`.
+#[test]
+fn wrong_checksums_lower_the_recoverability_of_deleted_files() {
+    let mut b = Builder::new(Options::ext4());
+    let root = b.root();
+    let ino = b.fragmented_file(root, "f", &content(7, 13 * 4096));
+    let small = b.inline_file(root, "g", &content(8, 90));
+    b.delete(root, "f", false);
+    b.delete(root, "g", false);
+    let mut img = b.finish();
+    for i in [ino, small] {
+        let at = inode_offset(&img, i);
+        img[at + 0x10] ^= 1;
+    }
+    let vol = open(img);
+    for n in ["f", "g"] {
+        let l = vol.entry_layout(&entry(&vol, ROOT_INO, n, true)).unwrap();
+        assert_eq!(l.recoverability, Some(Recoverability::Partial), "{n}");
+    }
+}
+
+/// Bloques indirectos que se apuntan a sí mismos: trabajo y problemas acotados.
+#[test]
+fn self_referencing_indirect_blocks_are_bounded() {
+    let mut b = Builder::new(Options::ext2());
+    let root = b.root();
+    let ino = b.file(root, "f", &content(1, 4 * 1024));
+    let mut img = b.finish();
+    let at = inode_offset(&img, ino);
+    let blocks: Vec<u32> = (0..4)
+        .map(|k| {
+            u32::from_le_bytes(
+                img[at + 0x28 + 4 * k..at + 0x2C + 4 * k]
+                    .try_into()
+                    .unwrap(),
+            )
+        })
+        .collect();
+    // i_block[14] -> A; A -> B siempre; B -> C siempre; C -> punteros imposibles.
+    for (k, v) in [(0, blocks[1]), (1, blocks[2]), (2, u32::MAX)] {
+        for i in 0..256 {
+            put32(&mut img, blocks[k] as usize * 1024 + 4 * i, v);
+        }
+    }
+    for k in 0..14 {
+        put32(&mut img, at + 0x28 + 4 * k, 0);
+    }
+    put32(&mut img, at + 0x28 + 4 * 14, blocks[0]);
+    put32(&mut img, at + 4, 0);
+    put32(&mut img, at + 0x6C, 4); // 16 GiB
+    let vol = open(img);
+    let l = vol
+        .entry_layout(&entry(&vol, ROOT_INO, "f", false))
+        .unwrap();
+    assert!(l.issues.len() <= 1001, "{}", l.issues.len());
+    assert!(!l.is_complete());
+}
+
+/// `i_size` imposible para el formato: el tamaño se limita a lo que tiene mapa y se informa.
+#[test]
+fn impossible_sizes_are_reported_and_limited_to_the_map() {
+    let data = content(1, 4 * 1024);
+    for o in [Options::ext2(), ext4_without_checksums()] {
+        let mut b = Builder::new(o);
+        let root = b.root();
+        let ino = b.file(root, "f", &data);
+        let mut img = b.finish();
+        let at = inode_offset(&img, ino);
+        put32(&mut img, at + 0x6C, 0x0010_0000);
+        let vol = open(img);
+        let l = vol
+            .entry_layout(&entry(&vol, ROOT_INO, "f", false))
+            .unwrap();
+        assert_eq!(l.size, 4096);
+        assert!(!l.is_complete());
+        assert_eq!(read_all(&vol, &l).0, data);
+    }
+}
+
+/// Un árbol más profundo que el límite se informa como truncado.
+#[test]
+fn walks_deeper_than_the_limit_are_truncated() {
+    let mut b = Builder::new(Options {
+        inodes_per_group: 512,
+        ..Options::ext2()
+    });
+    let mut d = b.root();
+    for _ in 0..crate::volume::MAX_DEPTH + 4 {
+        d = b.mkdir(d, "d");
+    }
+    let vol = open(b.finish());
+    let w = vol
+        .walk(ROOT_INO, "", false, &mut |_| true)
+        .unwrap()
+        .unwrap();
+    assert_eq!(w.entries, crate::volume::MAX_DEPTH);
+    assert!(w.truncated);
 }

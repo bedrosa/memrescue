@@ -28,6 +28,21 @@ pub fn content(seed: u32, len: usize) -> Vec<u8> {
         .collect()
 }
 
+/// Byte de la imagen `img` donde empieza el inodo `ino` (para dañarlo en las pruebas).
+pub fn inode_offset(img: &[u8], ino: u32) -> usize {
+    let sb = parse_superblock(&img[1024..2048], SuperMode::Tolerant).expect("superbloque");
+    let g = (ino - 1) / sb.inodes_per_group;
+    let at = sb.desc_offset(g, false).expect("descriptor") as usize;
+    let table = u32::from_le_bytes(img[at + 8..at + 12].try_into().expect("4 bytes"));
+    table as usize * sb.block_size as usize
+        + ((ino - 1) % sb.inodes_per_group) as usize * usize::from(sb.inode_size)
+}
+
+/// Escribe `v` (little-endian) en el byte `at` de la imagen.
+pub fn put32(img: &mut [u8], at: usize, v: u32) {
+    img[at..at + 4].copy_from_slice(&v.to_le_bytes());
+}
+
 /// Opciones del volumen.
 #[derive(Debug, Clone, Copy)]
 pub struct Options {

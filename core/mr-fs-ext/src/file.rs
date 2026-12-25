@@ -107,9 +107,10 @@ pub struct Extent {
 /// Recuperabilidad de un inodo borrado (sin leer los datos).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Recoverability {
-    /// Todos los bloques del tamaño están en el mapa y libres.
+    /// Todos los bloques del tamaño están en el mapa y libres, y el inodo y su mapa son coherentes.
     Full,
-    /// Algunos bloques libres; otros sin mapa o asignados hoy.
+    /// Algunos bloques libres y otros sin mapa o asignados hoy; o todos libres con el inodo o el
+    /// mapa dañados (suma incorrecta, extents desordenados...).
     Partial,
     /// Nada recuperable: mapa borrado (Ext3/4 lo borran al eliminar), tamaño 0, inodo reutilizado o
     /// todos los bloques asignados.
@@ -145,6 +146,14 @@ pub enum LayoutIssue {
     InodeChecksum,
     /// Datos en línea sin el atributo `system.data` o más cortos que el tamaño.
     InlineIncomplete,
+    /// Tamaño mayor que el que admite el formato (`i_size` dañado): la disposición llega solo hasta
+    /// el último bloque con mapa.
+    SizeImpossible {
+        declared: u64,
+        max: u64,
+    },
+    /// Demasiados tramos con distinta asignación: el resto queda sin mapa.
+    TooManyExtents,
     /// Fichero cifrado: los bytes son el texto cifrado.
     Encrypted,
     /// Fichero comprimido (característica no soportada).
@@ -169,6 +178,8 @@ impl LayoutIssue {
             LayoutIssue::InodeUnavailable => "inode_unavailable",
             LayoutIssue::InodeChecksum => "inode_checksum",
             LayoutIssue::InlineIncomplete => "inline_incomplete",
+            LayoutIssue::SizeImpossible { .. } => "size_impossible",
+            LayoutIssue::TooManyExtents => "too_many_extents",
             LayoutIssue::Encrypted => "encrypted",
             LayoutIssue::Compressed => "compressed",
             LayoutIssue::BlocksAllocated { .. } => "blocks_allocated",
@@ -194,6 +205,13 @@ impl fmt::Display for LayoutIssue {
             LayoutIssue::InodeChecksum => write!(f, "suma del inodo incorrecta"),
             LayoutIssue::InlineIncomplete => {
                 write!(f, "los datos en línea están incompletos")
+            }
+            LayoutIssue::SizeImpossible { declared, max } => write!(
+                f,
+                "el inodo declara {declared} bytes y el máximo del formato es {max}: solo se presenta la parte con mapa"
+            ),
+            LayoutIssue::TooManyExtents => {
+                write!(f, "demasiados tramos: el resto queda sin mapa")
             }
             LayoutIssue::Encrypted => write!(f, "fichero cifrado: los bytes son el texto cifrado"),
             LayoutIssue::Compressed => write!(f, "fichero comprimido (no soportado)"),
@@ -224,18 +242,15 @@ pub struct FileLayout {
 }
 
 impl FileLayout {
-    /// `true` si todos los bytes del tamaño son fiables según la disposición (sin leer).
+    /// `true` si todos los bytes del tamaño son fiables según la disposición (sin leer): cada
+    /// tramo es fiable y no hay **ningún** problema (inodo no disponible, suma incorrecta, mapa
+    /// dañado, tamaño imposible, cifrado...).
     pub fn is_complete(&self) -> bool {
         let inline_ok = self
             .inline
             .as_ref()
             .is_none_or(|d| d.len() as u64 >= self.size);
-        inline_ok
-            && self.extents.iter().all(|e| e.state.is_trustworthy())
-            && !self
-                .issues
-                .iter()
-                .any(|i| matches!(i, LayoutIssue::Encrypted | LayoutIssue::Compressed))
+        inline_ok && self.extents.iter().all(|e| e.state.is_trustworthy()) && self.issues.is_empty()
     }
 }
 
