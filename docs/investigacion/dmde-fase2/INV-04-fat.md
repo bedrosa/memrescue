@@ -167,7 +167,9 @@ límite). El clúster válido más alto es `CountofClusters + 1`; una FAT debe t
   tamaño y el **clúster inicial**; la **cadena se pierde** porque sus entradas de la FAT valen 0.
 - DESC: si `DIR_FstClusHI` se conserva al borrar en todas las implementaciones de FAT32 (la
   especificación no lo dice; se sabe de forma no documentada que algunas lo ponen a 0). El diseño lo
-  trata como dato: si el clúster resultante no es plausible, se informa.
+  trata como dato dudoso: si el clúster resultante no es plausible, se informa, y si la palabra alta es 0
+  en un volumen con clústeres por encima de 0xFFFF, ningún byte se da por fiable
+  (`start_high_word_missing`, `formatos/fat.md`).
 
 ## 4. Práctica de herramientas libres
 

@@ -71,7 +71,10 @@ CLI en `cli/src/fat.rs`.
   - `auto`: en FAT32 con el reflejo desactivado (`ExtFlags` bit 7), la FAT activa; si no, FAT1 salvo que
     su cabecera no sea `ok` y la de otra copia sí (`fat_preferred`). Por entrada, si el sector de la
     preferida no es fiable se lee la misma entrada de otra copia legible (aviso `fat_fallback_copy` en la
-    disposición del fichero). Nunca se mezclan copias legibles que difieren.
+    disposición del fichero), pero **solo** de una copia con la cabecera `ok` y con el reflejo activado:
+    con el reflejo desactivado las demás copias están anticuadas. Si no hay ninguna, la entrada es
+    ilegible y la cadena se corta (`--fat N` permite usar otra copia a petición). Nunca se mezclan copias
+    legibles que difieren.
   - `Copy(n)`: solo esa copia; una entrada ilegible corta la cadena.
   - `None`: sin cadenas (`no_fat_selected`); todo se lee como contiguo desde el clúster inicial.
 - **Comparación** (`compare`, tarea `start_fat_compare_task`): por copia, entradas ilegibles con sus
@@ -85,15 +88,22 @@ CLI en `cli/src/fat.rs`.
   `directory_too_large`) o, en directorios **borrados** y sin FAT, clústeres contiguos desde el primero:
   el primero debe estar libre (`first_cluster_allocated`, `first_cluster_unknown`) y empezar por `.`
   (apuntando a sí mismo) y `..` (`no_dot_entries`); los siguientes, libres y con todas sus ranuras
-  plausibles, hasta la entrada 0x00.
+  plausibles, hasta la entrada 0x00. Si se acaban antes de encontrarla, `directory_end_not_found`: puede
+  haber más entradas.
+- **Clúster inicial**: la palabra alta (bytes 20-21) solo se usa en FAT32; en FAT12/16 esos bytes tienen
+  otros usos (OS/2 y Windows NT guardan ahí los atributos extendidos) y se ignoran, también en `.`.
 - Ranuras de 32 bytes con su posición; 0x00 termina el directorio. Una ranura no fiable no se interpreta
   (`slot_unreadable` con su LBA) y corta el nombre largo en curso (`lfn_interrupted`).
-- Entradas vivas no válidas (atributos 0x40/0x80, caracteres prohibidos, espacios internos) no se listan
-  (`invalid_entry`). Directorio con tamaño distinto de 0: `directory_with_size` (se lista). Fecha u hora
+- Entradas vivas no válidas (atributos 0x40/0x80, caracteres prohibidos, espacio inicial) no se listan
+  (`invalid_entry`). Los espacios internos se admiten (`EA DATA. SF`, `WP ROOT. SF`), vivos y borrados;
+  solo la regla que decide si un clúster sin cadena parece un directorio los rechaza. Directorio con tamaño distinto de 0: `directory_with_size` (se lista). Fecha u hora
   fuera de rango: `invalid_time` (se presenta sin ella).
 - Nombre largo válido: ordinales N | 0x40 ... 1, misma suma, tipo 0, clúster 0, terminador 0x0000 solo en
   la última parte seguido de 0xFFFF y suma igual a la del nombre corto; si no, `lfn_checksum`,
   `lfn_order`, `lfn_malformed` u `lfn_orphan` y se usa el nombre corto.
+- **Problemas acotados**: las ranuras seguidas con el mismo problema (ilegibles del mismo sector, no
+  válidas por lo mismo) se agrupan; un listado guarda 1000 como mucho y `slot_counts` da los recuentos
+  exactos y los omitidos.
 - **Borradas** (0xE5): entradas largas borradas inmediatamente anteriores con la misma suma, en orden
   inverso; el primer byte del nombre corto se recupera con la suma (biyección, INV-04 §3.6) si es un
   carácter válido (`first_char_recovered`). Sin nombre largo, el primer carácter es `_`
@@ -104,8 +114,13 @@ CLI en `cli/src/fat.rs`.
 - Fechas locales sin zona: creación (con centésimas), modificación y acceso (solo fecha).
 - Rutas (`resolve`): absolutas, `/` o `\`, sin distinguir mayúsculas, por nombre largo o corto, solo
   entradas vivas; `.` y `..` no se admiten.
-- Recorrido (`walk`): por niveles de directorio, con borrados a petición, profundidad 256, 4 Mi entradas,
-  y los directorios a los que se vuelve a llegar no se siguen (`cycles`).
+- Recorrido (`walk`): con borrados a petición. Los directorios **vivos se recorren antes que los
+  borrados**: una entrada borrada con el clúster de un directorio vivo (renombrado o movido) nunca lo
+  oculta, y ella queda como `first_cluster_allocated`. Un directorio al que se vuelve a llegar no se sigue
+  (`cycles`, `directory_already_listed`); uno sin clúster inicial válido se informa (`start_invalid`).
+- Límites del recorrido: profundidad 256, 4 Mi entradas, 512 MiB de rutas y 4 GiB de directorios leídos
+  (`truncated`); 10 000 problemas guardados y 64 MiB de sus rutas (`problems_omitted`, con `lost` y
+  `unreadable_slots` exactos). `is_complete()` es falso si puede faltar alguna entrada.
 
 ## Ficheros (`file.rs`)
 
@@ -121,8 +136,14 @@ CLI en `cli/src/fat.rs`.
   inicial, contiguos o saltando los asignados (`clusters_skipped`). Por clúster: libre → el primero
   `data` y los demás `assumed`; asignado → `possibly_overwritten` (`clusters_allocated`); entrada ilegible
   → `possibly_overwritten` (`allocation_unknown`); fuera del volumen → `unmapped` (`beyond_volume`).
+- **Inicio dudoso** (`start_high_word_missing`): algunos sistemas ponen a cero la palabra alta del clúster al
+  borrar en FAT32. Si el volumen tiene clústeres por encima de 0xFFFF y la entrada borrada tiene esa
+  palabra a cero, el inicio real puede ser otro: ningún clúster es `data` (el primero también es `assumed`)
+  y la recuperabilidad es `unknown`, aunque el fichero estuviera de verdad por debajo de 0x10000 (no se
+  puede distinguir). Un directorio borrado así solo se lista si su `.` apunta al mismo clúster, y con el
+  aviso.
 - **Recuperabilidad** de un borrado: `full` (vacío o un solo clúster libre), `likely` (todos libres, más de
-  uno), `partial`, `none`, `unknown` (sin FAT).
+  uno), `partial`, `none`, `unknown` (sin FAT o con el inicio dudoso).
 
 ### Estados de los tramos
 
@@ -147,11 +168,17 @@ trozos de 1 MiB; informe con bytes por estado y los 10 000 primeros tramos no fi
 - Extracción: carpeta validada con `mr_recover::dest::prepare_root` y `ApiSink` (nunca el origen ni
   dentro de él); cada fichero con `create_output` (`check_output_path`, temporal y publicación sin
   sustituir); nombres con `mr_recover::names::dest_name`; conflictos ` (2)`, ` (borrado)`; directorios
-  comprobados con `check_contained`.
+  comprobados con `check_contained`. Se escribe primero lo vivo y después lo borrado, y cada directorio
+  del volumen tiene su propia carpeta: dos con el mismo nombre nunca se mezclan. El resumen lleva los
+  problemas de directorio, los omitidos, las entradas perdidas (`lost_entries`) y `truncated`.
 - CLI: `fat-info`, `fat-ls`, `fat-extract` con `--fat auto|1|2|none`, `--boot-tolerant`,
   `--skip-allocated` (ayuda: `memrescue-cli help fat`). Códigos: 0 correcto; 3 si alguna FAT tiene
-  sectores ilegibles (`fat-info`), alguna ranura es ilegible (`fat-ls`) o algún fichero extraído no es
-  íntegro o es un borrado (`fat-extract`); 1 error; 2 uso.
+  sectores ilegibles (`fat-info`), puede faltar alguna entrada (`fat-ls` y `fat-extract`: ranura ilegible
+  o no válida, directorio con la cadena rota, demasiado grande, sin inicio válido, repetido, con `.`
+  incoherente o borrado no verificable, o límite del recorrido) o algún fichero extraído no es íntegro o es
+  un borrado (`fat-extract`); 1 error; 2 uso. Los problemas que no quitan entradas (nombres largos, fechas,
+  directorio con tamaño) no cambian el código. `fat-ls --json` añade `complete`, `truncated` y
+  `problems_omitted`.
 
 ## Pruebas
 

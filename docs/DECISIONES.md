@@ -1054,7 +1054,8 @@ fuentes públicas en `investigacion/dmde-fase2/INV-04-fat.md`; detalle en `forma
    sitúa a sí misma (`BkBootSec` = 6, mismo tamaño de sector); corrección informada. FSInfo nunca decide
    nada.
 4. **Tablas FAT**: `auto` elige la activa (reflejo desactivado) o FAT1 salvo cabecera dañada y, **entrada a
-   entrada**, toma otra copia solo si la elegida no es legible; dos copias legibles que difieren nunca se
+   entrada**, toma otra copia solo si la elegida no es legible y esa otra tiene la cabecera correcta y el
+   reflejo activado (si no, está anticuada o no es de fiar y la cadena se corta); dos copias legibles que difieren nunca se
    mezclan (la diferencia se informa en la comparación). `fat N` fuerza una copia; `none` lee todo como
    contiguo con la posición marcada como supuesta.
 5. **Cadenas vivas sin adivinar**: un enlace imposible, una entrada ilegible, un fin prematuro o un bucle
@@ -1063,7 +1064,9 @@ fuentes públicas en `investigacion/dmde-fase2/INV-04-fat.md`; detalle en `forma
    por petición. Nuevos estados de tramo `assumed` (bytes del disco en una posición supuesta: no fiables,
    sin patrón) y `possibly_overwritten` (clúster asignado o desconocido: patrón al copiar salvo petición,
    como ADR-029). Recuperabilidad `full` (un clúster o vacío), `likely` (todos libres), `partial`, `none`,
-   `unknown`; un borrado nunca es íntegro verificado.
+   `unknown`; un borrado nunca es íntegro verificado. En FAT32 con clústeres por encima de 0xFFFF, un
+   borrado con la palabra alta del inicio a cero (algunos sistemas la borran) tiene el inicio dudoso: todo
+   es `assumed` y la recuperabilidad `unknown`, aunque eso reste confianza a borrados que sí estaban ahí.
 7. **Nombres**: el primer byte de un nombre corto borrado se recupera con la suma del nombre largo (es una
    biyección); sin nombre largo se presenta como `_`, como The Sleuth Kit, y se marca. Página de código
    850 por defecto hasta FS-15.
@@ -1074,6 +1077,10 @@ fuentes públicas en `investigacion/dmde-fase2/INV-04-fat.md`; detalle en `forma
    `fat-corpus.yml`) con The Sleuth Kit como lector independiente y el lector y la CLI comparados en el
    mismo job (sin artefacto de imágenes ni manifiestos versionados: la verdad se recalcula en cada
    ejecución).
+10. **Nada perdido en silencio**: el recorrido visita lo vivo antes que lo borrado, informa de todo
+    directorio que no puede listar y lleva recuentos exactos con una lista de problemas acotada; si puede
+    faltar una entrada, `fat-ls` y `fat-extract` acaban con 3. La extracción identifica cada directorio por
+    su posición en el recorrido, no por su nombre.
 
 **Alternativas.** Aceptar siempre los arranques no conformes (un sector de otra cosa con dos campos
 plausibles se tomaría por FAT); elegir FAT por mayoría o mezclar copias legibles distintas (se inventaría
