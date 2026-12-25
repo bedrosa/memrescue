@@ -574,3 +574,57 @@ fn fuzzed_metadata_never_panics() {
         }
     }
 }
+
+/// Con la suma del conjunto incorrecta `ValidDataLength` tampoco es verificable: lo que queda
+/// tras él no son «ceros del formato» fiables.
+#[test]
+fn zeros_beyond_an_unverified_valid_length_are_not_trustworthy() {
+    let mut img = sample();
+    img.edit_set("/docs/vdl.bin", false, |s| s[1][8..16].fill(0));
+    let v = open(img.bytes, OpenMode::Strict).unwrap();
+    let e = entry(&v, "/docs/vdl.bin", false);
+    let (data, r) = read_all(&v, &e);
+    assert!(data.iter().all(|&b| b == 0));
+    assert_eq!(r.count(RangeState::BeyondValidData), 0);
+    assert_eq!(r.untrusted_bytes(), 3 * CS as u64);
+}
+
+/// El daño de la entrada de un directorio puede vaciarlo o recortarlo: su listado lo informa.
+#[test]
+fn a_damaged_directory_entry_is_reported_by_its_listing() {
+    let mut img = sample();
+    img.edit_set("/docs", false, |s| s[1][1] &= !1);
+    let v = open(img.bytes, OpenMode::Strict).unwrap();
+    let l = v.list(&v.resolve("/docs", false).unwrap()).unwrap();
+    assert!(l.entries.is_empty());
+    let codes: Vec<_> = l.anomalies.iter().map(|a| a.code()).collect();
+    assert!(codes.contains(&"set_checksum"), "{codes:?}");
+    assert!(codes.contains(&"allocation_inconsistent"), "{codes:?}");
+}
+
+/// Al llegar al máximo de anomalías, las que faltan se cuentan: nunca se pierden en silencio.
+#[test]
+fn anomalies_over_the_limit_are_counted() {
+    let mut data = vec![0u8; 10_010 * 32];
+    for e in data.as_chunks_mut::<32>().0 {
+        e[0] = 0x05;
+    }
+    data[10_009 * 32] = 0x85;
+    let mut img = ImageBuilder::new(Geometry::default())
+        .with(Spec::file("/d", &data))
+        .build();
+    img.edit_set("/d", true, |s| s[0][4] = 0x10);
+    let v = open(img.bytes, OpenMode::Strict).unwrap();
+    let l = v.list(&v.resolve("/d", false).unwrap()).unwrap();
+    let last = l.anomalies.last().unwrap();
+    assert_eq!(last.code(), "anomalies_omitted", "{last}");
+    assert!(last.is_loss());
+    // El árbol también acota las que guarda y se da por recortado.
+    let opts = TreeOptions {
+        max_anomalies: 5,
+        ..Default::default()
+    };
+    let t = v.walk(&Target::Root, "/", &opts, &()).unwrap();
+    assert_eq!(t.anomalies.len(), 5);
+    assert_eq!(t.status, TreeStatus::Truncated);
+}

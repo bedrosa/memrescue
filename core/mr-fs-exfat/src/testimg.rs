@@ -132,6 +132,22 @@ impl TestImage {
         self.bytes[at..at + 4].copy_from_slice(&v.to_le_bytes());
     }
 
+    /// Modifica las entradas de 32 bytes del conjunto de `path` (primaria, flujo y nombres); con
+    /// `fix_sum` se rehace `SetChecksum`, sin él queda la antigua (daño).
+    pub fn edit_set(&mut self, path: &str, fix_sum: bool, f: impl FnOnce(&mut [[u8; 32]])) {
+        let at = self.files[path].entry_offset as usize;
+        let n = 1 + usize::from(self.bytes[at + 1]);
+        let mut set: Vec<[u8; 32]> = self.bytes[at..at + 32 * n].as_chunks::<32>().0.to_vec();
+        f(&mut set);
+        if fix_sum {
+            let c = set_checksum(&set);
+            put16(&mut set[0], 2, c);
+        }
+        for (k, e) in set.iter().enumerate() {
+            self.bytes[at + 32 * k..at + 32 * (k + 1)].copy_from_slice(e);
+        }
+    }
+
     /// Sector de 512 B que contiene el byte `offset`.
     pub fn lba_of(&self, offset: u64) -> u64 {
         offset / 512

@@ -5,7 +5,7 @@
 //! |---|---|---|
 //! | `data` | leídos del disco, de un clúster con posición exacta (y, en un borrado, libre en el bitmap) | sí |
 //! | `beyond_valid_data` | entre `ValidDataLength` y `DataLength`: ceros por especificación, **nunca** se leen ni se cuentan como recuperados | sí (son ceros del formato) |
-//! | `unverified` | leídos del disco, pero la posición sale de un enlace FAT de un borrado o de un conjunto de entradas con la suma incorrecta | no: bytes tal como están |
+//! | `unverified` | leídos del disco, pero la posición sale de un enlace FAT de un borrado o de un conjunto de entradas con la suma incorrecta; en ese conjunto, también los ceros tras un `ValidDataLength` que no se puede verificar (no se leen del disco) | no: bytes tal como están |
 //! | `possibly_overwritten` | leídos del disco, de un clúster de un borrado que el bitmap da por asignado o desconocido | no: bytes tal como están |
 //! | `unreadable` | sector ilegible o saltado del origen | no: patrón de relleno |
 //! | `unmapped` | sin posición conocida (cadena rota, ciclo) | no: patrón |
@@ -247,6 +247,22 @@ impl<'v> FileContent<'v> {
         &self.layout
     }
 
+    /// Bytes del fichero que no pueden estar en el origen: los de clústeres situados más allá de
+    /// su final o, si es más, lo que `DataLength` excede del tamaño del origen.
+    pub fn bytes_outside_source(&self) -> u64 {
+        let boot = &self.vol.info.boot;
+        let cs = boot.cluster_size();
+        let src = source_bytes(&*self.vol.dev);
+        let mut outside = 0u64;
+        for e in &self.layout.extents {
+            let from = (e.vcn * cs).min(self.data_length);
+            let len = ((e.vcn + e.count) * cs).min(self.data_length) - from;
+            let avail = src.saturating_sub(boot.cluster_byte_offset(e.cluster));
+            outside = outside.saturating_add(len.saturating_sub(avail));
+        }
+        outside.max(self.data_length.saturating_sub(src))
+    }
+
     /// Lee `len` bytes (como mucho [`MAX_READ`]) desde `offset`; se recorta al final.
     pub fn read(&self, offset: u64, len: usize) -> Result<Chunk, ExfatError> {
         if len > MAX_READ {
@@ -262,7 +278,14 @@ impl<'v> FileContent<'v> {
         while b.pos() < end {
             let pos = b.pos();
             if pos >= self.valid_length {
-                b.zeros(end - pos, RangeState::BeyondValidData);
+                // Con la suma del conjunto incorrecta `ValidDataLength` no es fiable: esos ceros
+                // no son contenido definido por el formato.
+                let state = if self.unverified {
+                    RangeState::Unverified
+                } else {
+                    RangeState::BeyondValidData
+                };
+                b.zeros(end - pos, state);
                 break;
             }
             let lim = end.min(self.valid_length);

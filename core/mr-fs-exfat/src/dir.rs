@@ -19,6 +19,7 @@
 //! fichero o localizado por enlaces no verificados, se informa como zona no interpretada.
 
 use std::fmt;
+use std::rc::Rc;
 
 use crate::data::{assess, Assessment, FileContent, RangeState};
 use crate::layout::{resolve, ChainIssue, Layout};
@@ -328,6 +329,18 @@ impl EntryIssue {
             EntryIssue::UnknownCriticalSecondary { .. } => "unknown_critical_secondary",
         }
     }
+
+    /// `true` si el nombre, el tamaño o la posición de la entrada pueden no ser los originales: un
+    /// fichero vivo así nunca es íntegro. Un `NameHash` distinto con la suma correcta es solo un
+    /// aviso, igual que un directorio con `ValidDataLength` distinto de `DataLength` (se lee
+    /// entero).
+    pub fn is_damage(&self) -> bool {
+        match self {
+            EntryIssue::NameHash { .. } => false,
+            EntryIssue::DirectoryLength { data, .. } => *data > MAX_DIRECTORY_BYTES,
+            _ => true,
+        }
+    }
 }
 
 impl fmt::Display for EntryIssue {
@@ -402,6 +415,11 @@ impl DirEntry {
     /// Borrado o dentro de un directorio borrado: el bitmap decide qué bytes son datos.
     pub fn deleted_context(&self) -> bool {
         self.deleted || self.in_deleted_dir
+    }
+
+    /// Algún problema de la entrada es un daño ([`EntryIssue::is_damage`]).
+    pub fn is_damaged(&self) -> bool {
+        self.issues.iter().any(EntryIssue::is_damage)
     }
 
     /// Tamaño que se lee (0 si el tamaño es imposible).
@@ -572,6 +590,14 @@ pub enum DirAnomaly {
     Truncated { limit: usize },
     /// El directorio se repite en la ruta (ciclo): no se baja.
     Cycle { cluster: u32 },
+    /// Otra entrada ya llevó al mismo directorio: no se recorre otra vez. `deleted` = esta
+    /// referencia está borrada (normal tras mover o renombrar un directorio).
+    Repeated { cluster: u32, deleted: bool },
+    /// Problema de la entrada (viva) del propio directorio: el listado puede estar incompleto.
+    Entry(EntryIssue),
+    /// Anomalías que no caben en [`MAX_LISTING_ANOMALIES`]; `loss` = alguna es
+    /// [`DirAnomaly::is_loss`].
+    Omitted { count: u64, loss: bool },
 }
 
 impl DirAnomaly {
@@ -585,6 +611,26 @@ impl DirAnomaly {
             DirAnomaly::NoEndMarker => "no_end_marker",
             DirAnomaly::Truncated { .. } => "listing_truncated",
             DirAnomaly::Cycle { .. } => "directory_cycle",
+            DirAnomaly::Repeated { .. } => "repeated_directory",
+            DirAnomaly::Entry(i) => i.code(),
+            DirAnomaly::Omitted { .. } => "anomalies_omitted",
+        }
+    }
+
+    /// `true` si por esta anomalía pueden faltar entradas vivas en el listado o en el árbol (o las
+    /// zonas no fiables de un directorio borrado).
+    pub fn is_loss(&self) -> bool {
+        match self {
+            DirAnomaly::Untrusted { .. }
+            | DirAnomaly::Chain(_)
+            | DirAnomaly::Truncated { .. }
+            | DirAnomaly::Cycle { .. } => true,
+            DirAnomaly::BrokenSet { deleted, .. } | DirAnomaly::Repeated { deleted, .. } => {
+                !deleted
+            }
+            DirAnomaly::Entry(i) => i.is_damage(),
+            DirAnomaly::Omitted { loss, .. } => *loss,
+            DirAnomaly::UnexpectedPrimary { .. } | DirAnomaly::NoEndMarker => false,
         }
     }
 }
@@ -620,6 +666,15 @@ impl fmt::Display for DirAnomaly {
                 f,
                 "el directorio del clúster {cluster} ya está en la ruta (ciclo): no se recorre"
             ),
+            DirAnomaly::Repeated { cluster, deleted } => write!(
+                f,
+                "referencia {}al directorio del clúster {cluster}, ya recorrido: no se repite",
+                if *deleted { "borrada " } else { "" }
+            ),
+            DirAnomaly::Entry(i) => write!(f, "entrada del directorio: {i}"),
+            DirAnomaly::Omitted { count, .. } => {
+                write!(f, "{count} anomalías más sin detallar")
+            }
         }
     }
 }
@@ -651,6 +706,8 @@ pub struct TreeOptions {
     pub include_deleted: bool,
     pub max_depth: usize,
     pub max_items: usize,
+    /// Máximo de anomalías guardadas entre todos los directorios.
+    pub max_anomalies: usize,
 }
 
 impl Default for TreeOptions {
@@ -659,6 +716,7 @@ impl Default for TreeOptions {
             include_deleted: false,
             max_depth: 256,
             max_items: 1 << 21,
+            max_anomalies: 1 << 20,
         }
     }
 }
@@ -685,7 +743,7 @@ pub struct TreeItem {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TreeStatus {
     Complete,
-    /// Se alcanzó un límite (elementos o profundidad).
+    /// Se alcanzó un límite (elementos, profundidad o anomalías).
     Truncated,
     Cancelled,
 }
@@ -736,9 +794,13 @@ impl ExfatVolume {
         let mapped = (layout.mapped_clusters() * self.boot().cluster_size()).min(len);
         let items = scan_layout(self, layout, mapped, deleted_dir)?;
         let mut end = false;
-        let push_anomaly = |out: &mut DirListing, a: DirAnomaly| {
+        let (mut omitted, mut omitted_loss) = (0u64, false);
+        let mut push_anomaly = |out: &mut DirListing, a: DirAnomaly| {
             if out.anomalies.len() < MAX_LISTING_ANOMALIES {
                 out.anomalies.push(a);
+            } else {
+                omitted += 1;
+                omitted_loss |= a.is_loss();
             }
         };
         for it in items {
@@ -798,6 +860,12 @@ impl ExfatVolume {
         if !end && layout.issue.is_none() && !deleted_dir {
             out.anomalies.push(DirAnomaly::NoEndMarker);
         }
+        if omitted > 0 {
+            out.anomalies.push(DirAnomaly::Omitted {
+                count: omitted,
+                loss: omitted_loss,
+            });
+        }
         Ok(out)
     }
 
@@ -839,7 +907,12 @@ impl ExfatVolume {
         }
         let l = self.layout_of(e)?;
         let len = e.data_length.min(MAX_DIRECTORY_BYTES);
-        self.list_layout(&l, len, e.deleted_context(), e.first_cluster, false)
+        let mut out = self.list_layout(&l, len, e.deleted_context(), e.first_cluster, false)?;
+        if !e.deleted_context() {
+            let own = e.issues.iter().filter(|i| i.is_damage()).cloned();
+            out.anomalies.splice(0..0, own.map(DirAnomaly::Entry));
+        }
+        Ok(out)
     }
 
     /// Lista la raíz o una entrada.
@@ -938,19 +1011,12 @@ impl ExfatVolume {
             anomalies: Vec::new(),
             status: TreeStatus::Complete,
         };
-        let start_cluster = match start {
-            Target::Root => self.boot().root_cluster,
-            Target::Entry(e) => e.first_cluster,
-        };
-        // Pila: (directorio, ruta, profundidad, clústeres de los antecesores).
-        let mut stack: Vec<(Target, String, usize, Vec<u32>)> = vec![(
-            start.clone(),
-            start_path.to_string(),
-            0,
-            vec![start_cluster],
-        )];
+        // Pila: (directorio, ruta, profundidad, clústeres de los antecesores, compartidos entre
+        // hermanos).
+        let mut stack: Vec<(Target, String, usize, Rc<Vec<u32>>)> =
+            vec![(start.clone(), start_path.to_string(), 0, Rc::default())];
         let mut dirs = 0u64;
-        while let Some((t, path, depth, ancestors)) = stack.pop() {
+        while let Some((t, path, depth, parents)) = stack.pop() {
             if obs.cancelled() {
                 tree.status = TreeStatus::Cancelled;
                 break;
@@ -958,7 +1024,17 @@ impl ExfatVolume {
             let listing = self.list(&t)?;
             dirs += 1;
             obs.progress(dirs);
+            let mut own = (*parents).clone();
+            own.push(match &t {
+                Target::Root => self.boot().root_cluster,
+                Target::Entry(e) => e.first_cluster,
+            });
+            let ancestors = Rc::new(own);
             for a in listing.anomalies {
+                if tree.anomalies.len() >= opts.max_anomalies {
+                    tree.status = TreeStatus::Truncated;
+                    break;
+                }
                 tree.anomalies.push((path.clone(), a));
             }
             let mut children = Vec::new();
@@ -982,9 +1058,12 @@ impl ExfatVolume {
                     } else if depth + 1 >= opts.max_depth {
                         tree.status = TreeStatus::Truncated;
                     } else if !e.deleted_context() || opts.include_deleted {
-                        let mut anc = ancestors.clone();
-                        anc.push(e.first_cluster);
-                        children.push((Target::Entry(e.clone()), p.clone(), depth + 1, anc));
+                        children.push((
+                            Target::Entry(e.clone()),
+                            p.clone(),
+                            depth + 1,
+                            Rc::clone(&ancestors),
+                        ));
                     }
                 }
                 tree.items.push(TreeItem {
