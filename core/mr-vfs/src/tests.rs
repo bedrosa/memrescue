@@ -1044,6 +1044,7 @@ fn ntfs_cluster_map_owners_conflicts_and_unknown_allocation() {
     let q = clusters::query_object(
         &mut src,
         34,
+        None,
         100,
         &ClusterMapOptions::default(),
         &NoBuildObserver,
@@ -1075,4 +1076,41 @@ fn ntfs_cluster_map_owners_conflicts_and_unknown_allocation() {
     assert_eq!(stats.records, vol.record_count());
     assert!(stats.damaged > 0);
     assert!(sum.issues.iter().any(|i| i.code == "records_damaged"));
+}
+
+/// El registro 23 se liberó dos veces: su nodo es el de la MFT, no la entrada de índice residual de
+/// una generación anterior (/Docs/reusado.txt, secuencia 1).
+#[test]
+fn deleted_claims_are_not_named_after_an_older_file_with_the_same_record() {
+    use mr_fs_ntfs::testvol::{encode_runs, non_resident};
+    let volume = |name: Option<&str>| {
+        let mut s = volume_with_deleted();
+        let mut attrs = vec![si()];
+        attrs.extend(name.map(|n| fname(fref(16, 1), n, false)));
+        attrs.push(non_resident(
+            0x80,
+            "",
+            0,
+            0,
+            &encode_runs(&[(Some(250), 1)]),
+            4096,
+            4096,
+            4096,
+        ));
+        s.put_record(23, &record(23, 5, 0, &attrs, 1024));
+        s
+    };
+    let path = |s: &Synth| {
+        let v = build(s, &NtfsBuildOptions::default());
+        assert!(v.find("/Docs/reusado.txt").is_some());
+        OwnerIndex::new(&v)
+            .node(23, ClaimKind::Deleted)
+            .map(|n| v.path(n))
+    };
+    // Los residuales se colocan en orden de nombre o de registro: se prueban los dos lados.
+    for name in ["aaa.bin", "zzz.bin"] {
+        assert_eq!(path(&volume(Some(name))), Some(format!("/Docs/{name}")));
+    }
+    // Sin nombre en el registro no se sabe cuál es: ninguno.
+    assert_eq!(path(&volume(None)), None);
 }

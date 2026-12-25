@@ -73,7 +73,9 @@ pub enum ClusterTarget {
 }
 
 /// Clasifica los clústeres de `target` y lista quién los reclama (dueños en uso y borrados). Un
-/// nodo sin referencia al origen (carpeta sintética) es un argumento no válido.
+/// nodo sin referencia al origen (carpeta sintética) es un argumento no válido. Si el registro del
+/// nodo se reutilizó o no se puede leer, el resultado no tiene tramos y lleva el motivo en
+/// [`ClusterQuery::object_issues`]: nunca los clústeres de otro fichero.
 pub fn cluster_query_ntfs(
     vol: &NtfsVolume,
     vfs: Option<&Vfs>,
@@ -98,7 +100,14 @@ pub fn cluster_query_ntfs(
                     n.0
                 ))
             })?;
-            clusters::query_object(&mut src, origin.record, max_extents, opts, ctx)?
+            clusters::query_object(
+                &mut src,
+                origin.record,
+                Some(origin.sequence),
+                max_extents,
+                opts,
+                ctx,
+            )?
         }
     };
     r.ok_or(ApiError::Cancelled)
@@ -239,5 +248,100 @@ mod tests {
             cluster_map_ntfs(&vol, 0, 10, &ClusterMapOptions::default(), &ctx),
             Err(ApiError::Cancelled)
         ));
+    }
+
+    /// Volumen del árbol con el registro 23 (citado con secuencia 1 por /Docs/reusado.txt)
+    /// sustituido por uno de secuencia `seq` cuyo `$DATA` ocupa el clúster 250.
+    fn query_reused(seq: u16, in_use: bool) -> ClusterQuery {
+        use mr_fs_ntfs::testvol::{encode_runs, file_name, fref, non_resident, record, res};
+        let mut s = tree_volume(true);
+        s.put_record(
+            23,
+            &record(
+                23,
+                seq,
+                u16::from(in_use),
+                &[
+                    res(0x10, "", &[0x10; 72], 0),
+                    res(
+                        0x30,
+                        "",
+                        &file_name(fref(16, 1), "nuevo.bin", 1, 0x20, 4096),
+                        1,
+                    ),
+                    non_resident(
+                        0x80,
+                        "",
+                        0,
+                        0,
+                        &encode_runs(&[(Some(250), 1)]),
+                        4096,
+                        4096,
+                        4096,
+                    ),
+                ],
+                1024,
+            ),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("arbol.img");
+        std::fs::write(&p, s.image).unwrap();
+        let src = crate::open_source(&p, 0).unwrap();
+        let vol = crate::ntfs_open(&src).unwrap();
+        let ctx = TaskContext::detached();
+        let v = crate::vfs_build_ntfs(&vol, &NtfsBuildOptions::default(), &ctx).unwrap();
+        // El nodo citado con secuencia 1, sea residual o (si el registro es suyo) el de la MFT.
+        let n = v
+            .find("/Docs/reusado.txt")
+            .or_else(|| v.find("/Docs/nuevo.bin"))
+            .unwrap();
+        cluster_query_ntfs(
+            &vol,
+            Some(&v),
+            &ClusterTarget::Node(n),
+            100,
+            &ClusterMapOptions::default(),
+            &ctx,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_node_whose_record_was_reused_never_gets_the_clusters_of_the_new_file() {
+        // En uso por otro fichero, o liberado otra vez por uno posterior.
+        for (seq, in_use) in [(2, true), (3, false)] {
+            let q = query_reused(seq, in_use);
+            assert!(q.ranges.is_empty(), "{seq} {in_use}: {:?}", q.ranges);
+            assert!(q.claims.is_empty() && q.extents.is_empty());
+            assert!(
+                q.summary.issues.iter().any(|i| i.code == "record_reused"),
+                "{:?}",
+                q.summary.issues
+            );
+        }
+        // Liberado sin reutilizar (la secuencia avanza una): sus runs son los suyos.
+        let q = query_reused(2, false);
+        assert_eq!(q.ranges, vec![(250, 1)]);
+        assert!(q.summary.issues.iter().all(|i| i.code != "record_reused"));
+    }
+
+    #[test]
+    fn a_node_with_an_unusable_record_reports_unknown_clusters() {
+        let (_d, vol) = volume();
+        let ctx = TaskContext::detached();
+        let v = crate::vfs_build_ntfs(&vol, &NtfsBuildOptions::default(), &ctx).unwrap();
+        // El registro 25 está dañado.
+        let n = v.find("/Docs/roto.txt").unwrap();
+        let q = cluster_query_ntfs(
+            &vol,
+            Some(&v),
+            &ClusterTarget::Node(n),
+            100,
+            &ClusterMapOptions::default(),
+            &ctx,
+        )
+        .unwrap();
+        assert!(q.ranges.is_empty());
+        assert!(q.summary.issues.iter().any(|i| i.code == "record_unusable"));
     }
 }

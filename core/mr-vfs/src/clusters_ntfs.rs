@@ -12,18 +12,19 @@
 //! - **Asignación**: `$Bitmap` por páginas ([`ClusterBitmap`]): un bit ilegible, un mapa corto o
 //!   inutilizable dan asignación desconocida, nunca libre.
 //! - **Tramos de un objeto** (consulta por nodo): los runs de los atributos no residentes del
-//!   fichero (registro base y extensiones de su `$ATTRIBUTE_LIST`, [`NtfsVolume::file`]).
+//!   fichero (registro base y extensiones de su `$ATTRIBUTE_LIST`, [`NtfsVolume::file`]), solo si
+//!   el registro conserva la secuencia de la referencia (o la siguiente, si está liberado).
 
 use std::collections::{HashSet, VecDeque};
 
 use mr_fs_ntfs::attr::AttrBody;
 use mr_fs_ntfs::bitmap::{ClusterAlloc, ClusterBitmap};
 use mr_fs_ntfs::dir::{EXTEND_RECORD, FIRST_USER_RECORD, ROOT_RECORD};
-use mr_fs_ntfs::file::AttrValue;
+use mr_fs_ntfs::file::{AttrValue, FileAnomaly};
 use mr_fs_ntfs::runs::decode_runs;
 use mr_fs_ntfs::{NtfsError, NtfsVolume, RecordOutcome};
 
-use crate::clusters::{Allocation, Claim, ClaimKind, ClaimSource, MapIssue};
+use crate::clusters::{Allocation, Claim, ClaimKind, ClaimSource, MapIssue, ObjectExtents};
 use crate::ntfs::BuildObserver;
 use crate::{Result, VfsError};
 
@@ -140,6 +141,17 @@ fn extend_records(vol: &NtfsVolume) -> Result<(HashSet<u64>, Option<String>)> {
         }
     }
     Ok((set, issue))
+}
+
+/// ¿Es el registro (secuencia `found`) todavía el de la referencia de secuencia `referenced`? Al
+/// liberar un registro su secuencia avanza una (de 65535 pasa a 1: el 0 no se usa).
+fn same_generation(found: u16, referenced: u16, in_use: bool) -> bool {
+    let freed = referenced.checked_add(1).unwrap_or(1);
+    found == referenced || (!in_use && found == freed)
+}
+
+fn object_issue(code: &'static str, count: u64, text: String) -> MapIssue {
+    MapIssue { code, count, text }
 }
 
 impl ClaimSource for NtfsClaims<'_> {
@@ -301,21 +313,90 @@ impl ClaimSource for NtfsClaims<'_> {
         v
     }
 
-    fn object_extents(&mut self, object: u64) -> Result<Vec<(u64, u64)>> {
+    fn object_extents(&mut self, object: u64, generation: Option<u16>) -> Result<ObjectExtents> {
         let total = self.total_clusters();
-        let f = self.vol.file(object)?;
-        let mut out = Vec::new();
+        let mut out = ObjectExtents::default();
+        let reused = |detail: String| {
+            object_issue(
+                "record_reused",
+                1,
+                format!(
+                    "el registro {object} de la MFT es ahora de otro fichero ({detail}): no se sabe qué clústeres ocupaba este"
+                ),
+            )
+        };
+        let f = match self.vol.file(object) {
+            Ok(f) => f,
+            Err(NtfsError::NotBaseRecord { base, .. }) => {
+                out.issues
+                    .push(reused(format!("extensión del registro {}", base.record)));
+                return Ok(out);
+            }
+            Err(e @ NtfsError::RecordUnusable { .. }) => {
+                out.issues.push(object_issue(
+                    "record_unusable",
+                    1,
+                    format!("no se sabe qué clústeres ocupa el objeto: {e}"),
+                ));
+                return Ok(out);
+            }
+            Err(e) => return Err(e.into()),
+        };
+        if let Some(g) = generation {
+            let found = f.header.sequence;
+            if !same_generation(found, g, f.in_use()) {
+                out.issues
+                    .push(reused(format!("secuencia {found}, se esperaba {g}")));
+                return Ok(out);
+            }
+        }
+        // Anomalías que pueden ocultar atributos (y sus runs).
+        let mut missing = f.anomalies.iter().filter(|a| {
+            !matches!(
+                a,
+                FileAnomaly::Value { .. } | FileAnomaly::ExtensionInUseMismatch { .. }
+            )
+        });
+        if let Some(first) = missing.next() {
+            out.issues.push(object_issue(
+                "object_incomplete",
+                1 + missing.count() as u64,
+                format!("los tramos del registro {object} pueden no estar todos: {first}"),
+            ));
+        }
         for a in &f.attributes {
             if let AttrValue::NonResident(nr) = &a.value {
-                let runs = decode_runs(&nr.mapping_pairs, nr.start_vcn, total).map_err(|e| {
-                    VfsError::InvalidFilter(format!(
-                        "runs no válidos en el registro {} (atributo {:#x}): {e}",
-                        a.record, a.type_code
-                    ))
-                })?;
-                out.extend(runs.iter().filter_map(|r| r.lcn.map(|l| (l, r.length))));
+                match decode_runs(&nr.mapping_pairs, nr.start_vcn, total) {
+                    Ok(runs) => out
+                        .ranges
+                        .extend(runs.iter().filter_map(|r| r.lcn.map(|l| (l, r.length)))),
+                    Err(e) => out.issues.push(object_issue(
+                        "object_invalid_runs",
+                        1,
+                        format!(
+                            "runs no válidos en el registro {} (atributo {:#x}), sin sus tramos: {e}",
+                            a.record, a.type_code
+                        ),
+                    )),
+                }
             }
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_generation;
+
+    #[test]
+    fn generations_follow_the_ntfs_sequence_rules() {
+        assert!(same_generation(3, 3, true));
+        assert!(same_generation(3, 3, false));
+        assert!(same_generation(4, 3, false));
+        assert!(!same_generation(4, 3, true));
+        assert!(!same_generation(5, 3, false));
+        assert!(same_generation(1, u16::MAX, false));
+        assert!(!same_generation(0, u16::MAX, false));
     }
 }

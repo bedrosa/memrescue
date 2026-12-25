@@ -481,6 +481,7 @@ fn cluster_queries_by_node_name_their_owner() {
             let q = clusters::query_object(
                 &mut src,
                 rec,
+                None,
                 10_000,
                 &ClusterMapOptions::default(),
                 &NoBuildObserver,

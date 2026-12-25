@@ -501,11 +501,18 @@ fn cluster_map(o: &Opts) -> CliResult {
         };
         let q = mr_api::cluster_query_ntfs(&vol, Some(&v), &target, max_extents, &opts, &ctx)
             .map_err(|e| match e {
-                mr_api::ApiError::Vfs(e) => usage(e),
+                mr_api::ApiError::Vfs(e @ mr_api::mr_vfs::VfsError::InvalidFilter(_)) => usage(e),
                 e => op(e),
             })?;
         print_query(&v, &idx, &q, o.json);
-        return reliability(&q.summary);
+        reliability(&q.summary)?;
+        if q.claims_truncated {
+            return Err((
+                3,
+                "la lista de dueños es incompleta: aumente --max-claims".into(),
+            ));
+        }
+        return Ok(());
     }
     if o.csv {
         let stdout = std::io::stdout();
@@ -612,7 +619,14 @@ fn print_query(v: &Vfs, idx: &OwnerIndex, q: &ClusterQuery, json: bool) {
         return;
     }
     if q.ranges.is_empty() {
-        println!("El objeto no ocupa clústeres (residente, vacío o sin atributos no residentes).");
+        if q.object_issues.is_empty() {
+            println!(
+                "El objeto no ocupa clústeres (residente, vacío o sin atributos no residentes)."
+            );
+        } else {
+            println!("No se sabe qué clústeres ocupa el objeto.");
+        }
+        print_issues(&q.summary);
         return;
     }
     extent_header();
@@ -632,9 +646,13 @@ fn print_query(v: &Vfs, idx: &OwnerIndex, q: &ClusterQuery, json: bool) {
         );
     }
     if q.claims_truncated {
-        eprintln!("(lista de reclamaciones truncada: aumente --max-claims)");
+        eprintln!("(lista de dueños incompleta: aumente --max-claims)");
     }
-    for i in &q.summary.issues {
+    print_issues(&q.summary);
+}
+
+fn print_issues(s: &ClusterSummary) {
+    for i in &s.issues {
         eprintln!("aviso: {} ({}): {}", i.code, i.count, i.text);
     }
 }

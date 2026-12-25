@@ -129,8 +129,20 @@ pub trait ClaimSource {
     fn allocation(&mut self, lcn: u64, count: u64) -> Result<Vec<(u64, u64, Allocation)>>;
     /// Problemas encontrados (después de una pasada).
     fn issues(&self) -> Vec<MapIssue>;
-    /// Tramos `(lcn, clústeres)` que reclama el objeto `object` (consulta por nodo).
-    fn object_extents(&mut self, object: u64) -> Result<Vec<(u64, u64)>>;
+    /// Tramos que reclama el objeto `object` (consulta por nodo). Con `generation` (NTFS: número
+    /// de secuencia de la referencia), solo si el objeto sigue siendo el de esa generación: si su
+    /// registro se reutilizó, los tramos son de otro y no se entregan. Lo que no se pueda saber va
+    /// en [`ObjectExtents::issues`].
+    fn object_extents(&mut self, object: u64, generation: Option<u16>) -> Result<ObjectExtents>;
+}
+
+/// Tramos de un objeto.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ObjectExtents {
+    /// `(lcn, clústeres)`.
+    pub ranges: Vec<(u64, u64)>,
+    /// Motivos por los que los tramos no se conocen o no están todos.
+    pub issues: Vec<MapIssue>,
 }
 
 /// Conflicto tipado.
@@ -783,6 +795,10 @@ pub struct ClusterQuery {
     /// repetir (como mucho [`ClusterMapOptions::max_claims`]).
     pub claims: Vec<Claim>,
     pub claims_truncated: bool,
+    /// Consulta por objeto: motivos por los que sus tramos no se conocen o no están todos (también
+    /// en los avisos del resumen).
+    pub object_issues: Vec<MapIssue>,
+    /// De todos los tramos consultados, aunque `extents` esté truncado.
     pub summary: ClusterSummary,
 }
 
@@ -817,13 +833,14 @@ pub fn query(
     let mut extents = Vec::new();
     let mut extents_truncated = false;
     let mut sink = |e: &ClusterExtent| {
+        // Se sigue hasta el final: las reclamaciones y el resumen son de todos los tramos
+        // consultados, no solo de los que caben en la lista.
         if extents.len() < max_extents.max(1) {
             extents.push(*e);
-            true
         } else {
             extents_truncated = true;
-            false
         }
+        true
     };
     let limit = opts.max_claims.max(1);
     let mut claims: Vec<Claim> = Vec::new();
@@ -869,35 +886,46 @@ pub fn query(
         extents_truncated,
         claims: merged,
         claims_truncated,
+        object_issues: Vec::new(),
         summary,
     }))
 }
 
-/// Consulta por objeto (nodo): sus tramos, clasificados, y quién más los reclama.
+/// Consulta por objeto (nodo): sus tramos, clasificados, y quién más los reclama. `generation`:
+/// ver [`ClaimSource::object_extents`].
 pub fn query_object(
     src: &mut dyn ClaimSource,
     object: u64,
+    generation: Option<u16>,
     max_extents: usize,
     opts: &ClusterMapOptions,
     obs: &dyn BuildObserver,
 ) -> Result<Option<ClusterQuery>> {
-    let ranges = src.object_extents(object)?;
+    let ObjectExtents { ranges, issues } = src.object_extents(object, generation)?;
     if ranges.is_empty() {
+        let mut all = issues.clone();
+        all.extend(src.issues());
         return Ok(Some(ClusterQuery {
             ranges: Vec::new(),
             extents: Vec::new(),
             extents_truncated: false,
             claims: Vec::new(),
             claims_truncated: false,
+            object_issues: issues,
             summary: ClusterSummary {
                 total_clusters: src.total_clusters(),
                 cluster_size: src.cluster_size(),
-                issues: src.issues(),
+                issues: all,
                 ..ClusterSummary::default()
             },
         }));
     }
-    query(src, &ranges, max_extents, opts, obs)
+    let Some(mut q) = query(src, &ranges, max_extents, opts, obs)? else {
+        return Ok(None);
+    };
+    q.summary.issues.splice(0..0, issues.iter().cloned());
+    q.object_issues = issues;
+    Ok(Some(q))
 }
 
 /// Índice de los nodos del árbol virtual por objeto de origen, para nombrar a los dueños.
@@ -916,6 +944,11 @@ impl OwnerIndex {
             .filter_map(|id| {
                 let n = vfs.node(id)?;
                 let o = n.origin?;
+                // Un borrado que solo da una entrada de índice residual puede ser de una generación
+                // anterior del registro: no nombra las reclamaciones del registro actual.
+                if n.flags & flags::DELETED != 0 && n.flags & flags::FROM_MFT == 0 {
+                    return None;
+                }
                 Some((o.record, u8::from(n.flags & flags::DELETED != 0), id.0))
             })
             .collect();
@@ -924,7 +957,8 @@ impl OwnerIndex {
     }
 
     /// Nodo de un dueño: para una reclamación en uso, el primer nodo no borrado con ese objeto;
-    /// para un borrado, el primer nodo borrado. Nunca se nombra a un fichero vivo como dueño de una
+    /// para un borrado, el nodo borrado que sale de su registro de la MFT (no una entrada residual,
+    /// que puede ser de otro fichero con el mismo registro). Nunca se nombra a un fichero vivo como dueño de una
     /// reclamación de un borrado que reutilizó el mismo registro (ni al revés).
     pub fn node(&self, object: u64, kind: ClaimKind) -> Option<NodeId> {
         let want = u8::from(!kind.in_use());
@@ -1065,13 +1099,16 @@ mod tests {
         fn issues(&self) -> Vec<MapIssue> {
             Vec::new()
         }
-        fn object_extents(&mut self, object: u64) -> Result<Vec<(u64, u64)>> {
-            Ok(self
-                .claims
-                .iter()
-                .filter(|c| c.owner == object)
-                .map(|c| (c.start, c.end - c.start))
-                .collect())
+        fn object_extents(&mut self, object: u64, _: Option<u16>) -> Result<ObjectExtents> {
+            Ok(ObjectExtents {
+                ranges: self
+                    .claims
+                    .iter()
+                    .filter(|c| c.owner == object)
+                    .map(|c| (c.start, c.end - c.start))
+                    .collect(),
+                issues: Vec::new(),
+            })
         }
     }
 
@@ -1283,7 +1320,7 @@ mod tests {
         assert!(query(&mut mock(), &[(5, 0)], 10, &opts, &NoBuildObserver).is_err());
 
         // Por objeto: el 42 comparte 18-19 con el 41.
-        let q = query_object(&mut mock(), 42, 100, &opts, &NoBuildObserver)
+        let q = query_object(&mut mock(), 42, None, 100, &opts, &NoBuildObserver)
             .unwrap()
             .unwrap();
         assert_eq!(q.ranges, vec![(18, 4)]);
@@ -1294,11 +1331,11 @@ mod tests {
             max_claims: 1,
             chunk_clusters: 1,
         };
-        let q = query_object(&mut mock(), 0, 100, &small, &NoBuildObserver)
+        let q = query_object(&mut mock(), 0, None, 100, &small, &NoBuildObserver)
             .unwrap()
             .unwrap();
         assert_eq!(q.claims, vec![cl(0, 10, 0, Meta)]);
-        let q = query_object(&mut mock(), 999, 100, &opts, &NoBuildObserver)
+        let q = query_object(&mut mock(), 999, None, 100, &opts, &NoBuildObserver)
             .unwrap()
             .unwrap();
         assert!(q.extents.is_empty());
@@ -1371,5 +1408,21 @@ mod tests {
             assert_eq!(ClusterClass::from_code(c.code()), Some(c));
             assert_eq!(ClusterClass::ALL[c.index()], c);
         }
+    }
+
+    #[test]
+    fn owners_and_conflicts_are_complete_beyond_the_extent_limit() {
+        let opts = ClusterMapOptions::default();
+        let full = query(&mut mock(), &[(0, 100)], 1000, &opts, &NoBuildObserver)
+            .unwrap()
+            .unwrap();
+        let q = query(&mut mock(), &[(0, 100)], 1, &opts, &NoBuildObserver)
+            .unwrap()
+            .unwrap();
+        assert!(q.extents_truncated && q.extents.len() == 1);
+        assert_eq!(q.owners(), full.owners());
+        assert_eq!(q.claims, full.claims);
+        assert_eq!(q.summary, full.summary);
+        assert_eq!(q.summary.conflicts(), 9);
     }
 }

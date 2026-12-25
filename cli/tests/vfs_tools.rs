@@ -126,3 +126,36 @@ fn cluster_map_summary_csv_and_queries() {
         assert_eq!(run(&bad).0, 2, "{bad:?}");
     }
 }
+
+#[test]
+fn cluster_map_node_of_a_reused_record_is_unknown_not_empty() {
+    let d = tempfile::tempdir().unwrap();
+    let img = image(d.path());
+    let img = img.to_str().unwrap();
+    let (code, out, err) = run(&["cluster-map", img, "--node", "/Docs/reusado.txt"]);
+    assert_eq!(code, 3, "{out}{err}");
+    assert!(out.contains("No se sabe"), "{out}");
+    assert!(err.contains("record_reused"), "{err}");
+    let (code, out, _) = run(&["cluster-map", img, "--node", "/Docs/reusado.txt", "--json"]);
+    assert_eq!(code, 3);
+    assert!(out.contains("\"ranges\":[]"), "{out}");
+    assert!(out.contains("\"code\":\"record_reused\""), "{out}");
+}
+
+#[test]
+fn cluster_map_with_truncated_claims_says_so_and_exits_with_3() {
+    let d = tempfile::tempdir().unwrap();
+    let img = image(d.path());
+    let (code, out, err) = run(&[
+        "cluster-map",
+        img.to_str().unwrap(),
+        "--cluster",
+        "0",
+        "--count",
+        "200",
+        "--max-claims",
+        "1",
+    ]);
+    assert_eq!(code, 3, "{out}");
+    assert!(err.contains("lista de dueños incompleta"), "{err}");
+}
