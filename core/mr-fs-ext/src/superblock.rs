@@ -877,6 +877,22 @@ impl Superblock {
         false
     }
 
+    /// Bloque del superbloque principal (byte 1024): el 1 con bloques de 1 KiB, aunque el primer
+    /// bloque de datos sea el 0 (`bigalloc`), y el 0 con los demás tamaños.
+    fn super_block(&self) -> u64 {
+        SUPERBLOCK_OFFSET / u64::from(self.block_size)
+    }
+
+    /// Primer grupo, aparte del 0, con copia del superbloque y de los descriptores.
+    fn first_backup_group(&self) -> Option<u32> {
+        let g = if self.has_compat(compat::SPARSE_SUPER2) {
+            self.backup_bgs.into_iter().filter(|&g| g != 0).min()?
+        } else {
+            1
+        };
+        (g < self.group_count).then_some(g)
+    }
+
     /// Descriptores por bloque.
     pub fn descs_per_block(&self) -> u32 {
         self.block_size / u32::from(self.desc_size)
@@ -889,8 +905,8 @@ impl Superblock {
     }
 
     /// Byte del volumen donde está el descriptor del grupo `g` (copia principal o la de reserva
-    /// `backup` = `true`, la del grupo siguiente al que lleva el superbloque principal o su
-    /// metagrupo). `None` si cae fuera del volumen.
+    /// `backup` = `true`, la del primer grupo con copia del superbloque o, con `meta_bg`, la del
+    /// segundo grupo del metagrupo). `None` si no hay copia o cae fuera del volumen.
     pub fn desc_offset(&self, g: u32, backup: bool) -> Option<u64> {
         let dpb = self.descs_per_block();
         let bs = u64::from(self.block_size);
@@ -902,15 +918,17 @@ impl Superblock {
             if grp >= self.group_count {
                 return None;
             }
-            self.group_first_block(grp) + u64::from(self.group_has_super(grp))
+            let start = if grp == 0 {
+                self.super_block()
+            } else {
+                self.group_first_block(grp)
+            };
+            start + u64::from(self.group_has_super(grp))
         } else {
             let base = if backup {
-                if self.group_count < 2 {
-                    return None;
-                }
-                self.group_first_block(1)
+                self.group_first_block(self.first_backup_group()?)
             } else {
-                u64::from(self.first_data_block)
+                self.super_block()
             };
             base + 1 + u64::from(meta)
         };
@@ -1014,6 +1032,34 @@ pub(crate) mod tests {
         assert_eq!(s.desc_offset(0, false), Some(2048));
         assert_eq!(s.desc_offset(33, false), Some(3 * 1024 + 32));
         assert_eq!(s.desc_offset(0, true), Some((8193 + 1) * 1024));
+    }
+
+    /// `bigalloc` con bloques de 1 KiB: el primer bloque de datos es 0 y el superbloque está en el 1.
+    #[test]
+    fn descriptors_follow_the_superblock_with_bigalloc_and_1k_blocks() {
+        let mut b = minimal();
+        b[0x14] = 0;
+        b[0x1C] = 4;
+        b[0x65] |= 0x02;
+        let s = parse_superblock(&b, SuperMode::Strict).unwrap();
+        assert_eq!(s.desc_offset(0, false), Some(2048));
+        b[0x60] |= 0x10; // meta_bg desde el metagrupo 0
+        let s = parse_superblock(&b, SuperMode::Strict).unwrap();
+        assert_eq!(s.desc_offset(0, false), Some(2048));
+    }
+
+    /// `sparse_super2`: la copia es la del primer grupo que la lleva, o ninguna.
+    #[test]
+    fn backup_descriptors_come_from_a_group_that_has_them() {
+        let mut b = minimal();
+        b[0x5D] |= 0x02;
+        b[0x04..0x08].copy_from_slice(&(8192u32 * 5 + 1).to_le_bytes());
+        b[0x00..0x04].copy_from_slice(&(128u32 * 5).to_le_bytes());
+        let s = parse_superblock(&b, SuperMode::Strict).unwrap();
+        assert_eq!(s.desc_offset(0, true), None);
+        b[0x250] = 4;
+        let s = parse_superblock(&b, SuperMode::Strict).unwrap();
+        assert_eq!(s.desc_offset(0, true), Some((4 * 8192 + 1 + 1) * 1024));
     }
 
     #[test]
