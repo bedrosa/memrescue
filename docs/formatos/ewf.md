@@ -43,7 +43,7 @@ little-endian y todas las sumas de control son Adler-32 (RFC 1950, implementaci�
 
 | Variante | Comportamiento |
 |---|---|
-| E01 de EnCase 2 a 7, FTK Imager y linen (un segmento o varios) | Lectura completa; `describe()` → «EWF-E01, N segmento(s), trozos de 32 KiB (64 sectores de 512 B), ...». |
+| E01 de EnCase 2 a 7, FTK Imager y linen (un segmento o varios) | Lectura completa (salvo secciones `sectors` de más de 2 GiB de EnCase 6.7, ver Limitaciones); `describe()` → «EWF-E01, N segmento(s), trozos de 32 KiB (64 sectores de 512 B), ...». |
 | Sin comprimir, compresión rápida o máxima, bloques vacíos comprimidos | Lectura completa. |
 | Sectores de 512 a 64 KiB (potencia de dos); cualquier número de sectores por trozo con trozo ≤ 16 MiB (probados 16, 64 y 128, y sectores de 4096 bytes) | Lectura completa. |
 | Tablas de la disposición EnCase 1 / SMART (`table` sin `sectors` previo) | `UnsupportedFeature`. |
@@ -65,6 +65,13 @@ little-endian y todas las sumas de control son Adler-32 (RFC 1950, implementaci�
   los dos modos (ewfverify los acepta porque los ordena por número; aquí se prefiere avisar).
 - **Segmentos que faltan o truncados al final**: estricto → error; tolerante → los trozos sin tabla se
   presentan como ilegibles (anomalía `missing_segments` o `section_chain_broken`).
+- **Errores de adquisición de un conjunto incompleto**: `error2` va al final del conjunto. Si la
+  cadena se rompe antes, los segmentos siguientes (que no se usan para los datos) se recorren solo
+  para encontrarla: sus sectores son absolutos. Se exige que el número de segmento sea el de su
+  posición y que su copia del volumen coincida. Si no se llega a `done` y no hay una `error2`
+  válida, no se sabe qué sectores rellenó el adquirente: anomalía `acquisition_errors_unknown`,
+  `EwfInfo::acquisition_errors_unknown`, aviso en `describe()` y, en la CLI, código 3 en cualquier
+  orden que abra la imagen y `"acquisition_errors_unknown":true` en el JSON de `verify`.
 
 ## Validaciones
 
@@ -73,11 +80,12 @@ little-endian y todas las sumas de control son Adler-32 (RFC 1950, implementaci�
 - `volume`: Adler-32, tamaño de sector (512-64 KiB, potencia de dos), trozo ≤ 16 MiB, medio no vacío
   y `chunk_count = ceil(medio / trozo)`. Una copia en otro segmento que no coincide → error.
 - Tablas: Adler-32 de la cabecera y de las entradas, número de entradas ≤ 2^20 por tabla, ≤ 2^20
-  tablas, desplazamientos dentro del área `sectors`, crecientes, y tamaño almacenado ≤ 2 × trozo + 4.
+  tablas en el conjunto, desplazamientos dentro del área `sectors`, crecientes, y tamaño almacenado ≤ 2 × trozo + 4.
   `table` y `table2` deben coincidir entrada a entrada.
 - Trozos: sin comprimir, Adler-32 final; comprimidos, inflado con límite (nunca más que el trozo) y
   tamaño exacto.
-- Total de trozos de las tablas frente al de `volume` (`missing_chunks`, `extra_chunks`).
+- Total de trozos de las tablas frente al de `volume` (`missing_chunks`, `extra_chunks`). La primera
+  entrada sobrante solo se usa para saber dónde acaba el último trozo válido.
 
 ### Mapa de validez
 
@@ -97,7 +105,7 @@ abrirlo da errores, nunca otros datos.
 | Las dos dañadas | Error | Los trozos de la tabla se presentan como ilegibles (`table_lost`) |
 | Entrada fuera del área, no creciente o demasiado grande | El trozo afectado se descarta (ilegible) | Igual, con presupuesto de descartes |
 | Cadena de secciones rota, segmentos que faltan | Error | Ilegible desde ahí (`section_chain_broken`, `missing_segments`) |
-| `error2` dañada | Error | Anomalía `acquisition_errors_unknown` |
+| `error2` dañada o no alcanzada | Error | Anomalía `acquisition_errors_unknown` |
 | `header`, `hash` o `digest` dañados | Anomalía de aviso (no afectan a los datos) | Igual |
 | Copia de `volume`/`data` dañada en un segmento posterior | Anomalía `volume_copy_damaged` | Igual |
 | `volume` del primer segmento dañado, geometría imposible, firma o número de segmento erróneos | Error | Error |
@@ -118,10 +126,12 @@ verificado) y `probe` informa de la variante (`EWF-E01 (versión 1) (soportado)`
 
 ## Memoria y límites
 
-- Las tablas se leen bajo demanda y se guardan en una caché LRU de 4 MiB; de cada tabla solo se
+- Las tablas se leen bajo demanda y se guardan en una caché LRU de 4 MiB y 256 tablas; de cada tabla solo se
   guarda su posición (y nunca más de 2^20 tablas).
 - Los trozos inflados se guardan en la caché de granos de `vmdk_stream` (`GrainCache`), limitada en
   bytes; el texto de `header`/`header2` se limita a 1 MiB inflado y 16 MiB comprimido.
+- El registro de trozos descartados ocupa un bit por trozo descrito en las tablas leídas, no por
+  trozo declarado en `volume`.
 - `error2` como mucho 2^20 entradas; se recortan al medio y se fusionan.
 - zlib con `miniz_oxide` (la misma dependencia que VMDK); no se añaden dependencias.
 
@@ -146,6 +156,9 @@ verificado) y `probe` informa de la variante (`EWF-E01 (versión 1) (soportado)`
 
 ## Limitaciones
 
+- EnCase 6.7 puede escribir una sección `sectors` de más de 2 GiB, en la que las entradas de la tabla
+  pasan a usar los 32 bits como desplazamiento. No se admite: en modo estricto,
+  `UnsupportedFeature` con ese motivo; en tolerante, los trozos a partir de ahí son ilegibles.
 - Sin L01, Ex01/Lx01 ni disposición EnCase 1 / SMART.
 - No se abren otros segmentos por su cuenta: el conjunto se pide explícitamente.
 - Contraseñas (`p` en `header`) y cifrado no se usan ni se muestran.

@@ -1054,7 +1054,10 @@ del caso, sin presentar nunca un trozo dañado como datos. DMDE lo ofrece en la 
    (aunque `ewfverify` acepte segmentos intercambiados).
 4. **Trozos dañados ilegibles**: fallo de Adler-32, inflado que no da el tamaño exacto, entrada fuera
    del área `sectors`, no creciente o demasiado grande → `IoError::Read` del tramo virtual
-   (`Unreadable` en el mapa de validez, ADR-019). Los sectores de `error2` se tratan igual.
+   (`Unreadable` en el mapa de validez, ADR-019). Los sectores de `error2` se tratan igual. Si en
+   modo tolerante no se llega a `error2` (va al final del conjunto), se busca en los segmentos que no
+   se usan; si no aparece, se declara que los errores de adquisición son desconocidos (anomalía,
+   descripción, JSON y código 3 en la CLI): el relleno del adquirente pasa todas las sumas.
 5. **`table2`**: sustituye a una `table` dañada en los dos modos (anomalía compensada). Si las dos son
    válidas y discrepan, los trozos afectados se descartan; si no coinciden en número o base, error en
    estricto. Las dos dañadas, segmentos que faltan o cadena rota: error en estricto e ilegibles en
@@ -1064,7 +1067,7 @@ del caso, sin presentar nunca un trozo dañado como datos. DMDE lo ofrece en la 
    relleno propio). Los sectores de `error2` se incluyen con el relleno almacenado, que es lo que
    hasheó el programa de adquisición.
 7. **Memoria acotada**: tablas leídas bajo demanda con caché de 4 MiB, trozos inflados en la caché de
-   granos, trozo ≤ 16 MiB, ≤ 2^20 entradas por tabla, ≤ 2^20 tablas, ≤ 2^20 entradas de `error2`,
+   granos, trozo ≤ 16 MiB, ≤ 2^20 entradas por tabla, ≤ 2^20 tablas por conjunto, ≤ 2^20 entradas de `error2`,
    metadatos ≤ 1 MiB inflados, ≤ 1000 anomalías guardadas (con el total).
 8. **Metadatos**: de `header2` (si no, `header`), saneados y sin la contraseña (`p`).
 
