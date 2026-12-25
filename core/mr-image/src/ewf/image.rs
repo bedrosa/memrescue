@@ -24,7 +24,9 @@ use super::parse::{
     TableHeader, Volume, DESCRIPTOR_LEN, ENTRY_COMPRESSED, ENTRY_OFFSET_MASK, ERROR2_HEADER_LEN,
     FILE_HEADER_LEN, TABLE_HEADER_LEN, VOLUME_E01_LEN,
 };
-use super::{naming, Anomaly, AnomalyKind, EwfInfo, HashOutcome, StoredHashCheck};
+use super::{
+    naming, Anomaly, AnomalyKind, EwfInfo, HashOutcome, StoredHashCheck, ACQUISITION_ERRORS_UNKNOWN,
+};
 use crate::budget::Budget;
 use crate::external::sanitize;
 use crate::tolerant::{describe_suffix, Damage};
@@ -49,6 +51,8 @@ pub const MAX_ACQUISITION_ERRORS: u32 = 1 << 20;
 const MAX_HEADER_COMPRESSED: u64 = 16 * 1024 * 1024;
 /// Memoria máxima de la caché de tablas (como mínimo cabe una).
 const TABLE_CACHE_BYTES: u64 = 4 * 1024 * 1024;
+/// Tablas máximas en la caché, que se recorre en cada consulta (cuentan las tablas diminutas).
+const TABLE_CACHE_SLOTS: u64 = 256;
 /// Anomalías máximas que se guardan (las siguientes solo se cuentan en la descripción).
 const MAX_ANOMALIES: usize = 1000;
 
@@ -96,6 +100,8 @@ struct TableRef {
     /// Desplazamiento de las entradas de la copia elegida (`None`: tabla perdida, solo en modo
     /// tolerante; sus trozos están en el registro de daños).
     entries_at: Option<u64>,
+    /// Entradas de la otra copia, también válida, para compararlas.
+    mirror_at: Option<u64>,
     count: u32,
     base: u64,
     first_chunk: u64,
@@ -202,6 +208,16 @@ impl EwfImage {
         self.chunk_cache.len()
     }
 
+    #[cfg(test)]
+    pub(crate) fn table_cache_slots(&self) -> usize {
+        self.table_cache.slots()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn damage_words(&self) -> usize {
+        self.damage.words()
+    }
+
     /// Metadatos, hashes almacenados y anomalías del conjunto.
     pub fn info(&self) -> &EwfInfo {
         &self.info
@@ -258,6 +274,10 @@ impl EwfImage {
             s.push_str(&format!(
                 "; {n} sectores con error de adquisición (ilegibles)"
             ));
+        }
+        if i.acquisition_errors_unknown {
+            s.push_str("; ");
+            s.push_str(ACQUISITION_ERRORS_UNKNOWN);
         }
         if !i.anomalies.is_empty() {
             let mut codes: Vec<&str> = i.anomalies.iter().map(|a| a.kind.code()).collect();
@@ -401,7 +421,7 @@ impl EwfImage {
         let mut unreadable_count = 0u64;
         let mut done = 0u64;
         if !algos.is_empty() {
-            for k in 0..self.chunk_count {
+            for k in 0..self.known_chunks {
                 if !progress(done, self.media_size) {
                     return Err(IoError::Cancelled);
                 }
@@ -416,6 +436,14 @@ impl EwfImage {
                     }
                 }
                 done += self.chunk_len(k);
+            }
+            // Los trozos sin tabla son ilegibles: se cuentan sin recorrerlos (su número sale del
+            // volumen, no de lo que hay en los ficheros).
+            if self.known_chunks < self.chunk_count {
+                unreadable_count += self.chunk_count - self.known_chunks;
+                let room = 1000 - unreadable.len() as u64;
+                unreadable.extend((self.known_chunks..self.chunk_count).take(room as usize));
+                done = self.media_size;
             }
             progress(done, self.media_size);
         }
@@ -559,6 +587,12 @@ struct Opener {
     hash_md5: Option<[u8; 16]>,
     digest: (Option<[u8; 16]>, Option<[u8; 20]>),
     errors: Vec<(u64, u64)>,
+    /// Se leyó una sección error2 válida.
+    errors_read: bool,
+    /// Hay una sección error2 ilegible (ya anotada).
+    errors_unknown: bool,
+    /// Tablas encontradas en todo el conjunto.
+    table_total: usize,
     anomalies: Vec<Anomaly>,
     anomaly_total: u64,
 }
@@ -576,6 +610,9 @@ impl Opener {
             hash_md5: None,
             digest: (None, None),
             errors: Vec::new(),
+            errors_read: false,
+            errors_unknown: false,
+            table_total: 0,
             anomalies: Vec::new(),
             anomaly_total: 0,
         }
@@ -623,6 +660,11 @@ impl Opener {
                                 self.segs.len() - i - 1
                             ),
                         );
+                        // Sus tablas no se usan, pero error2 (en el último segmento) guarda
+                        // sectores absolutos del medio.
+                        for j in i + 1..self.segs.len() {
+                            last = self.scan_error2(j);
+                        }
                     }
                     break;
                 }
@@ -654,7 +696,86 @@ impl Opener {
                 format!("falta «{missing}» y los segmentos siguientes: sus trozos son ilegibles"),
             );
         }
+        // error2 va al final del conjunto: si no se llegó a `done`, puede haber sectores que el
+        // adquirente no leyó y rellenó sin que aquí se sepa cuáles.
+        if last != End::Done && !self.errors_read && !self.errors_unknown {
+            self.errors_unknown = true;
+            let i = self.raw.len() - 1;
+            self.note(
+                AnomalyKind::AcquisitionErrorsUnknown,
+                i,
+                0,
+                "no se llegó al final del conjunto: los sectores que el adquirente no pudo leer y \
+                 rellenó (sección error2) no se pueden marcar"
+                    .into(),
+            );
+        }
         self.finish()
+    }
+
+    /// Modo tolerante: busca la sección error2 en un segmento cuyas tablas no se usan porque la
+    /// cadena se rompió antes. Solo se acepta si el segmento es el que corresponde a esa posición y
+    /// su copia del volumen coincide con la del primero. Devuelve cómo termina el segmento.
+    fn scan_error2(&mut self, i: usize) -> End {
+        let len = self.segs[i].len;
+        let mut head = [0u8; FILE_HEADER_LEN as usize];
+        if len < FILE_HEADER_LEN || read_exact_at(&self.segs[i].file, 0, &mut head).is_err() {
+            return End::Broken;
+        }
+        match parse_file_header(&head) {
+            Ok(h) if h.variant.is_supported() && u32::from(h.segment) == i as u32 + 1 => {}
+            _ => return End::Broken,
+        }
+        let mut same_set = false;
+        let mut off = FILE_HEADER_LEN;
+        loop {
+            let mut d = [0u8; DESCRIPTOR_LEN as usize];
+            if off.checked_add(DESCRIPTOR_LEN).is_none_or(|e| e > len)
+                || read_exact_at(&self.segs[i].file, off, &mut d).is_err()
+            {
+                return End::Broken;
+            }
+            let Ok(desc) = parse_descriptor(&d) else {
+                return End::Broken;
+            };
+            let kind = desc.kind.as_str();
+            if kind == "next" || kind == "done" {
+                return match (same_set && desc.next == off, kind) {
+                    (false, _) => End::Broken,
+                    (true, "done") => End::Done,
+                    (true, _) => End::Next,
+                };
+            }
+            let next = desc.next;
+            if next < off + DESCRIPTOR_LEN
+                || next > len
+                || (desc.size != 0 && desc.size != next - off)
+            {
+                return End::Broken;
+            }
+            let data_len = next - off - DESCRIPTOR_LEN;
+            match kind {
+                "volume" | "disk" | "data" => {
+                    let copy = self
+                        .section_data(i, off, data_len.min(VOLUME_E01_LEN as u64))
+                        .ok()
+                        .and_then(|b| parse_volume(&b).ok());
+                    match (copy, self.volume) {
+                        (Some(v), Some(first)) if volume_differs(&first, &v).is_none() => {
+                            same_set = true;
+                        }
+                        (Some(_), _) => return End::Broken,
+                        (None, _) => {}
+                    }
+                }
+                "error2" if same_set => match self.read_error2(i, off, data_len) {
+                    Ok(()) => {}
+                    Err(_) => return End::Broken,
+                },
+                _ => {}
+            }
+            off = next;
+        }
     }
 
     /// Recorre la cadena de secciones del segmento `i`.
@@ -859,11 +980,12 @@ impl Opener {
                             .into(),
                     )));
                 };
-                if tables.len() >= MAX_TABLES {
+                if self.table_total >= MAX_TABLES {
                     return Err(Fatal(unsupported(format!(
-                        "más de {MAX_TABLES} tablas en un segmento"
+                        "más de {MAX_TABLES} tablas en el conjunto"
                     ))));
                 }
+                self.table_total += 1;
                 let t = self.read_raw_table(i, off, data_len, a, kind == "table2")?;
                 tables.push(t);
             }
@@ -984,12 +1106,14 @@ impl Opener {
         match parsed {
             Ok(v) => {
                 self.errors.extend(v);
+                self.errors_read = true;
                 Ok(())
             }
             Err(e) if !self.tolerant => Err(Fatal(corrupt(format!(
                 "sección error2 ilegible ({e}): no se sabe qué sectores no pudo leer el adquirente"
             )))),
             Err(e) => {
+                self.errors_unknown = true;
                 self.note(
                     AnomalyKind::AcquisitionErrorsUnknown,
                     i,
@@ -1051,7 +1175,6 @@ impl Opener {
         let mut total: u64 = 0;
         let mut tables: Vec<TableRef> = Vec::new();
         let mut lost: Vec<(u64, u32)> = Vec::new();
-        let mut compare: Vec<(usize, u64)> = Vec::new();
         for (seg, t, m) in picked {
             let table_ok = t.header.is_some() && t.entries_ok;
             let mirror_ok = m
@@ -1146,6 +1269,7 @@ impl Opener {
                             tables.push(TableRef {
                                 segment: seg,
                                 entries_at: None,
+                                mirror_at: None,
                                 count: c,
                                 base: 0,
                                 first_chunk: total,
@@ -1169,12 +1293,10 @@ impl Opener {
             };
             let u = use_t.unwrap();
             let h = u.header.unwrap();
-            if let Some(mc) = mirror_cmp {
-                compare.push((tables.len(), mc.entries_at()));
-            }
             tables.push(TableRef {
                 segment: seg,
                 entries_at: Some(u.entries_at()),
+                mirror_at: mirror_cmp.map(|m| m.entries_at()),
                 count: h.count,
                 base: h.base,
                 first_chunk: total,
@@ -1220,10 +1342,11 @@ impl Opener {
             );
         }
 
-        // Presupuesto: registro de daños (1 bit por trozo) proporcional a las tablas leídas.
+        // Presupuesto: registro de daños (1 bit por trozo) proporcional a las tablas leídas, nunca
+        // al número de trozos que declara el volumen (los que no tienen tabla no necesitan bit).
         let mut budget = Budget::new(FORMAT);
-        budget.add_tables(total.saturating_mul(4).max(chunk_count.saturating_mul(4)));
-        let mut damage = Damage::new(FORMAT, chunk_count.max(1), self.tolerant, &mut budget)?;
+        budget.add_tables(total.saturating_mul(4));
+        let mut damage = Damage::new(FORMAT, known.max(1), self.tolerant, &mut budget)?;
         for &(first, c) in &lost {
             for k in first..(first + u64::from(c)).min(known) {
                 damage.add(k, String::new)?;
@@ -1237,8 +1360,16 @@ impl Opener {
         let mut cur_area: Option<(usize, (u64, u64))> = None;
         let mut prev_table: Option<usize> = None;
         let mut compressed = 0u64;
+        // El primer trozo sobrante (`known`, solo en modo tolerante) cierra el último válido con su
+        // inicio, pero no se marca ni se cuenta.
+        let mark = |damage: &mut Damage, k: u64, why: &dyn Fn() -> String| -> Result<()> {
+            if k < known {
+                damage.add(k, why)?;
+            }
+            Ok(())
+        };
         let close = |prev: &mut Option<(u64, u64)>, end: u64, damage: &mut Damage| -> Result<()> {
-            if let Some((pk, pstart)) = prev.take() {
+            if let Some((pk, pstart)) = prev.take().filter(|p| p.0 < known) {
                 if end <= pstart || end - pstart > max {
                     damage.add(pk, || {
                         format!("el trozo {pk} ocupa los bytes {pstart} a {end}: tamaño almacenado fuera de límites")
@@ -1249,7 +1380,7 @@ impl Opener {
         };
         for ti in 0..tables.len() {
             let t = tables[ti].clone();
-            if t.first_chunk >= known {
+            if t.first_chunk > known {
                 break;
             }
             let key = (t.segment, t.area);
@@ -1271,13 +1402,13 @@ impl Opener {
                 continue;
             };
             let entries = read_entries(&segs[t.segment].file, at, t.count)?;
-            let mirror = match compare.iter().find(|c| c.0 == ti) {
-                Some(&(_, mat)) => Some(read_entries(&segs[t.segment].file, mat, t.count)?),
+            let mirror = match t.mirror_at {
+                Some(mat) => Some(read_entries(&segs[t.segment].file, mat, t.count)?),
                 None => None,
             };
             for (j, &e) in entries.iter().enumerate() {
                 let k = t.first_chunk + j as u64;
-                if k >= known {
+                if k > known {
                     break;
                 }
                 if let Some(m) = &mirror {
@@ -1289,17 +1420,17 @@ impl Opener {
                         if j > 0 {
                             damage.add(k - 1, || detail.clone())?;
                         }
-                        damage.add(k, || detail.clone())?;
+                        mark(&mut damage, k, &|| detail.clone())?;
                     }
                 }
-                if e & ENTRY_COMPRESSED != 0 {
+                if e & ENTRY_COMPRESSED != 0 && k < known {
                     compressed += 1;
                 }
                 let start = t.base.checked_add(u64::from(e & ENTRY_OFFSET_MASK));
                 match start.filter(|&s| s >= t.area.0 && s < t.area.1) {
                     None => {
                         let s = start.unwrap_or(u64::MAX);
-                        damage.add(k, || {
+                        mark(&mut damage, k, &|| {
                             format!(
                                 "el trozo {k} empieza en el byte {s}, fuera de su sección sectors"
                             )
@@ -1313,10 +1444,18 @@ impl Opener {
                     Some(s) => {
                         if let Some((pk, pstart)) = prev {
                             if s <= pstart {
+                                let prev_off = pstart.saturating_sub(t.base);
+                                if !self.tolerant
+                                    && overflows_31_bits(prev_off, e, t.base, t.area.1)
+                                {
+                                    return Err(unsupported(format!(
+                                        "la sección sectors pasa de 2 GiB y la tabla usa desplazamientos de 32 bits desde el trozo {k} (EnCase 6.7), no soportados"
+                                    )));
+                                }
                                 damage.add(pk, || {
                                     format!("los trozos {pk} y {k} no están en orden creciente en el fichero")
                                 })?;
-                                damage.add(k, String::new)?;
+                                mark(&mut damage, k, &String::new)?;
                                 prev = Some((k, s));
                                 continue;
                             }
@@ -1410,6 +1549,7 @@ impl Opener {
             stored_md5,
             stored_sha1: dsha1,
             acquisition_errors: merged.clone(),
+            acquisition_errors_unknown: self.errors_unknown,
             anomalies: std::mem::take(&mut self.anomalies),
             anomaly_total: self.anomaly_total,
         };
@@ -1425,10 +1565,25 @@ impl Opener {
             tolerant: self.tolerant,
             acquisition_errors: merged,
             chunk_cache: GrainCache::new(chunk_bytes),
-            table_cache: GrainCache::with_capacity(TABLE_CACHE_BYTES, u64::from(max_count) * 4),
+            table_cache: GrainCache::with_capacity(
+                TABLE_CACHE_BYTES,
+                (u64::from(max_count) * 4).max(TABLE_CACHE_BYTES / TABLE_CACHE_SLOTS),
+            ),
             info,
         })
     }
+}
+
+/// `true` si una entrada `e` que parece retroceder respecto al desplazamiento anterior `prev` es en
+/// realidad un desplazamiento de 32 bits: EnCase 6.7 escribe secciones sectors de más de 2 GiB en
+/// las que el bit 31 deja de indicar compresión.
+pub(super) fn overflows_31_bits(prev: u64, e: u32, base: u64, area_end: u64) -> bool {
+    e & ENTRY_COMPRESSED != 0
+        && u64::from(e & ENTRY_OFFSET_MASK) <= prev
+        && u64::from(e) > prev
+        && base
+            .checked_add(u64::from(e))
+            .is_some_and(|start| start < area_end)
 }
 
 /// Lee las `count` entradas de una tabla y comprueba la suma del pie.

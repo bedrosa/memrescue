@@ -744,6 +744,13 @@ fn random_damage_never_gives_wrong_data() {
             let Ok(img) = open_set(&s, tol) else {
                 continue;
             };
+            // Los sectores que rellenó el adquirente: ilegibles, o aviso de que no se conocen.
+            let mut one = [0u8; 512];
+            assert!(
+                img.info().acquisition_errors_unknown || img.read_at(3 * 512, &mut one).is_err(),
+                "ronda {round}, {tol}: {:?}",
+                img.info().anomalies
+            );
             for k in 0..25usize {
                 let at = k * CHUNK;
                 let n = CHUNK.min(b.media.len() - at);
@@ -821,4 +828,161 @@ fn unified_open_paths_detect_and_protect_the_set() {
     let o = open_image(&p1[0], OpenOptions::default()).unwrap();
     assert_eq!(o.format, ImageFormat::Ewf);
     assert_eq!(o.device.size(), 5 * CHUNK as u64);
+}
+
+/// Conjunto de 4 segmentos cuyo adquirente rellenó con ceros los sectores 20 a 23 (en el primero);
+/// error2 va en el último.
+fn set_with_error2_at_the_end() -> (Builder, Vec<Vec<u8>>) {
+    let mut b = Builder::new(20 * CHUNK);
+    b.chunks_per_segment = 5;
+    b.media[20 * 512..24 * 512].fill(0);
+    b.error2 = vec![(20, 4)];
+    let segs = b.build().0;
+    assert_eq!(segs.len(), 4);
+    (b, segs)
+}
+
+#[test]
+fn unreached_error2_is_reported_as_unknown_acquisition_errors() {
+    let (_, segs) = set_with_error2_at_the_end();
+    let unknown = |img: &EwfImage, what: &str| {
+        let n = img
+            .info()
+            .anomalies
+            .iter()
+            .filter(|a| a.kind == AnomalyKind::AcquisitionErrorsUnknown)
+            .count();
+        assert_eq!(n, 1, "{what}: {:?}", img.info().anomalies);
+        assert!(
+            img.describe().contains(super::ACQUISITION_ERRORS_UNKNOWN),
+            "{what}: {}",
+            img.describe()
+        );
+        assert!(img.info().acquisition_errors_unknown, "{what}");
+    };
+    // Falta el último segmento.
+    unknown(&open_set(&segs[..3], true).unwrap(), "falta el último");
+    // El último está cortado antes de error2 (y no hay otro donde buscarla).
+    let mut s = segs.clone();
+    let at = s[3].windows(6).position(|w| w == b"error2").unwrap();
+    s[3].truncate(at + 10);
+    unknown(&open_set(&s, true).unwrap(), "último truncado");
+    // Cadena rota en el segundo y el último ausente.
+    let mut s = segs[..3].to_vec();
+    s[1].truncate(300);
+    unknown(&open_set(&s, true).unwrap(), "cadena rota y sin último");
+    // error2 dañada en un segmento que no se usa.
+    let mut s = segs.clone();
+    s[1].truncate(300);
+    flip(&mut s[3], at as u64 + 76 + 3);
+    unknown(&open_set(&s, true).unwrap(), "error2 dañada sin usar");
+    // Conjunto completo: se conocen.
+    let img = open_set(&segs, true).unwrap();
+    assert!(!img.info().acquisition_errors_unknown);
+}
+
+#[test]
+fn error2_is_taken_from_segments_after_a_broken_chain() {
+    let (b, segs) = set_with_error2_at_the_end();
+    let mut s = segs.clone();
+    s[1].truncate(300);
+    let img = open_set(&s, true).unwrap();
+    assert!(has(&img, AnomalyKind::SegmentsIgnored));
+    assert_eq!(img.info().acquisition_errors, vec![(20, 4)]);
+    assert!(!has(&img, AnomalyKind::AcquisitionErrorsUnknown));
+    let mut bad = chunk_sectors(&(5..20).collect::<Vec<_>>());
+    bad.push((20, 4));
+    tolerant_read_matches(&img, &b.media, &bad, "error2 tras cadena rota");
+    // El último segmento es de otro conjunto: su error2 no se usa.
+    let mut other = s.clone();
+    let v = 13 + 76;
+    other[3][v + 64] ^= 1;
+    let sum = adler32(&other[3][v..v + 1048]);
+    other[3][v + 1048..v + 1052].copy_from_slice(&sum.to_le_bytes());
+    let img = open_set(&other, true).unwrap();
+    assert!(img.info().acquisition_errors.is_empty());
+    assert!(has(&img, AnomalyKind::AcquisitionErrorsUnknown));
+}
+
+#[test]
+fn offsets_past_31_bits_are_told_apart_from_disorder() {
+    use super::image::overflows_31_bits;
+    let end = 0x9000_0000u64;
+    // Tras 0x7FFF0000 viene 0x80008000: 32 bits, no un trozo comprimido en 0x8000.
+    assert!(overflows_31_bits(0x7FFF_0000, 0x8000_8000, 0, end));
+    // La zona no llega a 2 GiB: es desorden.
+    assert!(!overflows_31_bits(0x7FFF_0000, 0x8000_8000, 0, 0x7FFF_FFFF));
+    // Orden creciente, o entrada menor sin el bit 31.
+    assert!(!overflows_31_bits(0x1000, 0x8000_8000, 0, end));
+    assert!(!overflows_31_bits(0x7FFF_0000, 0x0000_8000, 0, end));
+    assert!(!overflows_31_bits(0x7FFF_0000, 0x8000_8000, u64::MAX, end));
+}
+
+/// Cambia el número de trozos y de sectores del volumen (suma recalculada).
+fn set_volume_chunks(f: &mut [u8], volume: u64, chunks: u32) {
+    let v = volume as usize + 76;
+    f[v + 4..v + 8].copy_from_slice(&chunks.to_le_bytes());
+    f[v + 16..v + 24].copy_from_slice(&(u64::from(chunks) * u64::from(SPC)).to_le_bytes());
+    let sum = adler32(&f[v..v + 1048]);
+    f[v + 1048..v + 1052].copy_from_slice(&sum.to_le_bytes());
+}
+
+#[test]
+fn memory_follows_the_tables_read_not_the_declared_chunk_count() {
+    let (mut segs, lay) = Builder::new(4 * CHUNK).build();
+    // El volumen declara 2^32 - 1 trozos; las tablas describen 4 (la copia data no se compara: se
+    // corta antes).
+    set_volume_chunks(&mut segs[0], lay.volume, u32::MAX);
+    let end = lay.tables[0].2.unwrap() + 76 + 24 + 4 * 4 + 4;
+    segs[0].truncate(end as usize);
+    let img = open_set(&segs, true).unwrap();
+    assert_eq!(img.discarded_blocks(), u64::from(u32::MAX) - 4);
+    assert_eq!(img.damage_words(), 1);
+    // Los trozos sin tabla se cuentan sin recorrerlos.
+    let mut calls = 0u64;
+    let c = img
+        .verify_stored_hashes(&mut |_, _| {
+            calls += 1;
+            true
+        })
+        .unwrap();
+    assert!(!c.verified());
+    assert!(calls < 100);
+}
+
+#[test]
+fn table_cache_slots_are_capped_with_tiny_tables() {
+    let img = open_set(&Builder::new(CHUNK).build().0, false).unwrap();
+    assert!(
+        img.table_cache_slots() <= 256,
+        "{}",
+        img.table_cache_slots()
+    );
+}
+
+#[test]
+fn surplus_table_entries_do_not_discard_the_last_valid_chunk() {
+    let mut b = Builder::new(10 * CHUNK);
+    // Sin comprimir: tres trozos sobrantes superan el tamaño almacenado máximo.
+    b.raw = |_| true;
+    let (segs, lay) = b.build();
+    let mut s = segs.clone();
+    set_volume_chunks(&mut s[0], lay.volume, 7);
+    // La copia data también cambia (si no, sería otro volumen).
+    let data = s[0].windows(5).rposition(|w| w == b"data\0").unwrap() as u64;
+    set_volume_chunks(&mut s[0], data, 7);
+    assert!(matches!(open_set(&s, false), Err(IoError::Corrupt { .. })));
+    let img = open_set(&s, true).unwrap();
+    assert!(has(&img, AnomalyKind::ExtraChunks));
+    assert_eq!(img.discarded_blocks(), 0);
+    assert_eq!(read_all(&img).unwrap(), b.media[..7 * CHUNK]);
+    // Si la entrada que lo cierra no es válida, el final del último trozo no se conoce.
+    let entries = (lay.tables[0].1 + 76 + 24) as usize;
+    for at in [entries, (lay.tables[0].2.unwrap() + 76 + 24) as usize] {
+        s[0][at + 7 * 4..at + 8 * 4].copy_from_slice(&0x7FFF_0000u32.to_le_bytes());
+        let sum = adler32(&s[0][at..at + 40]);
+        s[0][at + 40..at + 44].copy_from_slice(&sum.to_le_bytes());
+    }
+    let img = open_set(&s, true).unwrap();
+    assert_eq!(img.discarded_blocks(), 1);
 }

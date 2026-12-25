@@ -241,6 +241,12 @@ impl Damage {
         })
     }
 
+    /// Palabras de 64 bits reservadas.
+    #[cfg(test)]
+    pub(crate) fn words(&self) -> usize {
+        self.bits.len()
+    }
+
     /// Libera el registro y descuenta su reserva del presupuesto.
     pub(crate) fn release(self, budget: &mut Budget) {
         budget.release(self.bits);

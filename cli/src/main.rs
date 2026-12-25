@@ -25,6 +25,7 @@ use mr_io::SectorState;
 use mr_store::Store;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -67,7 +68,7 @@ USO:
 ORIGEN (opcional):
   --sector-size N    tamaño de sector lógico (por defecto, el nativo del formato; 512 en RAW)
   --force-raw        leer como volcado sector a sector aunque parezca un contenedor
-  --tolerant         modo tolerante para VHD/VHDX/VMDK con tablas de asignación dañadas: los
+  --tolerant         modo tolerante para VHD/VHDX/VMDK/E01 con tablas de asignación dañadas: los
                      bloques con entradas inválidas o ambiguas se descartan y se tratan como
                      ilegibles (patrón de relleno, nunca datos); sin esta opción se rechazan
   --split            abrir la imagen dividida que empieza en <imagen.001> (ver split-list)
@@ -600,13 +601,19 @@ fn verify_stored_hashes(a: &Args, p: &str) -> Result<(), (u8, String)> {
             .map(u64::to_string)
             .collect();
         println!(
-            "{{\"verified\":{},\"md5\":{},\"sha1\":{},\"bytes\":{},\"unreadable_chunks\":{},\"first_unreadable_chunks\":[{}]}}",
+            "{{\"verified\":{},\"md5\":{},\"sha1\":{},\"bytes\":{},\"unreadable_chunks\":{},\"first_unreadable_chunks\":[{}],\"acquisition_error_sectors\":{},\"acquisition_errors_unknown\":{}}}",
             r.verified(),
             one(&r.md5),
             one(&r.sha1),
             r.bytes,
             r.unreadable_chunks,
-            first.join(",")
+            first.join(","),
+            img.info()
+                .acquisition_errors
+                .iter()
+                .map(|e| e.1)
+                .sum::<u64>(),
+            img.info().acquisition_errors_unknown
         );
     } else {
         eprintln!();
@@ -639,11 +646,22 @@ fn verify_stored_hashes(a: &Args, p: &str) -> Result<(), (u8, String)> {
         println!("Bytes recorridos: {}", r.bytes);
     }
     if r.verified() {
+        if img.info().acquisition_errors_unknown {
+            // Los hashes cubren lo guardado, relleno incluido: que coincidan no lo descarta.
+            return Err((3, ACQUISITION_ERRORS_UNKNOWN_MSG.into()));
+        }
         Ok(())
     } else {
         Err((3, "los hashes almacenados no quedan verificados".into()))
     }
 }
+
+/// Se abrió un origen cuyos errores de adquisición no se conocen (EWF tolerante): lo leído puede
+/// incluir relleno del adquirente sin marcar, así que ninguna orden termina con código 0.
+static ACQUISITION_ERRORS_UNKNOWN: AtomicBool = AtomicBool::new(false);
+
+const ACQUISITION_ERRORS_UNKNOWN_MSG: &str = "errores de adquisición desconocidos: no se sabe qué \
+     sectores no pudo leer el adquirente; lo leído puede incluir su relleno";
 
 fn open_src(a: &Args, p: &str) -> Result<Source, mr_api::ApiError> {
     let opts = OpenOptions {
@@ -680,6 +698,14 @@ fn open_src(a: &Args, p: &str) -> Result<Source, mr_api::ApiError> {
             "AVISO: contenedor abierto en modo tolerante ({}). Los bloques descartados se tratan              como ilegibles: su contenido es un patrón de relleno, nunca datos.",
             src.info().description
         );
+    }
+    if src
+        .info()
+        .description
+        .contains(mr_api::ewf::ACQUISITION_ERRORS_UNKNOWN)
+    {
+        ACQUISITION_ERRORS_UNKNOWN.store(true, Ordering::Relaxed);
+        eprintln!("AVISO: {ACQUISITION_ERRORS_UNKNOWN_MSG}.");
     }
     if let Some(n) = a.partition {
         let t = mr_api::partitions(src.as_ref())?;
@@ -1419,7 +1445,7 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
                     .map(|(c, n)| format!("\"{c}\":{n}"))
                     .collect();
                 println!(
-                    "{{\"sectors\":{},\"ok\":{ok},\"bad\":{bad},\"bad_ranges\":[{}],\"states\":{{{}}},\"untrusted_ranges\":[{}],\"ranges_truncated\":{},\"error_policy\":{{\"retries\":{},\"skip_codes\":[{}],\"ignore_all\":{}}},\"omitted_errors\":{},\"error_codes\":{{{}}}}}",
+                    "{{\"sectors\":{},\"ok\":{ok},\"bad\":{bad},\"bad_ranges\":[{}],\"states\":{{{}}},\"untrusted_ranges\":[{}],\"ranges_truncated\":{},\"error_policy\":{{\"retries\":{},\"skip_codes\":[{}],\"ignore_all\":{}}},\"omitted_errors\":{},\"error_codes\":{{{}}},\"acquisition_errors_unknown\":{}}}",
                     r.sectors_requested,
                     ranges.join(","),
                     states.join(","),
@@ -1429,7 +1455,8 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
                     skip.join(","),
                     a.ignore_errors,
                     r.omitted_errors,
-                    codes.join(",")
+                    codes.join(","),
+                    ACQUISITION_ERRORS_UNKNOWN.load(Ordering::Relaxed)
                 );
             } else {
                 println!(
@@ -2304,6 +2331,10 @@ fn print_search(r: &SearchResult, json: bool) {
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
+        Ok(()) if ACQUISITION_ERRORS_UNKNOWN.load(Ordering::Relaxed) => {
+            eprintln!("error: {ACQUISITION_ERRORS_UNKNOWN_MSG}");
+            ExitCode::from(3)
+        }
         Ok(()) => ExitCode::SUCCESS,
         Err((code, msg)) => {
             eprintln!("error: {msg}");

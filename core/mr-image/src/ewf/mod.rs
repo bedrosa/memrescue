@@ -42,6 +42,11 @@ use mr_io::path_policy::{admit, open_regular_file};
 use mr_io::{read_exact_at, IoError, Result};
 use std::path::Path;
 
+/// Texto de la descripción de un conjunto cuyos errores de adquisición no se conocen
+/// ([`EwfInfo::acquisition_errors_unknown`]).
+pub const ACQUISITION_ERRORS_UNKNOWN: &str =
+    "errores de adquisición DESCONOCIDOS (puede haber relleno del adquirente sin marcar)";
+
 /// Gravedad de una anomalía.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Severity {
@@ -84,7 +89,7 @@ pub enum AnomalyKind {
     VolumeCopyDamaged,
     /// Sectores que el adquirente no pudo leer (error2): se presentan como ilegibles.
     AcquisitionErrors,
-    /// Sección error2 ilegible (tolerante): no se sabe qué sectores rellenó el adquirente.
+    /// Sección error2 ilegible o no alcanzada (tolerante): no se sabe qué sectores rellenó el adquirente.
     AcquisitionErrorsUnknown,
     /// Sección `incomplete`: adquisición posiblemente incompleta.
     Incomplete,
@@ -177,6 +182,10 @@ pub struct EwfInfo {
     pub stored_sha1: Option<[u8; 20]>,
     /// Sectores que el adquirente no pudo leer (`(primero, nº)`).
     pub acquisition_errors: Vec<(u64, u64)>,
+    /// Modo tolerante: no se pudo leer la lista de sectores con error de adquisición (error2
+    /// dañada o en una parte del conjunto que falta o no se alcanza). Lo que se lee puede incluir
+    /// relleno del adquirente sin marcar.
+    pub acquisition_errors_unknown: bool,
     /// Anomalías (como mucho 1000; `anomaly_total` las cuenta todas).
     pub anomalies: Vec<Anomaly>,
     pub anomaly_total: u64,
