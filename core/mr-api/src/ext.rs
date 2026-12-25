@@ -8,13 +8,16 @@
 //! sin sustituir). Los tramos no fiables se escriben con el patrón de relleno (y los posiblemente
 //! sobrescritos también, salvo petición explícita) y se informan por fichero. Los enlaces
 //! simbólicos, los ficheros especiales y los borrados sin nada recuperable no se escriben: se
-//! informan como omitidos.
+//! informan como omitidos. Las entradas cuyo inodo no se pudo leer tampoco se escriben (nunca un
+//! fichero vacío con su nombre): van a [`ExtExtractSummary::unreadable`], y todo lo que pueda faltar
+//! (directorios con bloques perdidos, recorridos o exámenes incompletos) queda en el resumen
+//! ([`ExtExtractSummary::is_incomplete`]).
 //!
 //! Los errores del lector Ext se devuelven como [`ExtApiError`] sin añadir una variante a
 //! [`ApiError`] (la ABI no tiene aún funciones Ext); en una tarea se convierten a [`ApiError`]
 //! conservando el código en el mensaje.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -22,7 +25,8 @@ use std::sync::Arc;
 
 use mr_fs_ext::{
     CopyError, CopyPolicy, CopyReport, DeletedScan, DirEntry, DirListing, EntryStatus, ExtError,
-    ExtVolume, FileLayout, FileType, Observer, OpenOptions, Recoverability, Resolved, ROOT_INO,
+    ExtVolume, FileLayout, FileType, Observer, OpenOptions, Recoverability, Resolved, WalkSummary,
+    ROOT_INO,
 };
 use mr_io::{BlockDevice, IoError};
 use mr_recover::names::{conflict_suffix, dest_name, with_suffix};
@@ -54,7 +58,10 @@ impl std::error::Error for ExtApiError {}
 
 impl From<ExtError> for ExtApiError {
     fn from(e: ExtError) -> Self {
-        ExtApiError::Ext(e)
+        match e {
+            ExtError::Cancelled => ExtApiError::Api(ApiError::Cancelled),
+            e => ExtApiError::Ext(e),
+        }
     }
 }
 
@@ -127,6 +134,15 @@ impl Observer for Obs<'_> {
     }
 }
 
+/// Solo cancelación: el progreso de la extracción se mide en bytes escritos.
+struct CancelOnly<'a>(&'a TaskContext);
+
+impl Observer for CancelOnly<'_> {
+    fn cancelled(&self) -> bool {
+        self.0.is_cancelled()
+    }
+}
+
 /// Busca los inodos borrados en las tablas de inodos (progreso por grupos). Al cancelar,
 /// [`ApiError::Cancelled`].
 pub fn ext_deleted_inodes(vol: &ExtVolume, ctx: &TaskContext) -> ExtResult<DeletedScan> {
@@ -164,7 +180,8 @@ pub struct ExtExtractedFile {
     pub report: CopyReport,
     /// Problemas de la disposición (códigos).
     pub issues: Vec<String>,
-    /// La disposición permite presentar el fichero como íntegro (sin cifrado ni compresión).
+    /// La disposición permite presentar el fichero como íntegro ([`FileLayout::is_complete`]: sin
+    /// ningún problema en el inodo ni en su mapa, ni cifrado ni compresión).
     pub layout_complete: bool,
 }
 
@@ -185,13 +202,52 @@ pub struct ExtExtractSummary {
     pub failed: Vec<(String, String)>,
     /// Entradas que no se escriben a propósito (enlaces, especiales, borrados sin datos).
     pub skipped: Vec<(String, String)>,
+    /// Entradas que no se escriben porque su inodo no se pudo leer o no es válido (de un
+    /// directorio, falta también todo su contenido): ruta y motivo.
+    pub unreadable: Vec<(String, String)>,
     /// Problemas de los directorios recorridos: ruta y descripción.
     pub directory_problems: Vec<(String, String)>,
+    /// Directorios cuyo listado puede no ser completo o correcto.
+    pub incomplete_directories: u64,
+    /// Directorios encontrados más de una vez (no se siguen).
+    pub cycles: u64,
+    /// Algún recorrido llegó al límite de entradas o de profundidad.
+    pub truncated: bool,
+    /// La búsqueda de inodos borrados sin nombre llegó a su límite.
+    pub orphans_truncated: bool,
+    /// Inodos que esa búsqueda no pudo leer.
+    pub unreadable_inodes: u64,
+    /// Grupos sin descriptor utilizable en esa búsqueda.
+    pub unusable_groups: Vec<u32>,
 }
 
 impl ExtExtractSummary {
     pub fn incomplete_files(&self) -> usize {
         self.files.iter().filter(|f| !f.is_complete()).count()
+    }
+
+    /// `true` si puede faltar algo que no está en `files` ni en `failed`: entradas ilegibles,
+    /// directorios incompletos, recorridos truncados o examen de inodos incompleto.
+    pub fn is_incomplete(&self) -> bool {
+        !self.unreadable.is_empty()
+            || self.incomplete_directories > 0
+            || self.cycles > 0
+            || self.truncated
+            || self.orphans_truncated
+            || self.unreadable_inodes > 0
+            || !self.unusable_groups.is_empty()
+    }
+
+    fn add_walk(&mut self, w: WalkSummary) {
+        self.truncated |= w.truncated;
+        self.cycles += w.cycles as u64;
+        for d in w.problems {
+            self.incomplete_directories += u64::from(d.is_incomplete());
+            for i in &d.issues {
+                self.directory_problems
+                    .push((d.path.clone(), i.to_string()));
+            }
+        }
     }
 }
 
@@ -215,10 +271,13 @@ impl<W: Write> Write for Counting<'_, W> {
     }
 }
 
-/// Elemento planificado: ruta relativa (componentes ya válidos en Windows) y lo que se escribe.
+/// Elemento planificado: nombre de destino (ya válido en Windows), posición en el plan de su
+/// directorio (`None` = la carpeta de salida; nunca su nombre: puede haber varios directorios con
+/// el mismo) y lo que se escribe.
 struct Planned {
     source: String,
-    rel: Vec<String>,
+    parent: Option<usize>,
+    name: String,
     kind: PlanKind,
 }
 
@@ -226,9 +285,10 @@ enum PlanKind {
     Dir { deleted: bool },
     File { layout: FileLayout, deleted: bool },
     Skip(String),
+    Unreadable(&'static str),
 }
 
-fn skip_reason(vol: &ExtVolume, e: &DirEntry, layout: Option<&FileLayout>) -> Option<String> {
+fn skip_reason(vol: &ExtVolume, e: &DirEntry, layout: &FileLayout) -> Option<String> {
     match e.file_type() {
         FileType::Regular | FileType::Directory => {}
         FileType::Symlink => {
@@ -244,72 +304,45 @@ fn skip_reason(vol: &ExtVolume, e: &DirEntry, layout: Option<&FileLayout>) -> Op
         }
         t => return Some(format!("fichero especial ({}) sin datos", t.code())),
     }
-    if e.is_deleted() && !e.is_dir() {
-        if let Some(l) = layout {
-            if l.recoverability == Some(Recoverability::None) {
-                let why: Vec<String> = l.issues.iter().map(|i| i.to_string()).collect();
-                return Some(format!(
-                    "borrado sin datos recuperables ({})",
-                    if why.is_empty() {
-                        "ningún bloque libre".to_string()
-                    } else {
-                        why.join("; ")
-                    }
-                ));
+    if e.is_deleted() && layout.recoverability == Some(Recoverability::None) {
+        let why: Vec<String> = layout.issues.iter().map(|i| i.to_string()).collect();
+        return Some(format!(
+            "borrado sin datos recuperables ({})",
+            if why.is_empty() {
+                "ningún bloque libre".to_string()
+            } else {
+                why.join("; ")
             }
-        }
+        ));
     }
     None
 }
 
-fn plan_entry(
-    vol: &ExtVolume,
-    source: String,
-    rel: Vec<String>,
-    e: &DirEntry,
-) -> ExtResult<Planned> {
+fn plan_entry(vol: &ExtVolume, e: &DirEntry, ctx: &TaskContext) -> ExtResult<PlanKind> {
+    if e.is_unreadable() {
+        return Ok(PlanKind::Unreadable(match (e.status, e.is_dir()) {
+            (EntryStatus::Unavailable, true) => {
+                "el inodo del directorio no se pudo leer: falta todo su contenido"
+            }
+            (EntryStatus::Unavailable, false) => "el inodo no se pudo leer",
+            _ => "el inodo no tiene un tipo de fichero válido",
+        }));
+    }
     if e.is_dir() {
-        if matches!(e.status, EntryStatus::Live | EntryStatus::Deleted) {
-            return Ok(Planned {
-                source,
-                rel,
-                kind: PlanKind::Dir {
-                    deleted: e.is_deleted(),
-                },
-            });
-        }
-        return Ok(Planned {
-            source,
-            rel,
-            kind: PlanKind::Skip(format!(
-                "directorio borrado sin inodo ({})",
-                e.status.code()
-            )),
+        return Ok(match e.status {
+            EntryStatus::Live | EntryStatus::Deleted => PlanKind::Dir {
+                deleted: e.is_deleted(),
+            },
+            s => PlanKind::Skip(format!("directorio borrado sin inodo ({})", s.code())),
         });
     }
-    let layout = if e.file_type() == FileType::Regular || e.file_type() == FileType::Unknown {
-        Some(vol.entry_layout(e)?)
-    } else {
-        None
-    };
-    if let Some(r) = skip_reason(vol, e, layout.as_ref()) {
-        return Ok(Planned {
-            source,
-            rel,
-            kind: PlanKind::Skip(r),
-        });
+    let layout = vol.entry_layout_with(e, &CancelOnly(ctx))?;
+    if let Some(r) = skip_reason(vol, e, &layout) {
+        return Ok(PlanKind::Skip(r));
     }
-    let layout = match layout {
-        Some(l) => l,
-        None => vol.entry_layout(e)?,
-    };
-    Ok(Planned {
-        source,
-        rel,
-        kind: PlanKind::File {
-            layout,
-            deleted: e.is_deleted(),
-        },
+    Ok(PlanKind::File {
+        layout,
+        deleted: e.is_deleted(),
     })
 }
 
@@ -341,34 +374,40 @@ pub fn ext_extract(
     for p in &paths {
         let r = vol.resolve(p)?;
         let trimmed = p.trim_end_matches('/').to_string();
-        let (start, base_rel) = match &r.entry {
-            None => (ROOT_INO, Vec::new()),
-            Some(e) if e.is_dir() => {
-                let name = dest_name(&e.name_units()).name;
-                plan.push(plan_entry(vol, trimmed.clone(), vec![name.clone()], e)?);
-                (e.inode, vec![name])
-            }
+        let (start, base) = match &r.entry {
+            None => (ROOT_INO, None),
             Some(e) => {
-                let name = dest_name(&e.name_units()).name;
-                plan.push(plan_entry(vol, p.clone(), vec![name], e)?);
-                continue;
+                let dir = e.is_dir();
+                let kind = plan_entry(vol, e, ctx)?;
+                let descend = matches!(kind, PlanKind::Dir { .. });
+                plan.push(Planned {
+                    source: if dir { trimmed.clone() } else { p.clone() },
+                    parent: None,
+                    name: dest_name(&e.name_units()).name,
+                    kind,
+                });
+                if !descend {
+                    continue;
+                }
+                (e.inode, Some(plan.len() - 1))
             }
         };
-        let mut rels: Vec<Option<Vec<String>>> = Vec::new();
+        // Cada elemento visitado añade exactamente uno al plan: el índice del recorrido más `first`
+        // es su posición.
+        let first = plan.len();
         let mut err: Option<ExtApiError> = None;
         let walked = vol.walk(start, &trimmed, req.include_deleted, &mut |it| {
             if ctx.is_cancelled() {
                 return false;
             }
-            let mut rel = match it.parent_index {
-                Some(i) => rels.get(i).cloned().flatten().unwrap_or_default(),
-                None => base_rel.clone(),
-            };
-            rel.push(dest_name(&it.entry.name_units()).name);
-            rels.push(it.entry.is_dir().then(|| rel.clone()));
-            match plan_entry(vol, it.path.clone(), rel, &it.entry) {
-                Ok(pl) => {
-                    plan.push(pl);
+            match plan_entry(vol, &it.entry, ctx) {
+                Ok(kind) => {
+                    plan.push(Planned {
+                        source: it.path.clone(),
+                        parent: it.parent_index.map(|i| first + i).or(base),
+                        name: dest_name(&it.entry.name_units()).name,
+                        kind,
+                    });
                     true
                 }
                 Err(e) => {
@@ -383,61 +422,58 @@ pub fn ext_extract(
         let Some(w) = walked else {
             return Err(ApiError::Cancelled.into());
         };
-        for d in w.problems {
-            for i in &d.issues {
-                summary
-                    .directory_problems
-                    .push((d.path.clone(), i.to_string()));
-            }
-        }
+        summary.add_walk(w);
     }
     if req.orphans {
         let named: HashSet<u32> = {
             let mut s = HashSet::new();
-            vol.walk(ROOT_INO, "", true, &mut |it| {
-                if it.entry.is_deleted() {
-                    s.insert(it.entry.inode);
-                }
-                !ctx.is_cancelled()
-            })?
-            .ok_or(ExtApiError::Api(ApiError::Cancelled))?;
+            let w = vol
+                .walk(ROOT_INO, "", true, &mut |it| {
+                    if it.entry.is_deleted() {
+                        s.insert(it.entry.inode);
+                    }
+                    !ctx.is_cancelled()
+                })?
+                .ok_or(ExtApiError::Api(ApiError::Cancelled))?;
+            // Un recorrido incompleto deja sin nombre inodos que lo tienen: salen como huérfanos.
+            summary.truncated |= w.truncated;
             s
         };
         let scan = vol
-            .deleted_inodes(&mr_fs_ext::NoObserver)?
+            .deleted_inodes(&CancelOnly(ctx))?
             .ok_or(ExtApiError::Api(ApiError::Cancelled))?;
-        let mut folder_added = false;
+        summary.orphans_truncated = scan.truncated;
+        summary.unreadable_inodes = scan.unreadable_inodes;
+        summary.unusable_groups = scan.unusable_groups;
+        let mut folder = None;
         for d in scan.inodes {
             if named.contains(&d.ino) || d.inode.file_type() != FileType::Regular {
                 continue;
             }
-            let layout = vol.layout(&d.inode, true)?;
-            if !folder_added {
+            let layout = vol.layout_with(&d.inode, true, &CancelOnly(ctx))?;
+            let parent = *folder.get_or_insert_with(|| {
                 plan.push(Planned {
                     source: format!("/{EXT_ORPHANS_FOLDER}"),
-                    rel: vec![EXT_ORPHANS_FOLDER.to_string()],
+                    parent: None,
+                    name: EXT_ORPHANS_FOLDER.to_string(),
                     kind: PlanKind::Dir { deleted: false },
                 });
-                folder_added = true;
-            }
-            let source = format!("<inodo {}>", d.ino);
-            let rel = vec![EXT_ORPHANS_FOLDER.to_string(), format!("inodo_{}", d.ino)];
-            if layout.recoverability == Some(Recoverability::None) {
-                plan.push(Planned {
-                    source,
-                    rel,
-                    kind: PlanKind::Skip("inodo borrado sin datos recuperables".into()),
-                });
+                plan.len() - 1
+            });
+            let kind = if layout.recoverability == Some(Recoverability::None) {
+                PlanKind::Skip("inodo borrado sin datos recuperables".into())
             } else {
-                plan.push(Planned {
-                    source,
-                    rel,
-                    kind: PlanKind::File {
-                        layout,
-                        deleted: true,
-                    },
-                });
-            }
+                PlanKind::File {
+                    layout,
+                    deleted: true,
+                }
+            };
+            plan.push(Planned {
+                source: format!("<inodo {}>", d.ino),
+                parent: Some(parent),
+                name: format!("inodo_{}", d.ino),
+                kind,
+            });
         }
     }
     let total: u64 = plan
@@ -446,34 +482,62 @@ pub fn ext_extract(
             PlanKind::File { layout, .. } => layout.size,
             _ => 0,
         })
-        .sum();
+        .fold(0, u64::saturating_add);
     ctx.set_total(total);
     ctx.set_done(0);
     if ctx.is_cancelled() {
         return Err(ApiError::Cancelled.into());
     }
-    let mut dir_map: HashMap<Vec<String>, PathBuf> = HashMap::new();
-    dir_map.insert(Vec::new(), root.canonical.clone());
+    // Primero los directorios vivos (sus padres también lo son) y después los borrados: un borrado
+    // con el mismo nombre nunca le quita el suyo a uno vivo ni mezcla su contenido.
+    let mut dirs: Vec<Option<PathBuf>> = vec![None; plan.len()];
+    let mut created: HashSet<String> = HashSet::new();
+    let parent_of = |dirs: &[Option<PathBuf>], parent: Option<usize>| match parent {
+        None => Some(root.canonical.clone()),
+        Some(i) => dirs.get(i).cloned().flatten(),
+    };
+    for pass in [false, true] {
+        for (i, item) in plan.iter().enumerate() {
+            let PlanKind::Dir { deleted } = item.kind else {
+                continue;
+            };
+            if deleted != pass {
+                continue;
+            }
+            if ctx.is_cancelled() {
+                return Err(ApiError::Cancelled.into());
+            }
+            // Sin directorio padre: ya se informó en `failed`.
+            let Some(parent) = parent_of(&dirs, item.parent) else {
+                continue;
+            };
+            match make_dir(&root, &parent, &item.name, deleted, &mut created) {
+                Ok(p) => {
+                    summary.directories += 1;
+                    dirs[i] = Some(p);
+                }
+                Err(e) => summary.failed.push((item.source.clone(), e)),
+            }
+        }
+    }
     for item in plan {
         if ctx.is_cancelled() {
             return Err(ApiError::Cancelled.into());
         }
-        let parent_rel = &item.rel[..item.rel.len() - 1];
-        let Some(parent) = dir_map.get(parent_rel).cloned() else {
-            continue;
-        };
-        let name = item.rel.last().cloned().unwrap_or_default();
         match item.kind {
+            PlanKind::Dir { .. } => {}
             PlanKind::Skip(why) => summary.skipped.push((item.source, why)),
-            PlanKind::Dir { deleted } => match make_dir(&root, &parent, &name, deleted) {
-                Ok(p) => {
-                    summary.directories += 1;
-                    dir_map.insert(item.rel.clone(), p);
-                }
-                Err(e) => summary.failed.push((item.source, e)),
-            },
+            PlanKind::Unreadable(why) => summary.unreadable.push((item.source, why.into())),
             PlanKind::File { layout, deleted } => {
-                match write_file(src, vol, &parent, &name, &layout, deleted, req.policy, ctx) {
+                let Some(parent) = parent_of(&dirs, item.parent) else {
+                    summary
+                        .failed
+                        .push((item.source, "no se pudo crear su directorio".into()));
+                    continue;
+                };
+                match write_file(
+                    src, vol, &parent, &item.name, &layout, deleted, req.policy, ctx,
+                ) {
                     Ok((dest, report)) => summary.files.push(ExtExtractedFile {
                         source: item.source,
                         inode: layout.ino,
@@ -496,13 +560,15 @@ pub fn ext_extract(
     Ok(summary)
 }
 
-/// Crea (o reutiliza si ya es un directorio creado por esta extracción) `parent/name`; si existe
-/// un fichero con ese nombre, usa un sufijo de conflicto.
+/// Crea `parent/name` (o reutiliza un directorio que ya estaba en el destino). Si existe un fichero
+/// con ese nombre o esta extracción ya creó ese directorio para otra entrada (`created`), usa un
+/// sufijo de conflicto; un directorio borrado nunca reutiliza el nombre sin sufijo.
 fn make_dir(
     root: &mr_recover::dest::Root,
     parent: &Path,
     name: &str,
     deleted: bool,
+    created: &mut HashSet<String>,
 ) -> Result<PathBuf, String> {
     for n in 0..1000u32 {
         let candidate = if n == 0 {
@@ -514,11 +580,14 @@ fn make_dir(
         if p.exists() && !p.is_dir() {
             continue;
         }
-        if p.exists() && n == 0 && deleted {
+        // Sin distinguir mayúsculas; donde sí se distinguen, `exists` ya separa los nombres.
+        let key = p.to_string_lossy().to_lowercase();
+        if p.exists() && ((n == 0 && deleted) || created.contains(&key)) {
             continue;
         }
         std::fs::create_dir_all(&p).map_err(|e| format!("{}: {e}", p.display()))?;
         mr_recover::dest::check_contained(root, &p)?;
+        created.insert(key);
         return Ok(p);
     }
     Err(format!("demasiados conflictos de nombre para {name}"))
@@ -554,6 +623,13 @@ fn write_file(
     let file = out.ok_or_else(|| {
         ApiError::InvalidArgument(format!("demasiados conflictos de nombre para {name}"))
     })?;
+    // Reserva el tamaño antes de escribir: si no cabe en el destino (p. ej. por un `i_size` dañado)
+    // falla ya, en vez de llenarlo de ceros (NTFS asigna los clústeres al fijar el tamaño).
+    if let Some(f) = &file.writer {
+        f.get_ref()
+            .set_len(layout.size)
+            .map_err(|e| ApiError::Io(IoError::Io(e)))?;
+    }
     let mut w = Counting { inner: file, ctx };
     let report = match vol.copy(layout, policy, &mut w) {
         Ok(r) => r,
@@ -756,5 +832,88 @@ mod tests {
         assert!(s.files.iter().all(|f| !f.deleted));
         let l = ext_list_dir(&vol, ROOT_INO).unwrap();
         assert_eq!(l.live().count(), 4);
+    }
+
+    /// Un directorio vivo y uno borrado con el mismo nombre no mezclan su contenido.
+    #[test]
+    fn live_and_deleted_directories_with_the_same_name_stay_apart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut b = Builder::new(Options::ext2());
+        let root = b.root();
+        let old = b.mkdir(root, "docs");
+        b.file(old, "viejo.txt", &content(1, 1500));
+        let new = b.mkdir(root, "docs");
+        b.file(new, "nuevo.txt", &content(2, 1500));
+        // `delete` borra la primera entrada viva con ese nombre: la antigua.
+        b.delete(old, "viejo.txt", false);
+        b.delete(root, "docs", false);
+        let p = tmp.path().join("v.img");
+        std::fs::write(&p, b.finish()).unwrap();
+        let src = crate::open_source(&p, 0).unwrap();
+        let vol = ext_open(&src, OpenOptions::default()).unwrap();
+        let out = tmp.path().join("salida");
+        let s = ext_extract(
+            &src,
+            &vol,
+            &out,
+            &ExtExtractRequest {
+                include_deleted: true,
+                ..ExtExtractRequest::default()
+            },
+            &TaskContext::detached(),
+        )
+        .unwrap();
+        let of = |n: &str| {
+            let f = s.files.iter().find(|f| f.source.ends_with(n)).unwrap();
+            let d = f.dest.parent().unwrap().file_name().unwrap();
+            (f.deleted, d.to_string_lossy().into_owned())
+        };
+        let (live, dead) = (of("nuevo.txt"), of("viejo.txt"));
+        assert!(!live.0 && dead.0);
+        assert_ne!(live.1, dead.1);
+        // El vivo conserva su nombre aunque el borrado esté antes en el directorio.
+        assert_eq!(live.1, "docs");
+        assert_eq!(dead.1, "docs (borrado)");
+    }
+
+    /// Un tamaño que no cabe en el destino falla antes de escribir y no detiene la extracción.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_larger_than_the_destination_fails_before_writing() {
+        use mr_fs_ext::testvol::{inode_offset, put32};
+        let tmp = tempfile::tempdir().unwrap();
+        let mut b = Builder::new(Options {
+            metadata_csum: false,
+            ..Options::ext4()
+        });
+        let root = b.root();
+        let ino = b.file(root, "a", &content(1, 1000));
+        b.file(root, "b", &content(2, 1000));
+        let mut img = b.finish();
+        let at = inode_offset(&img, ino);
+        put32(&mut img, at + 0x6C, 0x800); // 8 TiB
+        let p = tmp.path().join("v.img");
+        std::fs::write(&p, img).unwrap();
+        let src = crate::open_source(&p, 0).unwrap();
+        let vol = Arc::new(ext_open(&src, OpenOptions::default()).unwrap());
+        let out = tmp.path().join("salida");
+        let t =
+            start_ext_extract_task(src, vol, out.clone(), ExtExtractRequest::default()).unwrap();
+        for _ in 0..200 {
+            if t.state() != TaskState::Running {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        if t.state() == TaskState::Running {
+            t.cancel();
+            let _ = t.wait();
+            panic!("la extracción sigue escribiendo");
+        }
+        let s = t.wait().unwrap();
+        assert_eq!(s.failed.len(), 1, "{:?}", s.failed);
+        assert_eq!(s.failed[0].0, "/a");
+        assert!(!out.join("a").exists());
+        assert_eq!(std::fs::read(out.join("b")).unwrap(), content(2, 1000));
     }
 }
