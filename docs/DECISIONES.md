@@ -1164,7 +1164,7 @@ presentan los registros borrados. Investigación con fuentes públicas (TN1150, 
    descenso y en la cadena. Si la cadena se rompe, entra en bucle o llega a un nodo que no es hoja, se
    **rescatan** las hojas en uso según el mapa del árbol que no se visitaron. El catálogo es obligatorio;
    el de desbordamiento, en estricto también; el de atributos se abre siempre en tolerante y es
-   opcional (sin él, los comprimidos son `undecodable`).
+   opcional (sin él no se conoce el contenido de los comprimidos: punto 10).
 4. **Nombres**: tabla de descomposición canónica de Unicode 3.2 con las exclusiones de TN1150 (U+2000 a
    U+2FFF, U+F900 a U+FAFF), solo del plano básico (970 entradas), **generada** por
    `tests/generators/hfsplus/gen_decomposition.py` a partir de `unicodedata.ucd_3_2_0` de Python (datos
@@ -1195,6 +1195,18 @@ presentan los registros borrados. Investigación con fuentes públicas (TN1150, 
    contrastadas con The Sleuth Kit y, donde TSK no lista (la carpeta con enlaces duros), con la
    intención del generador; la extracción de la CLI se comprueba contra la intención. Sin imágenes ni
    manifiestos versionados.
+
+10. **Lo desconocido no es un fichero vacío** (revisión del 2026-12-25): un enlace duro sin nodo, un
+   comprimido sin atributo legible o con una cabecera no válida no tienen contenido; la extracción los
+   cuenta como no escritos (código 1) y guarda en crudo el fork de recursos de lo que no se descomprimió
+   entero. Los problemas del catálogo, los destinos ilegibles de enlaces simbólicos y una búsqueda de
+   borrados incompleta dan código 3.
+11. **Coste y memoria con un árbol dañado** (misma revisión): un índice de hojas hecho una vez sustituye
+   a recorrer la cadena en cada búsqueda; los nodos se limitan a los que tienen bloques dentro del origen
+   (máximo 2^26), no a los declarados; un tamaño mayor que el volumen se recorta a las extensiones.
+12. **Registros de hojas dañadas** (misma revisión): se conservan salvo que el registro vivo se pueda
+   leer; solo si su hilo vivo coincide en padre y nombre se leen como vivos. Los demás siguen las reglas
+   de un borrado, porque no se distinguen de una copia vieja.
 
 **Alternativas.** Reproducir la comparación completa de Apple para descender por el índice (más código
 sin oráculo para validarlo y frágil ante índices dañados); copiar la tabla de descomposición de otro
