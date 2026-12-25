@@ -31,14 +31,14 @@ public static class ErrorCodeList
                 : int.TryParse(part, NumberStyles.None, CultureInfo.InvariantCulture, out v);
             if (!ok || v <= 0)
             {
-                error = $"Código de error no válido: «{part}» (debe ser un número positivo).";
+                error = InteropText.Format("ErrorCodes_Invalid", part);
                 return false;
             }
             set.Add(v);
         }
         if (set.Count > MaxCodes)
         {
-            error = $"Demasiados códigos de error ({set.Count}); el máximo es {MaxCodes}.";
+            error = InteropText.Format("ErrorCodes_TooMany", set.Count, MaxCodes);
             return false;
         }
         codes = [.. set];

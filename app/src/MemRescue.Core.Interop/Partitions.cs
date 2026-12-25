@@ -63,30 +63,30 @@ public static class PartitionLabels
 {
     public static string Label(this ConfidenceLevel c) => c switch
     {
-        ConfidenceLevel.Valid => "válida",
-        ConfidenceLevel.ValidWithFixes => "válida con correcciones",
-        ConfidenceLevel.Suspicious => "SOSPECHOSA",
-        ConfidenceLevel.Invalid => "INVÁLIDA",
-        _ => "desconocida",
+        ConfidenceLevel.Valid => InteropText.Get("Confidence_Valid"),
+        ConfidenceLevel.ValidWithFixes => InteropText.Get("Confidence_ValidWithFixes"),
+        ConfidenceLevel.Suspicious => InteropText.Get("Confidence_Suspicious"),
+        ConfidenceLevel.Invalid => InteropText.Get("Confidence_Invalid"),
+        _ => InteropText.Get("Common_UnknownFeminine"),
     };
 
     public static string Label(this AnomalySeverity s) => s switch
     {
-        AnomalySeverity.Notice => "aviso",
-        AnomalySeverity.Suspicious => "sospechosa",
-        AnomalySeverity.Invalid => "INVÁLIDA",
-        AnomalySeverity.Compensated => "compensada",
-        _ => "desconocida",
+        AnomalySeverity.Notice => InteropText.Get("Severity_Notice"),
+        AnomalySeverity.Suspicious => InteropText.Get("Severity_Suspicious"),
+        AnomalySeverity.Invalid => InteropText.Get("Severity_Invalid"),
+        AnomalySeverity.Compensated => InteropText.Get("Severity_Compensated"),
+        _ => InteropText.Get("Common_UnknownFeminine"),
     };
 
     public static string Label(this PartitionScheme s) => s switch
     {
-        PartitionScheme.None => "sin tabla de particiones reconocible",
+        PartitionScheme.None => InteropText.Get("Scheme_None"),
         PartitionScheme.Mbr => "MBR",
         PartitionScheme.Gpt => "GPT",
-        PartitionScheme.Hybrid => "híbrido MBR + GPT",
+        PartitionScheme.Hybrid => InteropText.Get("Scheme_Hybrid"),
         PartitionScheme.Apm => "Apple Partition Map (APM)",
-        _ => "desconocido",
+        _ => InteropText.Get("Common_Unknown"),
     };
 }
 
@@ -139,8 +139,8 @@ public sealed record PartitionEntry(
 
     public string OriginLabel => Origin switch
     {
-        PartitionOrigin.Primary => $"primaria {Slot + 1}",
-        PartitionOrigin.Logical => $"lógica (EBR {EbrLba})",
+        PartitionOrigin.Primary => InteropText.Format("Partition_Origin_Primary", Slot + 1),
+        PartitionOrigin.Logical => InteropText.Format("Partition_Origin_Logical", EbrLba),
         PartitionOrigin.Gpt => $"GPT {Slot + 1}",
         PartitionOrigin.Apm => $"APM {Slot}",
         _ => "?",
@@ -148,9 +148,9 @@ public sealed record PartitionEntry(
 
     public string TypeLabel => Origin switch
     {
-        PartitionOrigin.Gpt => TypeName.Length > 0 ? TypeName : $"desconocido ({GptType})",
+        PartitionOrigin.Gpt => TypeName.Length > 0 ? TypeName : InteropText.Format("Partition_Type_UnknownGpt", GptType),
         PartitionOrigin.Apm => TypeName.Length > 0 ? $"{ApmType} ({TypeName})" : ApmType,
-        _ => $"0x{MbrType:X2} {(TypeName.Length > 0 ? TypeName : "desconocido")}",
+        _ => $"0x{MbrType:X2} {(TypeName.Length > 0 ? TypeName : InteropText.Get("Common_Unknown"))}",
     };
 }
 

@@ -1,0 +1,1799 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:import namespace="http://www.w3.org/XML/1998/namespace" />
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" msdata:Ordinal="1" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="resheader">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Menu_Disk" xml:space="preserve">
+    <value>_Disk</value>
+  </data>
+  <data name="Menu_Disk_OpenImage" xml:space="preserve">
+    <value>_Open disk image…</value>
+  </data>
+  <data name="Menu_Disk_Close" xml:space="preserve">
+    <value>_Close source</value>
+  </data>
+  <data name="Menu_Disk_OpenRange" xml:space="preserve">
+    <value>Open sector _range as a device…</value>
+  </data>
+  <data name="Gesture_CtrlShiftR" xml:space="preserve">
+    <value>Ctrl+Shift+R</value>
+  </data>
+  <data name="Tip_Disk_OpenRange" xml:space="preserve">
+    <value>Presents a run of sectors of the selected source (for example a partition) as a separate source</value>
+  </data>
+  <data name="Menu_Disk_PhysicalDisk" xml:space="preserve">
+    <value>_Select physical disk…</value>
+  </data>
+  <data name="Tip_Pending_M9_PhysicalDisks" xml:space="preserve">
+    <value>Pending: access to physical disks (milestone M9)</value>
+  </data>
+  <data name="Menu_Disk_Raid" xml:space="preserve">
+    <value>Build virtual _RAID…</value>
+  </data>
+  <data name="Tip_Pending_M5_Raid" xml:space="preserve">
+    <value>Pending: virtual RAID (milestone M5)</value>
+  </data>
+  <data name="Menu_Disk_Partitions" xml:space="preserve">
+    <value>_Partitions…</value>
+  </data>
+  <data name="Tip_Disk_Partitions" xml:space="preserve">
+    <value>Partition table of the selected source (MBR/EBR) with its confidence and anomalies; each partition can be opened as a device</value>
+  </data>
+  <data name="Menu_Disk_OpenFileSystem" xml:space="preserve">
+    <value>Open NTFS _file system of the source</value>
+  </data>
+  <data name="Tip_Disk_OpenFileSystem" xml:space="preserve">
+    <value>Opens the NTFS file system that starts at the selected source (image without a table, or a partition or volume opened as a device): tree of folders and files</value>
+  </data>
+  <data name="Menu_Disk_LockVolumes" xml:space="preserve">
+    <value>_Lock volumes…</value>
+  </data>
+  <data name="Tip_Pending_M9" xml:space="preserve">
+    <value>Pending (milestone M9)</value>
+  </data>
+  <data name="Menu_Disk_IoParameters" xml:space="preserve">
+    <value>_I/O parameters…</value>
+  </data>
+  <data name="Tip_Pending_M9_Io" xml:space="preserve">
+    <value>Pending: error policy for real devices (milestone M9)</value>
+  </data>
+  <data name="Menu_Disk_ReadOnly" xml:space="preserve">
+    <value>Global read-_only mode</value>
+  </data>
+  <data name="Tip_Disk_ReadOnly" xml:space="preserve">
+    <value>Always on: in this version MemRescue cannot write to any source</value>
+  </data>
+  <data name="Menu_Disk_UndoRedo" xml:space="preserve">
+    <value>Undo / redo / apply changes</value>
+  </data>
+  <data name="Tip_Pending_M11_Changes" xml:space="preserve">
+    <value>Pending: deferred change layer (milestones M11-M12)</value>
+  </data>
+  <data name="Menu_Disk_Exit" xml:space="preserve">
+    <value>E_xit</value>
+  </data>
+  <data name="Menu_Tools" xml:space="preserve">
+    <value>_Tools</value>
+  </data>
+  <data name="Menu_Tools_Hashes" xml:space="preserve">
+    <value>Compute source _hashes…</value>
+  </data>
+  <data name="Menu_Tools_Readability" xml:space="preserve">
+    <value>Check _readability (read every sector)…</value>
+  </data>
+  <data name="Menu_Tools_FillPatterns" xml:space="preserve">
+    <value>_Fill patterns for untrusted sectors…</value>
+  </data>
+  <data name="Tip_Tools_FillPatterns" xml:space="preserve">
+    <value>4-byte patterns written into unreadable and skipped sectors (never data from the source)</value>
+  </data>
+  <data name="Menu_Tools_FullScan" xml:space="preserve">
+    <value>Full _scan…</value>
+  </data>
+  <data name="Tip_Pending_M6" xml:space="preserve">
+    <value>Pending (milestone M6)</value>
+  </data>
+  <data name="Menu_Tools_AllFound" xml:space="preserve">
+    <value>All found / virtual _FS…</value>
+  </data>
+  <data name="Menu_Tools_SearchByName" xml:space="preserve">
+    <value>Search folders by _name…</value>
+  </data>
+  <data name="Tip_Pending_M4" xml:space="preserve">
+    <value>Pending (milestone M4)</value>
+  </data>
+  <data name="Menu_Tools_Recover" xml:space="preserve">
+    <value>_Recover files and folders…</value>
+  </data>
+  <data name="Tip_Tools_Recover" xml:space="preserve">
+    <value>Recovers files and folders of the virtual tree (live, deleted and orphan) to a destination folder, with a per-file journal</value>
+  </data>
+  <data name="Menu_Tools_RawSearch" xml:space="preserve">
+    <value>RAW search by _signatures…</value>
+  </data>
+  <data name="Tip_Pending_M7" xml:space="preserve">
+    <value>Pending (milestone M7)</value>
+  </data>
+  <data name="Menu_Tools_ClusterMap" xml:space="preserve">
+    <value>Cluster _map</value>
+  </data>
+  <data name="Tip_Pending_M11" xml:space="preserve">
+    <value>Pending (milestone M11)</value>
+  </data>
+  <data name="Menu_Tools_CopySectors" xml:space="preserve">
+    <value>_Copy sectors (image/clone)…</value>
+  </data>
+  <data name="Menu_Tools_FindString" xml:space="preserve">
+    <value>Find string / special sector…</value>
+  </data>
+  <data name="Menu_Tools_NtfsTools" xml:space="preserve">
+    <value>_NTFS tools</value>
+  </data>
+  <data name="Tip_Pending_M12_SafeWrite" xml:space="preserve">
+    <value>Pending: requires safe writing (milestone M12)</value>
+  </data>
+  <data name="Menu_Windows" xml:space="preserve">
+    <value>_Windows</value>
+  </data>
+  <data name="Menu_Windows_Log" xml:space="preserve">
+    <value>Activity _log</value>
+  </data>
+  <data name="Menu_Windows_DirectoryTree" xml:space="preserve">
+    <value>_Directory tree</value>
+  </data>
+  <data name="Tip_Windows_DirectoryTree" xml:space="preserve">
+    <value>"File system" tab: tree of folders and files of the open NTFS volume</value>
+  </data>
+  <data name="Menu_Windows_FilePanel" xml:space="preserve">
+    <value>File _panel</value>
+  </data>
+  <data name="Tip_Pending_M10" xml:space="preserve">
+    <value>Pending (milestone M10)</value>
+  </data>
+  <data name="Menu_Windows_SearchPanel" xml:space="preserve">
+    <value>_Search panel</value>
+  </data>
+  <data name="Menu_Editor" xml:space="preserve">
+    <value>_Editor</value>
+  </data>
+  <data name="Menu_Editor_GoToSector" xml:space="preserve">
+    <value>Go to _sector…</value>
+  </data>
+  <data name="Menu_Editor_GoToOffset" xml:space="preserve">
+    <value>Go to _offset…</value>
+  </data>
+  <data name="Gesture_CtrlShiftG" xml:space="preserve">
+    <value>Ctrl+Shift+G</value>
+  </data>
+  <data name="Menu_Editor_PrevSector" xml:space="preserve">
+    <value>_Previous sector</value>
+  </data>
+  <data name="Gesture_PageUp" xml:space="preserve">
+    <value>PgUp</value>
+  </data>
+  <data name="Menu_Editor_NextSector" xml:space="preserve">
+    <value>_Next sector</value>
+  </data>
+  <data name="Gesture_PageDown" xml:space="preserve">
+    <value>PgDn</value>
+  </data>
+  <data name="Menu_Editor_FirstSector" xml:space="preserve">
+    <value>_First sector</value>
+  </data>
+  <data name="Gesture_CtrlHome" xml:space="preserve">
+    <value>Ctrl+Home</value>
+  </data>
+  <data name="Menu_Editor_LastSector" xml:space="preserve">
+    <value>_Last sector</value>
+  </data>
+  <data name="Gesture_CtrlEnd" xml:space="preserve">
+    <value>Ctrl+End</value>
+  </data>
+  <data name="Menu_Editor_GoToCluster" xml:space="preserve">
+    <value>Go to cluster / record…</value>
+  </data>
+  <data name="Tip_Pending_M3_FileSystems" xml:space="preserve">
+    <value>Pending: requires file systems (milestone M3)</value>
+  </data>
+  <data name="Menu_Mode" xml:space="preserve">
+    <value>_Mode</value>
+  </data>
+  <data name="Menu_Mode_Hex" xml:space="preserve">
+    <value>_Hexadecimal / text</value>
+  </data>
+  <data name="Tip_Mode_Hex" xml:space="preserve">
+    <value>Current editor view</value>
+  </data>
+  <data name="Menu_Mode_PartitionTable" xml:space="preserve">
+    <value>_Partition table (MBR/GPT)</value>
+  </data>
+  <data name="Tip_Pending_M2" xml:space="preserve">
+    <value>Pending (milestone M2)</value>
+  </data>
+  <data name="Menu_Mode_BootSector" xml:space="preserve">
+    <value>_Boot sector / superblock</value>
+  </data>
+  <data name="Tip_Pending_M3" xml:space="preserve">
+    <value>Pending (milestone M3)</value>
+  </data>
+  <data name="Menu_Mode_Templates" xml:space="preserve">
+    <value>Structure _templates…</value>
+  </data>
+  <data name="Menu_Edit" xml:space="preserve">
+    <value>Edi_t</value>
+  </data>
+  <data name="Menu_Edit_CopyHex" xml:space="preserve">
+    <value>_Copy hexadecimal dump</value>
+  </data>
+  <data name="Gesture_CtrlShiftC" xml:space="preserve">
+    <value>Ctrl+Shift+C</value>
+  </data>
+  <data name="Menu_Edit_EditMode" xml:space="preserve">
+    <value>_Edit mode</value>
+  </data>
+  <data name="Tip_Pending_M12_Write" xml:space="preserve">
+    <value>Pending: safe writing (milestone M12)</value>
+  </data>
+  <data name="Menu_Help" xml:space="preserve">
+    <value>_Help</value>
+  </data>
+  <data name="Menu_Help_About" xml:space="preserve">
+    <value>_About MemRescue</value>
+  </data>
+  <data name="Toolbar_OpenImage" xml:space="preserve">
+    <value>Open image…</value>
+  </data>
+  <data name="Tip_Toolbar_OpenImage" xml:space="preserve">
+    <value>Open a disk image file read-only (Ctrl+O)</value>
+  </data>
+  <data name="Toolbar_SectorSize" xml:space="preserve">
+    <value>Sector on open:</value>
+  </data>
+  <data name="Tip_Toolbar_SectorSize" xml:space="preserve">
+    <value>Logical sector size used to interpret the next image that is opened (Automatic: the container's native size; 512 for RAW)</value>
+  </data>
+  <data name="Toolbar_SectorSize_Auto" xml:space="preserve">
+    <value>Automatic</value>
+  </data>
+  <data name="Toolbar_Partitions" xml:space="preserve">
+    <value>Partitions</value>
+  </data>
+  <data name="Tip_Toolbar_Partitions" xml:space="preserve">
+    <value>Show the partition table of the selected source</value>
+  </data>
+  <data name="Toolbar_FullScan" xml:space="preserve">
+    <value>Full scan</value>
+  </data>
+  <data name="Toolbar_Recover" xml:space="preserve">
+    <value>Recover</value>
+  </data>
+  <data name="Tip_Toolbar_Recover" xml:space="preserve">
+    <value>Recover files and folders from the file system of the selected source</value>
+  </data>
+  <data name="Status_EngineUnknown" xml:space="preserve">
+    <value>Engine: -</value>
+  </data>
+  <data name="Status_ReadOnly" xml:space="preserve">
+    <value>Read-only</value>
+  </data>
+  <data name="Main_Status_Ready" xml:space="preserve">
+    <value>Ready</value>
+  </data>
+  <data name="Sources_Header" xml:space="preserve">
+    <value>Open sources</value>
+  </data>
+  <data name="Tab_Sectors" xml:space="preserve">
+    <value>Sectors</value>
+  </data>
+  <data name="Tip_FirstSector" xml:space="preserve">
+    <value>First sector (Ctrl+Home)</value>
+  </data>
+  <data name="Tip_PrevSector" xml:space="preserve">
+    <value>Previous sector (PgUp)</value>
+  </data>
+  <data name="Sectors_LbaLabel" xml:space="preserve">
+    <value>LBA:</value>
+  </data>
+  <data name="Tip_LbaBox" xml:space="preserve">
+    <value>Sector number (decimal, 0x… or …h). Press Enter to go.</value>
+  </data>
+  <data name="Common_Go" xml:space="preserve">
+    <value>Go</value>
+  </data>
+  <data name="Tip_NextSector" xml:space="preserve">
+    <value>Next sector (PgDn)</value>
+  </data>
+  <data name="Tip_LastSector" xml:space="preserve">
+    <value>Last sector (Ctrl+End)</value>
+  </data>
+  <data name="Sectors_PerPage" xml:space="preserve">
+    <value>Sectors per page:</value>
+  </data>
+  <data name="Sectors_Legend" xml:space="preserve">
+    <value>Legend:</value>
+  </data>
+  <data name="Sectors_NoSource" xml:space="preserve">
+    <value>Open a disk image (Disk → Open disk image…, Ctrl+O) to see its sectors.</value>
+  </data>
+  <data name="Tip_LbaScrollBar" xml:space="preserve">
+    <value>Position in the source (drag to move through large images)</value>
+  </data>
+  <data name="Tab_Partitions" xml:space="preserve">
+    <value>Partitions</value>
+  </data>
+  <data name="Partitions_NoSource" xml:space="preserve">
+    <value>Open a disk image to see its partition table.</value>
+  </data>
+  <data name="Common_OpenInViewer" xml:space="preserve">
+    <value>Open in the viewer</value>
+  </data>
+  <data name="Tip_Partitions_OpenInViewer" xml:space="preserve">
+    <value>Opens the selected partition as a separate read-only source and shows its first sector</value>
+  </data>
+  <data name="Common_OpenFileSystem" xml:space="preserve">
+    <value>Open file system</value>
+  </data>
+  <data name="Tip_Partitions_OpenFileSystem" xml:space="preserve">
+    <value>Opens the selected partition as a source and shows its NTFS file system (tree of folders and files)</value>
+  </data>
+  <data name="Partitions_Reload" xml:space="preserve">
+    <value>Read again</value>
+  </data>
+  <data name="Tip_Partitions_Reload" xml:space="preserve">
+    <value>Reads the partition table of the selected source again</value>
+  </data>
+  <data name="Partitions_Anomalies" xml:space="preserve">
+    <value>Anomalies:</value>
+  </data>
+  <data name="Column_Number" xml:space="preserve">
+    <value>#</value>
+  </data>
+  <data name="Column_Origin" xml:space="preserve">
+    <value>Origin</value>
+  </data>
+  <data name="Column_Active" xml:space="preserve">
+    <value>Active</value>
+  </data>
+  <data name="Column_StartLba" xml:space="preserve">
+    <value>Start LBA</value>
+  </data>
+  <data name="Column_EndLba" xml:space="preserve">
+    <value>End LBA</value>
+  </data>
+  <data name="Column_Size" xml:space="preserve">
+    <value>Size</value>
+  </data>
+  <data name="Column_Type" xml:space="preserve">
+    <value>Type</value>
+  </data>
+  <data name="Column_Name" xml:space="preserve">
+    <value>Name</value>
+  </data>
+  <data name="Column_Confidence" xml:space="preserve">
+    <value>Confidence</value>
+  </data>
+  <data name="Search_Find" xml:space="preserve">
+    <value>Find lost partitions</value>
+  </data>
+  <data name="Tip_Search_Find" xml:space="preserve">
+    <value>Bounded express search (it never walks the whole disk): it probes the declared positions, the alignment grids and the gaps, and recognises NTFS, FAT and exFAT with their copies</value>
+  </data>
+  <data name="Search_Cancel" xml:space="preserve">
+    <value>Cancel search</value>
+  </data>
+  <data name="Search_OpenVolume" xml:space="preserve">
+    <value>Open volume in the viewer</value>
+  </data>
+  <data name="Tip_Search_OpenVolume" xml:space="preserve">
+    <value>Opens the selected found volume as a separate read-only source</value>
+  </data>
+  <data name="Tip_Search_OpenFileSystem" xml:space="preserve">
+    <value>Opens the selected found NTFS volume as a source and shows its file system</value>
+  </data>
+  <data name="Search_ProgressName" xml:space="preserve">
+    <value>Search progress (reads compared with the budget)</value>
+  </data>
+  <data name="Search_NotSearched" xml:space="preserve">
+    <value>Found volumes: press "Find lost partitions" (the search only runs on request).</value>
+  </data>
+  <data name="Search_IndicatorsLegend" xml:space="preserve">
+    <value>Indicators: E table entry, P primary, C consistent copy, S structures, U declared start, A alignment. + yes · x no or damaged · ? not verifiable (unreadable sector, its fill is never interpreted) · o outside the image · - not applicable.</value>
+  </data>
+  <data name="Search_FoundVolumes" xml:space="preserve">
+    <value>Found volumes</value>
+  </data>
+  <data name="Column_State" xml:space="preserve">
+    <value>State</value>
+  </data>
+  <data name="Column_FileSystem" xml:space="preserve">
+    <value>FS</value>
+  </data>
+  <data name="Column_Indicators" xml:space="preserve">
+    <value>Indicators</value>
+  </data>
+  <data name="Tab_FileSystem" xml:space="preserve">
+    <value>File system</value>
+  </data>
+  <data name="Fs_NoVolume" xml:space="preserve">
+    <value>Open the NTFS file system of a source (Disk → Open NTFS file system of the source, or from the Partitions tab).</value>
+  </data>
+  <data name="Tip_Fs_OpenInViewer" xml:space="preserve">
+    <value>Opens the selected file as a read-only source in the sector viewer (untrusted runs are shown as unreadable)</value>
+  </data>
+  <data name="Fs_SaveAs" xml:space="preserve">
+    <value>Save as…</value>
+  </data>
+  <data name="Tip_Fs_SaveAs" xml:space="preserve">
+    <value>Copies the selected file elsewhere (never onto the source; asks before replacing an existing file; atomic write)</value>
+  </data>
+  <data name="Fs_Recover" xml:space="preserve">
+    <value>Recover…</value>
+  </data>
+  <data name="Tip_Fs_Recover" xml:space="preserve">
+    <value>Recovers the selected deleted file (never onto the source; asks before replacing an existing file; atomic write; reports runs that may have been overwritten)</value>
+  </data>
+  <data name="Fs_ShowDeleted" xml:space="preserve">
+    <value>Show deleted</value>
+  </data>
+  <data name="Tip_Fs_ShowDeleted" xml:space="preserve">
+    <value>Adds to the tree and the list the deleted files of the MFT and the residual entries of the directory indexes, with their recoverability</value>
+  </data>
+  <data name="Fs_PathLabel" xml:space="preserve">
+    <value>Path:</value>
+  </data>
+  <data name="Tip_Fs_PathBox" xml:space="preserve">
+    <value>Path from the volume root (case-insensitive). Press Enter to go.</value>
+  </data>
+  <data name="Fs_RecoverFolder" xml:space="preserve">
+    <value>Recover this folder…</value>
+  </data>
+  <data name="Tip_Fs_RecoverFolder" xml:space="preserve">
+    <value>Opens the recovery with the shown folder already selected</value>
+  </data>
+  <data name="Fs_TreeName" xml:space="preserve">
+    <value>Directory tree</value>
+  </data>
+  <data name="Fs_FileListName" xml:space="preserve">
+    <value>Files of the directory</value>
+  </data>
+  <data name="Column_Modified" xml:space="preserve">
+    <value>Modified (UTC)</value>
+  </data>
+  <data name="Column_Created" xml:space="preserve">
+    <value>Created (UTC)</value>
+  </data>
+  <data name="Column_Record" xml:space="preserve">
+    <value>Record</value>
+  </data>
+  <data name="Column_Recoverable" xml:space="preserve">
+    <value>Recoverable</value>
+  </data>
+  <data name="Tab_Recover" xml:space="preserve">
+    <value>Recovery</value>
+  </data>
+  <data name="Recover_NoTree" xml:space="preserve">
+    <value>Select a source with an NTFS file system and press "Load tree".</value>
+  </data>
+  <data name="Recover_LoadTree" xml:space="preserve">
+    <value>Load tree</value>
+  </data>
+  <data name="Tip_Recover_LoadTree" xml:space="preserve">
+    <value>Builds the virtual tree of the volume: live, deleted (in their folder), orphan and metadata entries with the state of their data</value>
+  </data>
+  <data name="Recover_DestLabel" xml:space="preserve">
+    <value>Destination:</value>
+  </data>
+  <data name="Common_Browse" xml:space="preserve">
+    <value>Browse…</value>
+  </data>
+  <data name="Tip_Recover_Dest" xml:space="preserve">
+    <value>Destination folder (created if missing). It can never be the source or lie inside it.</value>
+  </data>
+  <data name="Recover_ConflictLabel" xml:space="preserve">
+    <value>If the name already exists:</value>
+  </data>
+  <data name="Recover_Conflict_Ask" xml:space="preserve">
+    <value>Ask</value>
+  </data>
+  <data name="Recover_Conflict_Rename" xml:space="preserve">
+    <value>Rename ("name (2)")</value>
+  </data>
+  <data name="Recover_Conflict_Skip" xml:space="preserve">
+    <value>Skip</value>
+  </data>
+  <data name="Recover_Conflict_SkipIdentical" xml:space="preserve">
+    <value>Skip if identical (resume)</value>
+  </data>
+  <data name="Recover_Conflict_Overwrite" xml:space="preserve">
+    <value>Replace (asks for confirmation)</value>
+  </data>
+  <data name="Recover_MasksLabel" xml:space="preserve">
+    <value>Name filter:</value>
+  </data>
+  <data name="Tip_Recover_Masks" xml:space="preserve">
+    <value>Rules "*.txt;*.doc;!tmp*": the first match wins, "!" excludes; empty = all</value>
+  </data>
+  <data name="Recover_CategoriesLabel" xml:space="preserve">
+    <value>Categories:</value>
+  </data>
+  <data name="Recover_Cat_Live" xml:space="preserve">
+    <value>Live</value>
+  </data>
+  <data name="Recover_Cat_Deleted" xml:space="preserve">
+    <value>Deleted</value>
+  </data>
+  <data name="Recover_Cat_Orphan" xml:space="preserve">
+    <value>Orphans</value>
+  </data>
+  <data name="Recover_Cat_Metadata" xml:space="preserve">
+    <value>Metadata</value>
+  </data>
+  <data name="Recover_IncludeOverwritten" xml:space="preserve">
+    <value>Include overwritten (with fill)</value>
+  </data>
+  <data name="Tip_Recover_IncludeOverwritten" xml:space="preserve">
+    <value>By default, files whose clusters are all in use by other files are not written</value>
+  </data>
+  <data name="Recover_IncludeReallocated" xml:space="preserve">
+    <value>Possibly overwritten bytes from the disk</value>
+  </data>
+  <data name="Tip_Recover_IncludeReallocated" xml:space="preserve">
+    <value>Writes the current disk bytes instead of the fill in possibly overwritten runs (they stay marked as untrusted)</value>
+  </data>
+  <data name="Recover_Start" xml:space="preserve">
+    <value>Recover</value>
+  </data>
+  <data name="Common_Cancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="Recover_ProgressName" xml:space="preserve">
+    <value>Recovery progress (bytes)</value>
+  </data>
+  <data name="Recover_JournalLabel" xml:space="preserve">
+    <value>Journal:</value>
+  </data>
+  <data name="Recover_OpenDestination" xml:space="preserve">
+    <value>Open destination</value>
+  </data>
+  <data name="Recover_OpenJournal" xml:space="preserve">
+    <value>Open journal</value>
+  </data>
+  <data name="Recover_TreeName" xml:space="preserve">
+    <value>Virtual tree: tick the files and folders you want to recover</value>
+  </data>
+  <data name="Tab_Properties" xml:space="preserve">
+    <value>Properties</value>
+  </data>
+  <data name="Props_NoSource" xml:space="preserve">
+    <value>Open a disk image (Disk → Open disk image…, Ctrl+O). It is always opened read-only.</value>
+  </data>
+  <data name="Props_Path" xml:space="preserve">
+    <value>Path</value>
+  </data>
+  <data name="Props_Format" xml:space="preserve">
+    <value>Format</value>
+  </data>
+  <data name="Props_Size" xml:space="preserve">
+    <value>Size</value>
+  </data>
+  <data name="Props_SectorSize" xml:space="preserve">
+    <value>Sector size</value>
+  </data>
+  <data name="Props_Sectors" xml:space="preserve">
+    <value>Sectors</value>
+  </data>
+  <data name="Props_Trailing" xml:space="preserve">
+    <value>Trailing bytes</value>
+  </data>
+  <data name="Props_Access" xml:space="preserve">
+    <value>Access</value>
+  </data>
+  <data name="Props_AccessValue" xml:space="preserve">
+    <value>Read-only (image file)</value>
+  </data>
+  <data name="Props_Details" xml:space="preserve">
+    <value>Details</value>
+  </data>
+  <data name="Tab_Checks" xml:space="preserve">
+    <value>Checks</value>
+  </data>
+  <data name="Checks_HashesHeader" xml:space="preserve">
+    <value>Source hashes</value>
+  </data>
+  <data name="Checks_HashesHelp" xml:space="preserve">
+    <value>Reads the whole file read-only. Any read error aborts the calculation (a hash over fill data would not represent the source).</value>
+  </data>
+  <data name="Checks_RecordJob" xml:space="preserve">
+    <value>Record the job in the work database (SQLite)</value>
+  </data>
+  <data name="Checks_Compute" xml:space="preserve">
+    <value>Compute</value>
+  </data>
+  <data name="Checks_ReadabilityHeader" xml:space="preserve">
+    <value>Readability check</value>
+  </data>
+  <data name="Checks_ReadabilityHelp" xml:space="preserve">
+    <value>Reads every sector in full. If a block fails, it is read again sector by sector with the given retries. Each sector ends up classified as read, recovered, unreadable, skipped or sparse; unreadable and skipped sectors hold a fill pattern, never data.</value>
+  </data>
+  <data name="Checks_Retries" xml:space="preserve">
+    <value>Retries per sector:</value>
+  </data>
+  <data name="Checks_Jump" xml:space="preserve">
+    <value>After an unreadable sector, skip:</value>
+  </data>
+  <data name="Tip_Checks_Jump" xml:space="preserve">
+    <value>Sectors marked as skipped (without reading them) after each unreadable sector, to spare damaged areas</value>
+  </data>
+  <data name="Checks_ReadBack" xml:space="preserve">
+    <value>Read backwards after the skip</value>
+  </data>
+  <data name="Tip_Checks_ReadBack" xml:space="preserve">
+    <value>After skipping, reads from the end of the skip backwards up to the next error to recover the readable sectors</value>
+  </data>
+  <data name="Checks_Verify" xml:space="preserve">
+    <value>Check</value>
+  </data>
+  <data name="Checks_IgnoreErrors" xml:space="preserve">
+    <value>Ignore all errors (no retries)</value>
+  </data>
+  <data name="Tip_Checks_IgnoreErrors" xml:space="preserve">
+    <value>No sector is retried: on the first failure it stays unreadable (fill pattern, never data). Useful on badly damaged disks</value>
+  </data>
+  <data name="Checks_SkipCodes" xml:space="preserve">
+    <value>Do not retry these error codes:</value>
+  </data>
+  <data name="Tip_Checks_SkipCodes" xml:space="preserve">
+    <value>System error codes separated by commas, e.g. 23 (CRC error), 1117 (device I/O error). A sector failing with one of them stays unreadable without retries</value>
+  </data>
+  <data name="Menu_Windows_Language" xml:space="preserve">
+    <value>_Language</value>
+  </data>
+  <data name="Menu_Language_System" xml:space="preserve">
+    <value>_System default</value>
+  </data>
+  <data name="Tip_Language_System" xml:space="preserve">
+    <value>Spanish or English according to the Windows language; Spanish for any other language</value>
+  </data>
+  <data name="Menu_Language_Spanish" xml:space="preserve">
+    <value>_Español</value>
+  </data>
+  <data name="Menu_Language_English" xml:space="preserve">
+    <value>_English</value>
+  </data>
+  <data name="Menu_Windows_Theme" xml:space="preserve">
+    <value>_Theme</value>
+  </data>
+  <data name="Menu_Theme_System" xml:space="preserve">
+    <value>_System default</value>
+  </data>
+  <data name="Tip_Theme_System" xml:space="preserve">
+    <value>Light or dark according to the Windows app mode (follows it when it changes)</value>
+  </data>
+  <data name="Menu_Theme_Light" xml:space="preserve">
+    <value>_Light</value>
+  </data>
+  <data name="Menu_Theme_Dark" xml:space="preserve">
+    <value>_Dark</value>
+  </data>
+  <data name="Menu_Windows_Hints" xml:space="preserve">
+    <value>Show _beginner hints</value>
+  </data>
+  <data name="Tip_Windows_Hints" xml:space="preserve">
+    <value>A line of help at the top of each tab</value>
+  </data>
+  <data name="Hint_Sectors" xml:space="preserve">
+    <value>Hint: open an image with Disk → Open disk image (Ctrl+O). Everything is opened read-only. Blocks with a thick bar and an untrusted-sector warning hold a MemRescue fill, not disk data.</value>
+  </data>
+  <data name="Hint_Partitions" xml:space="preserve">
+    <value>Hint: pick a partition and press "Open file system" to see its files. If the table is missing or damaged, "Find lost partitions" looks for volumes without reading the whole disk.</value>
+  </data>
+  <data name="Hint_FileSystem" xml:space="preserve">
+    <value>Hint: browse the tree on the left. Turn on "Show deleted" to also see removed files; their "Recoverable" column tells what can be rescued.</value>
+  </data>
+  <data name="Hint_Recover" xml:space="preserve">
+    <value>Hint: press "Load tree", tick what you want to rescue and choose a destination folder on ANOTHER disk. The journal records the state of every recovered file.</value>
+  </data>
+  <data name="Hint_Checks" xml:space="preserve">
+    <value>Hint: "Check" reads the whole source and reports unreadable sectors. Hashes are only computed when every sector reads without errors.</value>
+  </data>
+  <data name="Log_LanguageChanged" xml:space="preserve">
+    <value>Interface language: {0}.</value>
+  </data>
+  <data name="Language_Name" xml:space="preserve">
+    <value>English</value>
+  </data>
+  <data name="Log_ThemeChanged" xml:space="preserve">
+    <value>Interface theme: {0}.</value>
+  </data>
+  <data name="Theme_Name_Light" xml:space="preserve">
+    <value>light</value>
+  </data>
+  <data name="Theme_Name_Dark" xml:space="preserve">
+    <value>dark</value>
+  </data>
+  <data name="Theme_Name_HighContrast" xml:space="preserve">
+    <value>system high contrast</value>
+  </data>
+  <data name="Source_TolerantSuffix" xml:space="preserve">
+    <value> · TOLERANT MODE</value>
+  </data>
+  <data name="Common_Yes" xml:space="preserve">
+    <value>yes</value>
+  </data>
+  <data name="Partition_Row_Name" xml:space="preserve">
+    <value>Partition {0}: {1}, LBA {2}–{3}, {4} sectors, {5}, {6}{7}confidence {8}</value>
+  </data>
+  <data name="Partition_Row_GptName" xml:space="preserve">
+    <value>"{0}", </value>
+  </data>
+  <data name="Partition_Row_Active" xml:space="preserve">
+    <value>active, </value>
+  </data>
+  <data name="FoundVolume_Row_Name" xml:space="preserve">
+    <value>Volume {0}: {1}, {2}, LBA {3}–{4}, {5} sectors, indicators {6}, primary {7}, copy {8}, confidence {9}</value>
+  </data>
+  <data name="Status_Engine" xml:space="preserve">
+    <value>Engine {0} · ABI {1}</value>
+  </data>
+  <data name="Log_EngineLoaded" xml:space="preserve">
+    <value>Engine loaded: version {0}, ABI {1}.</value>
+  </data>
+  <data name="Log_SettingsWarning" xml:space="preserve">
+    <value>Warning: {0} ({1})</value>
+  </data>
+  <data name="Log_FillPatterns" xml:space="preserve">
+    <value>Fill patterns: unreadable {0}, skipped {1}.</value>
+  </data>
+  <data name="Log_EngineError" xml:space="preserve">
+    <value>{0}: [{1}] {2}</value>
+  </data>
+  <data name="Error_Hint_Corrupt" xml:space="preserve">
+    <value>The container structure is damaged or inconsistent; it is not interpreted so that no wrong data is shown.</value>
+  </data>
+  <data name="Error_Hint_ExternalReference" xml:space="preserve">
+    <value>The container depends on another file (parent disk or extent). For safety MemRescue never opens referenced files on its own: for a differencing disk, choose the full parent chain yourself.</value>
+  </data>
+  <data name="Error_Hint_ExternalMismatch" xml:space="preserve">
+    <value>The chosen file does not match what the container expects (another disk, another size or a wrong chain). Choose the right parent; only if you are sure, tick the option to open even though the identifier does not match.</value>
+  </data>
+  <data name="Error_Hint_Unsupported" xml:space="preserve">
+    <value>This variant of the format is not supported yet.</value>
+  </data>
+  <data name="Open_DialogTitle" xml:space="preserve">
+    <value>Open disk image (read-only)</value>
+  </data>
+  <data name="Open_DialogFilter" xml:space="preserve">
+    <value>Disk images (*.img;*.ima;*.bin;*.raw;*.dd;*.iso;*.vhd;*.vhdx;*.vmdk;*.001;*.000)|*.img;*.ima;*.bin;*.raw;*.dd;*.iso;*.vhd;*.vhdx;*.vmdk;*.001;*.000|All files (*.*)|*.*</value>
+  </data>
+  <data name="Status_OpeningImage" xml:space="preserve">
+    <value>Opening image…</value>
+  </data>
+  <data name="Log_SplitEnumFailed" xml:space="preserve">
+    <value>The split image could not be enumerated: [{0}] {1}</value>
+  </data>
+  <data name="Split_More" xml:space="preserve">
+    <value>… and {0} more</value>
+  </data>
+  <data name="Split_Question" xml:space="preserve">
+    <value>"{0}" looks like the first segment of an image split into {1} files:
+
+{2}
+
+Open the whole set as a single disk (read-only)? If you answer No, only this file is opened.</value>
+  </data>
+  <data name="Split_Title" xml:space="preserve">
+    <value>Split image</value>
+  </data>
+  <data name="Log_FormatNoReader" xml:space="preserve">
+    <value>Format detected in {0}: {1} (no reader yet).</value>
+  </data>
+  <data name="Unsupported_Question" xml:space="preserve">
+    <value>The file looks like a {0} container. MemRescue does not interpret this format yet.
+
+Open it anyway as a sector-by-sector RAW dump? This is only right if you know the file is a dump without headers.</value>
+  </data>
+  <data name="Unsupported_Title" xml:space="preserve">
+    <value>Unsupported format</value>
+  </data>
+  <data name="Log_ParentHintsFailed" xml:space="preserve">
+    <value>The parent hints of {0} could not be read: [{1}] {2}</value>
+  </data>
+  <data name="Log_Differencing" xml:space="preserve">
+    <value>{0} is a differencing disk; its parent according to the file (not opened): {1}.</value>
+  </data>
+  <data name="Log_NoParentChain" xml:space="preserve">
+    <value>{0} was not opened: no parent chain was chosen.</value>
+  </data>
+  <data name="Log_SourceOpened" xml:space="preserve">
+    <value>Source opened read-only: {0}, {1} ({2:N0} bytes, {3:N0} sectors of {4} B).</value>
+  </data>
+  <data name="Log_ParentChosen" xml:space="preserve">
+    <value>Parent {0} (chosen by the user, read-only): {1}</value>
+  </data>
+  <data name="Log_ParentMismatchAccepted" xml:space="preserve">
+    <value>WARNING: a parent whose identifier does not match was accepted; the data may not belong to the original disk.</value>
+  </data>
+  <data name="Log_TrailingBytes" xml:space="preserve">
+    <value>Warning: {0} trailing bytes do not fill a sector of {1} B.</value>
+  </data>
+  <data name="Error_OpenImage" xml:space="preserve">
+    <value>The image could not be opened</value>
+  </data>
+  <data name="Log_OpenFailed" xml:space="preserve">
+    <value>{0} could not be opened: [{1}] {2}</value>
+  </data>
+  <data name="Log_VmdkDescriptor" xml:space="preserve">
+    <value>VMDK descriptor {0}: {1}; no extent has been opened.</value>
+  </data>
+  <data name="Log_VmdkNeedsConfirmation" xml:space="preserve">
+    <value>{0} is not opened: its extents need the user's explicit confirmation.</value>
+  </data>
+  <data name="Log_VmdkNotConfirmed" xml:space="preserve">
+    <value>{0} was not opened: extents not confirmed.</value>
+  </data>
+  <data name="Log_VmdkExtentApproved" xml:space="preserve">
+    <value>Extent approved by the user: "{0}" → {1}</value>
+  </data>
+  <data name="Log_StrictRejected" xml:space="preserve">
+    <value>Strict opening rejected ({0}); tolerant mode could open it: {1}.</value>
+  </data>
+  <data name="Tolerant_Question" xml:space="preserve">
+    <value>"{0}" has damaged allocation structures:
+
+{1}
+
+It can be opened in TOLERANT MODE ({2}).
+
+In that mode only blocks whose location is unambiguous are read. Discarded blocks are shown as UNREADABLE (fill pattern), never as data; hashes of the whole image will fail and the check will count them as untrusted. The file is not modified.
+
+Open the image in tolerant mode?</value>
+  </data>
+  <data name="Tolerant_Title" xml:space="preserve">
+    <value>Tolerant mode</value>
+  </data>
+  <data name="Log_TolerantDeclined" xml:space="preserve">
+    <value>{0} was not opened in tolerant mode.</value>
+  </data>
+  <data name="Log_TolerantAccepted" xml:space="preserve">
+    <value>WARNING: {0} opened in tolerant mode at the user's request.</value>
+  </data>
+  <data name="Range_Title" xml:space="preserve">
+    <value>Open sector range</value>
+  </data>
+  <data name="Range_Start" xml:space="preserve">
+    <value>Start LBA of the range:</value>
+  </data>
+  <data name="Range_Count" xml:space="preserve">
+    <value>Number of sectors (1 – {0:N0}) from LBA {1:N0}:</value>
+  </data>
+  <data name="Log_RangeOpened" xml:space="preserve">
+    <value>Range opened as a device: {0} ({1:N0} sectors).</value>
+  </data>
+  <data name="Error_OpenRange" xml:space="preserve">
+    <value>The range could not be opened</value>
+  </data>
+  <data name="Log_SourceClosed" xml:space="preserve">
+    <value>Source closed: {0}.</value>
+  </data>
+  <data name="Banner_Tolerant" xml:space="preserve">
+    <value>TOLERANT MODE: {0}. Discarded blocks are shown as unreadable (fill pattern), never as data.</value>
+  </data>
+  <data name="Props_Details_Range" xml:space="preserve">
+    <value>Range of the parent source from LBA {0:N0}</value>
+  </data>
+  <data name="Props_Details_ForcedRaw" xml:space="preserve">
+    <value>Read as RAW at the user's request ({0} signatures)</value>
+  </data>
+  <data name="Props_Details_Detected" xml:space="preserve">
+    <value>Detected format: {0}</value>
+  </data>
+  <data name="Props_SizeValue" xml:space="preserve">
+    <value>{0:N0} bytes ({1})</value>
+  </data>
+  <data name="Props_SectorSizeValue" xml:space="preserve">
+    <value>{0} bytes</value>
+  </data>
+  <data name="Partitions_Reading" xml:space="preserve">
+    <value>Reading the partition table…</value>
+  </data>
+  <data name="Log_Partitions" xml:space="preserve">
+    <value>Partitions of {0}: {1}, {2} partitions, confidence {3}, {4} anomalies.</value>
+  </data>
+  <data name="Log_PartitionsFailed" xml:space="preserve">
+    <value>The partition table of {0} could not be read: [{1}] {2}</value>
+  </data>
+  <data name="Partitions_Failed" xml:space="preserve">
+    <value>The partition table could not be read: {0}</value>
+  </data>
+  <data name="Partitions_Gpt_Primary" xml:space="preserve">
+    <value> · GPT copy: primary</value>
+  </data>
+  <data name="Partitions_Gpt_Backup" xml:space="preserve">
+    <value> · BACKUP GPT COPY IN USE (the primary is not usable)</value>
+  </data>
+  <data name="Partitions_Gpt_None" xml:space="preserve">
+    <value> · no GPT copy is usable</value>
+  </data>
+  <data name="Partitions_Shift" xml:space="preserve">
+    <value> · SHIFTED IMAGE {0} sectors (disk LBA = image LBA + {0}; the LBAs shown are disk LBAs)</value>
+  </data>
+  <data name="Partitions_Scheme" xml:space="preserve">
+    <value>Scheme: {0} · {1} partitions · overall confidence: {2}</value>
+  </data>
+  <data name="Partitions_Anomaly_Table" xml:space="preserve">
+    <value>Table: {0}</value>
+  </data>
+  <data name="Partitions_Anomaly_Partition" xml:space="preserve">
+    <value>Partition {0}: {1}</value>
+  </data>
+  <data name="Partitions_Anomaly_None" xml:space="preserve">
+    <value>(none)</value>
+  </data>
+  <data name="Shift_PartitionQuestion" xml:space="preserve">
+    <value>The image is shifted {0} sectors from the original disk (disk LBA = image LBA + {0}).
+
+Partition {1} declares disk LBA {2:N0}, which is image LBA {3:N0}.
+
+Open it applying that shift? The description of the new source will say so.</value>
+  </data>
+  <data name="Shift_Title" xml:space="preserve">
+    <value>Shifted image</value>
+  </data>
+  <data name="Log_PartitionShiftDeclined" xml:space="preserve">
+    <value>Partition {0} was not opened: the image is shifted and the shift was not applied.</value>
+  </data>
+  <data name="Source_PartitionLabel" xml:space="preserve">
+    <value>{0} [partition {1}: LBA {2:N0}–{3:N0}{4}]</value>
+  </data>
+  <data name="Source_PartitionShift" xml:space="preserve">
+    <value> of the disk, shift {0}</value>
+  </data>
+  <data name="Log_PartitionOpened" xml:space="preserve">
+    <value>Partition {0} opened as a device: {1} ({2:N0} sectors, confidence {3}).</value>
+  </data>
+  <data name="Error_OpenPartition" xml:space="preserve">
+    <value>The partition could not be opened</value>
+  </data>
+  <data name="Search_NoSource" xml:space="preserve">
+    <value>Found volumes: open a disk image.</value>
+  </data>
+  <data name="Search_Shift" xml:space="preserve">
+    <value> · SHIFTED IMAGE {0} sectors (hypothesis backed by two pieces of evidence; never applied silently)</value>
+  </data>
+  <data name="Search_Result" xml:space="preserve">
+    <value>Search {0}: {1} volumes ({2} outside the table) · {3} of {4} reads</value>
+  </data>
+  <data name="Search_Unverifiable" xml:space="preserve">
+    <value> · {0} unverifiable sectors</value>
+  </data>
+  <data name="Search_Running" xml:space="preserve">
+    <value>Looking for lost partitions…</value>
+  </data>
+  <data name="Search_Progress" xml:space="preserve">
+    <value>Looking for lost partitions… {0:N0} of {1:N0} reads</value>
+  </data>
+  <data name="Log_Search" xml:space="preserve">
+    <value>Partition search in {0}: {1} ({2}), {3} volumes, {4} of {5} reads.</value>
+  </data>
+  <data name="Log_SearchFailed" xml:space="preserve">
+    <value>Partitions could not be searched in {0}: [{1}] {2}</value>
+  </data>
+  <data name="Search_Failed" xml:space="preserve">
+    <value>The search could not be completed: {0}</value>
+  </data>
+  <data name="Log_VolumePartial" xml:space="preserve">
+    <value>Volume {0} starts before the beginning of the image: it is partial and cannot be opened.</value>
+  </data>
+  <data name="Shift_VolumeQuestion" xml:space="preserve">
+    <value>The search found that the image is shifted {0} sectors from the original disk.
+
+Volume {1} declares that it starts at disk LBA {2:N0} and lies at image LBA {3:N0}.
+
+Open it applying that shift? The description of the new source will say so.</value>
+  </data>
+  <data name="Log_VolumeShiftDeclined" xml:space="preserve">
+    <value>Volume {0} was not opened: it depends on the detected shift, which was not applied.</value>
+  </data>
+  <data name="Source_FoundVolumeLabel" xml:space="preserve">
+    <value>{0} [found volume {1}: {2} LBA {3:N0}–{4:N0}]</value>
+  </data>
+  <data name="Log_FoundVolumeOpened" xml:space="preserve">
+    <value>Found volume {0} opened as a device: {1} (indicators {2}, confidence {3}).</value>
+  </data>
+  <data name="Error_OpenFoundVolume" xml:space="preserve">
+    <value>The found volume could not be opened</value>
+  </data>
+  <data name="Viewer_NoFullSector" xml:space="preserve">
+    <value>(the image holds less than one full sector)</value>
+  </data>
+  <data name="Viewer_UntrustedCount" xml:space="preserve">
+    <value> · {0} UNTRUSTED</value>
+  </data>
+  <data name="Viewer_Info_One" xml:space="preserve">
+    <value>LBA {0:N0} of {1:N0} · offset {2:N0} (0x{2:X}) · sector of {3} B</value>
+  </data>
+  <data name="Viewer_Info_Many" xml:space="preserve">
+    <value>LBA {0:N0} – {1:N0} of {2:N0} · offset {3:N0} (0x{3:X}) · {4} sectors of {5} B</value>
+  </data>
+  <data name="Banner_Untrusted" xml:space="preserve">
+    <value>{0} of {1} sectors on this page could not be read: their contents are a fill pattern ("{2}"/"{3}"), not data from the source.</value>
+  </data>
+  <data name="Log_ReadError" xml:space="preserve">
+    <value>Error reading LBA {0}: [{1}] {2}</value>
+  </data>
+  <data name="Viewer_ReadError" xml:space="preserve">
+    <value>LBA {0:N0} could not be read:
+{1}</value>
+  </data>
+  <data name="Viewer_State" xml:space="preserve">
+    <value>State:</value>
+  </data>
+  <data name="Viewer_States" xml:space="preserve">
+    <value>States:</value>
+  </data>
+  <data name="Viewer_SectorHeader" xml:space="preserve">
+    <value>── LBA {0:N0} · offset {1:N0} (0x{1:X}) · {2} ──</value>
+  </data>
+  <data name="Viewer_UntrustedWarning" xml:space="preserve">
+    <value>!! UNTRUSTED SECTOR: the bytes below are a FILL PATTERN {0} written by MemRescue, NOT data from the source.</value>
+  </data>
+  <data name="Legend_Fills" xml:space="preserve">
+    <value>Fill (never data): unreadable {0}, skipped {1}</value>
+  </data>
+  <data name="Log_SettingsSaveFailed" xml:space="preserve">
+    <value>The preferences could not be saved: {0}</value>
+  </data>
+  <data name="Settings_SaveFailed" xml:space="preserve">
+    <value>The preferences could not be saved:
+
+{0}</value>
+  </data>
+  <data name="Log_FillPatternsSaved" xml:space="preserve">
+    <value>Fill patterns saved: unreadable {0}, skipped {1}.</value>
+  </data>
+  <data name="GoTo_SectorTitle" xml:space="preserve">
+    <value>Go to sector</value>
+  </data>
+  <data name="GoTo_SectorPrompt" xml:space="preserve">
+    <value>Sector number (LBA):</value>
+  </data>
+  <data name="GoTo_OffsetTitle" xml:space="preserve">
+    <value>Go to offset</value>
+  </data>
+  <data name="GoTo_OffsetPrompt" xml:space="preserve">
+    <value>Offset in bytes from the start of the source:</value>
+  </data>
+  <data name="Status_InvalidLba" xml:space="preserve">
+    <value>Invalid LBA (0 – {0:N0})</value>
+  </data>
+  <data name="Log_HexCopied" xml:space="preserve">
+    <value>Hex dump copied to the clipboard.</value>
+  </data>
+  <data name="Checks_NoSource" xml:space="preserve">
+    <value>Open and select an image first.</value>
+  </data>
+  <data name="Checks_NoAlgorithm" xml:space="preserve">
+    <value>Select at least one algorithm.</value>
+  </data>
+  <data name="Log_HashCancelRequested" xml:space="preserve">
+    <value>Hash calculation cancellation requested.</value>
+  </data>
+  <data name="Log_HashStart" xml:space="preserve">
+    <value>Computing {0} of {1}{2}…</value>
+  </data>
+  <data name="Log_HashRecorded" xml:space="preserve">
+    <value> (recorded in {0})</value>
+  </data>
+  <data name="Checks_HashProgress" xml:space="preserve">
+    <value>{0:P1}, {1:N0} of {2:N0} bytes</value>
+  </data>
+  <data name="Log_HashCancelled" xml:space="preserve">
+    <value>Hash calculation cancelled.</value>
+  </data>
+  <data name="Checks_Cancelled" xml:space="preserve">
+    <value>Cancelled</value>
+  </data>
+  <data name="Log_HashDone" xml:space="preserve">
+    <value>Hashes computed in {0:0.00} s.</value>
+  </data>
+  <data name="Log_HashError" xml:space="preserve">
+    <value>Hash calculation error: [{0}] {1}</value>
+  </data>
+  <data name="Checks_Error" xml:space="preserve">
+    <value>Error: {0}</value>
+  </data>
+  <data name="Log_VerifyCancelRequested" xml:space="preserve">
+    <value>Readability check cancellation requested.</value>
+  </data>
+  <data name="Verify_Policy_IgnoreAll" xml:space="preserve">
+    <value>ignore every error (no retries)</value>
+  </data>
+  <data name="Verify_Policy_SkipCodes" xml:space="preserve">
+    <value>no retries for codes {0}</value>
+  </data>
+  <data name="Log_VerifyStart" xml:space="preserve">
+    <value>Checking the readability of {0} ({1:N0} sectors, {2} retries{3}{4})…</value>
+  </data>
+  <data name="Log_VerifyJump" xml:space="preserve">
+    <value>, jump of {0} sectors{1}</value>
+  </data>
+  <data name="Log_VerifyReadBack" xml:space="preserve">
+    <value> with backward reading</value>
+  </data>
+  <data name="Log_VerifyPolicy" xml:space="preserve">
+    <value>, error policy: {0}</value>
+  </data>
+  <data name="Checks_VerifyProgress" xml:space="preserve">
+    <value>{0:P1}, {1:N0} of {2:N0} sectors</value>
+  </data>
+  <data name="Log_VerifyCancelled" xml:space="preserve">
+    <value>Check cancelled.</value>
+  </data>
+  <data name="Checks_CancelledFeminine" xml:space="preserve">
+    <value>Cancelled</value>
+  </data>
+  <data name="Verify_Trustworthy" xml:space="preserve">
+    <value>Trustworthy sectors: {0:N0} of {1:N0}</value>
+  </data>
+  <data name="Verify_Read" xml:space="preserve">
+    <value>  read               {0:N0}</value>
+  </data>
+  <data name="Verify_Recovered" xml:space="preserve">
+    <value>  recovered          {0:N0}</value>
+  </data>
+  <data name="Verify_Sparse" xml:space="preserve">
+    <value>  sparse (zeros)     {0:N0}</value>
+  </data>
+  <data name="Verify_UntrustedHeader" xml:space="preserve">
+    <value>UNTRUSTED sectors (contents = fill pattern):</value>
+  </data>
+  <data name="Verify_Unreadable" xml:space="preserve">
+    <value>  unreadable         {0:N0}</value>
+  </data>
+  <data name="Verify_Skipped" xml:space="preserve">
+    <value>  skipped            {0:N0}</value>
+  </data>
+  <data name="Verify_Retries" xml:space="preserve">
+    <value>Repeated reads:     {0:N0}</value>
+  </data>
+  <data name="Verify_Policy" xml:space="preserve">
+    <value>Error policy: {0}</value>
+  </data>
+  <data name="Verify_Omitted" xml:space="preserve">
+    <value>  omitted errors (unreadable, not retried)  {0:N0}</value>
+  </data>
+  <data name="Verify_ErrorCode" xml:space="preserve">
+    <value>  error code {0}: {1:N0} unreadable sectors</value>
+  </data>
+  <data name="Verify_Range" xml:space="preserve">
+    <value>  LBA {0:N0} – {1:N0} ({2:N0} sectors, {3})</value>
+  </data>
+  <data name="Verify_Truncated" xml:space="preserve">
+    <value>  (range list truncated; the counts are exact)</value>
+  </data>
+  <data name="Log_VerifyDone" xml:space="preserve">
+    <value>Check finished in {0:0.00} s: {1:N0} unreadable, {2:N0} skipped.</value>
+  </data>
+  <data name="Log_VerifyError" xml:space="preserve">
+    <value>Check error: [{0}] {1}</value>
+  </data>
+  <data name="About_Text" xml:space="preserve">
+    <value>MemRescue {0}
+Engine {1} (ABI {2})
+
+Data recovery and disk editing tool, under development.
+Opens RAW, VHD, VHDX and VMDK images read-only; shows partitions, lost volumes and NTFS file systems; sector viewer with validity states, hashes, readability checks and file recovery.
+Interface in Spanish and English with light and dark themes.</value>
+  </data>
+  <data name="About_Title" xml:space="preserve">
+    <value>About MemRescue</value>
+  </data>
+  <data name="App_OpenMissingPath" xml:space="preserve">
+    <value>The image path is missing after --open.</value>
+  </data>
+  <data name="App_InvalidSectorSize" xml:space="preserve">
+    <value>--sector-size must be 512, 1024, 2048 or 4096.</value>
+  </data>
+  <data name="App_InvalidArguments" xml:space="preserve">
+    <value>Invalid arguments: {0}
+
+Usage: MemRescue.exe --open &lt;image&gt; [--sector-size N] [--lang es|en] [--theme light|dark]</value>
+  </data>
+  <data name="App_EngineLoadFailed" xml:space="preserve">
+    <value>The MemRescue engine (memrescue_core.dll) could not be loaded:
+
+{0}</value>
+  </data>
+  <data name="Fs_DirMarker" xml:space="preserve">
+    <value>&lt;DIR&gt;</value>
+  </data>
+  <data name="Fs_State_Deleted" xml:space="preserve">
+    <value>DELETED ({0})</value>
+  </data>
+  <data name="Fs_State_SystemSuffix" xml:space="preserve">
+    <value> · system</value>
+  </data>
+  <data name="Fs_Row_Name" xml:space="preserve">
+    <value>{0}: {1}, record {2} (sequence {3}), modified {4}, {5}</value>
+  </data>
+  <data name="Fs_Row_Directory" xml:space="preserve">
+    <value>directory</value>
+  </data>
+  <data name="Fs_Row_Bytes" xml:space="preserve">
+    <value>{0} bytes</value>
+  </data>
+  <data name="Fs_Row_DeletedUpper" xml:space="preserve">
+    <value>DELETED</value>
+  </data>
+  <data name="Fs_Row_Recoverable" xml:space="preserve">
+    <value>, recoverable: {0}</value>
+  </data>
+  <data name="Fs_Row_Summary" xml:space="preserve">
+    <value> ({0})</value>
+  </data>
+  <data name="Fs_Opening" xml:space="preserve">
+    <value>Opening the file system…</value>
+  </data>
+  <data name="Log_FsOpened" xml:space="preserve">
+    <value>NTFS file system of {0}: "{1}", {2:N0} MFT records, {3} B clusters, confidence {4}{5}.</value>
+  </data>
+  <data name="Log_FsSimpleUpcase" xml:space="preserve">
+    <value>, simple case folding ($UpCase not usable)</value>
+  </data>
+  <data name="Log_FsVolumeAnomaly" xml:space="preserve">
+    <value>  Volume: {0}</value>
+  </data>
+  <data name="Error_OpenFs" xml:space="preserve">
+    <value>The file system could not be opened</value>
+  </data>
+  <data name="Fs_NoSource" xml:space="preserve">
+    <value>Open a disk image and then its NTFS file system.</value>
+  </data>
+  <data name="Fs_NotOpen" xml:space="preserve">
+    <value>The file system of this source is not open: Disk → Open the source's NTFS file system (or, on the Partitions tab, "Open file system" on a partition or a found volume).</value>
+  </data>
+  <data name="Fs_Volume_Label" xml:space="preserve">
+    <value>NTFS "{0}" · serial {1:X16}</value>
+  </data>
+  <data name="Fs_Volume_Version" xml:space="preserve">
+    <value> · version {0}.{1}</value>
+  </data>
+  <data name="Fs_Volume_Geometry" xml:space="preserve">
+    <value> · cluster {0} B · {1:N0} MFT records · confidence {2}</value>
+  </data>
+  <data name="Fs_Volume_BootBackup" xml:space="preserve">
+    <value> · BOOT SECTOR FROM THE BACKUP</value>
+  </data>
+  <data name="Fs_Volume_SimpleUpcase" xml:space="preserve">
+    <value> · case: simple folding</value>
+  </data>
+  <data name="Fs_Volume_ReadOnly" xml:space="preserve">
+    <value>. Read-only.</value>
+  </data>
+  <data name="Fs_OrphansHeader" xml:space="preserve">
+    <value>&lt;deleted without a path&gt;</value>
+  </data>
+  <data name="Fs_OrphansName" xml:space="preserve">
+    <value>Deleted without a path (orphans)</value>
+  </data>
+  <data name="Fs_DeletedDir" xml:space="preserve">
+    <value>{0} (deleted)</value>
+  </data>
+  <data name="Fs_DeletedScanProgress" xml:space="preserve">
+    <value>Looking for deleted files… {0:N0} of {1:N0}</value>
+  </data>
+  <data name="Fs_DeletedScanCancelled" xml:space="preserve">
+    <value>Deleted file search cancelled.</value>
+  </data>
+  <data name="Log_DeletedScan" xml:space="preserve">
+    <value>Deleted entries of {0}: {1:N0} entries ({2:N0} only in directory indexes); indexes: {3:N0} directories, {4:N0} nodes ({5:N0} free), {6:N0} residual entries accepted and {7:N0} remnants rejected</value>
+  </data>
+  <data name="Log_DeletedScan_IndexUnreadable" xml:space="preserve">
+    <value>; THERE ARE UNREADABLE INDEX NODES (not interpreted)</value>
+  </data>
+  <data name="Log_DeletedScan_MftUnreadable" xml:space="preserve">
+    <value>; THERE ARE UNREADABLE MFT RECORDS</value>
+  </data>
+  <data name="Log_DeletedScan_BitmapUnusable" xml:space="preserve">
+    <value>; $Bitmap NOT USABLE: allocation is unknown</value>
+  </data>
+  <data name="Error_DeletedScan" xml:space="preserve">
+    <value>Deleted files could not be searched</value>
+  </data>
+  <data name="Log_DirAnomaly" xml:space="preserve">
+    <value>Directory {0} of {1}: {2}</value>
+  </data>
+  <data name="Log_ListFailed" xml:space="preserve">
+    <value>Directory {0} of {1} could not be listed: [{2}] {3}</value>
+  </data>
+  <data name="Fs_ListFailed" xml:space="preserve">
+    <value>The directory could not be listed (record {0}): {1}</value>
+  </data>
+  <data name="Fs_RecordPath" xml:space="preserve">
+    <value>(record {0})</value>
+  </data>
+  <data name="Fs_OrphansStatus" xml:space="preserve">
+    <value>{0} deleted entries whose directory cannot be shown (orphans: the path is &lt;orphan N&gt;/name).</value>
+  </data>
+  <data name="Fs_DeletedDirStatus" xml:space="preserve">
+    <value>{0} (DELETED DIRECTORY): {1} deleted entries.</value>
+  </data>
+  <data name="Fs_ReadingDir" xml:space="preserve">
+    <value>Reading the directory…</value>
+  </data>
+  <data name="Fs_DirStatus" xml:space="preserve">
+    <value>{0}: {1} entries, {2} live</value>
+  </data>
+  <data name="Fs_DirStatus_NotLive" xml:space="preserve">
+    <value>, {0} NOT live (residual or with a damaged record: not live files)</value>
+  </data>
+  <data name="Fs_DirStatus_Deleted" xml:space="preserve">
+    <value> · {0} deleted entries shown</value>
+  </data>
+  <data name="Fs_DirStatus_Anomalies" xml:space="preserve">
+    <value> · {0} index anomalies (see the activity log)</value>
+  </data>
+  <data name="Fs_DirStatus_Unreadable" xml:space="preserve">
+    <value> · THERE ARE UNREADABLE NODES OR RECORDS</value>
+  </data>
+  <data name="Fs_PathNotFound" xml:space="preserve">
+    <value>Does not exist: {0}</value>
+  </data>
+  <data name="Fs_PathInvalid" xml:space="preserve">
+    <value>Invalid path: {0}</value>
+  </data>
+  <data name="Fs_NotInTree" xml:space="preserve">
+    <value>"{0}" is not in the tree.</value>
+  </data>
+  <data name="Source_FileLabel" xml:space="preserve">
+    <value>{0} [record {1} of {2}]</value>
+  </data>
+  <data name="Log_FileOpened" xml:space="preserve">
+    <value>File opened in the viewer: {0}.</value>
+  </data>
+  <data name="Error_OpenFile" xml:space="preserve">
+    <value>The file could not be opened</value>
+  </data>
+  <data name="Fs_SaveAsTitle" xml:space="preserve">
+    <value>Save file as</value>
+  </data>
+  <data name="Fs_RecoverAsTitle" xml:space="preserve">
+    <value>Recover deleted file as</value>
+  </data>
+  <data name="Common_AllFilesFilter" xml:space="preserve">
+    <value>All files (*.*)|*.*</value>
+  </data>
+  <data name="Fs_SaveProgress" xml:space="preserve">
+    <value>Saving "{0}"… {1:N0} of {2:N0} bytes</value>
+  </data>
+  <data name="Fs_SaveCancelled" xml:space="preserve">
+    <value>Copy cancelled: no file was written.</value>
+  </data>
+  <data name="Fs_Saved" xml:space="preserve">
+    <value>Saved "{0}" to {1} ({2:N0} bytes).</value>
+  </data>
+  <data name="Fs_SavedUntrusted" xml:space="preserve">
+    <value>Saved to {0} with {1:N0} of {2:N0} UNTRUSTED bytes (fill pattern or possibly overwritten: not trustworthy data).</value>
+  </data>
+  <data name="Log_FileSaved" xml:space="preserve">
+    <value>File {0} (record {1}) saved to {2}: {3:N0} bytes, {4:N0} untrusted.</value>
+  </data>
+  <data name="Fs_SaveUntrustedDetail" xml:space="preserve">
+    <value>{0:N0} of {1:N0} bytes are not trustworthy file data: {2:N0} were written with the fill pattern (unreadable or unmapped) and {3:N0} were read from clusters that may have been reused.</value>
+  </data>
+  <data name="Fs_SaveUntrustedTitle" xml:space="preserve">
+    <value>Copy with untrusted ranges</value>
+  </data>
+  <data name="Fs_SaveFailed" xml:space="preserve">
+    <value>Could not save: {0}</value>
+  </data>
+  <data name="Error_SaveFile" xml:space="preserve">
+    <value>The file could not be saved</value>
+  </data>
+  <data name="Fs_RecoverProgress" xml:space="preserve">
+    <value>Recovering "{0}"… {1:N0} of {2:N0}</value>
+  </data>
+  <data name="Fs_RecoverCancelled" xml:space="preserve">
+    <value>Recovery cancelled: no file was written.</value>
+  </data>
+  <data name="Log_DeletedRecovered" xml:space="preserve">
+    <value>Deleted {0} (record {1}, sequence {2}) recovered to {3}: {4:N0} bytes, {5:N0} untrusted ({6:N0} possibly overwritten); recoverability {7}{8}.</value>
+  </data>
+  <data name="Log_SuspectRange" xml:space="preserve">
+    <value>  Possibly overwritten: bytes {0:N0}..{1:N0} (LCN {2:N0}, {3:N0} clusters): {4}.</value>
+  </data>
+  <data name="Fs_Recovered" xml:space="preserve">
+    <value>Recovered "{0}" to {1} ({2:N0} bytes).</value>
+  </data>
+  <data name="Fs_RecoveredUntrusted" xml:space="preserve">
+    <value>Recovered to {0} with {1:N0} of {2:N0} UNTRUSTED bytes ({3:N0} possibly overwritten).</value>
+  </data>
+  <data name="Fs_SuspectRangeItem" xml:space="preserve">
+    <value>· bytes {0:N0}..{1:N0}: {2}</value>
+  </data>
+  <data name="Fs_RecoverUntrustedDetail" xml:space="preserve">
+    <value>{0:N0} of {1:N0} bytes are not trustworthy file data: {2:N0} were read from clusters that may have been reused (copied as they are) and {3:N0} were written with the fill pattern (unreadable or unmapped).</value>
+  </data>
+  <data name="Fs_SuspectRangesHeader" xml:space="preserve">
+    <value>
+
+Possibly overwritten ranges:
+</value>
+  </data>
+  <data name="Fs_SuspectRangesMore" xml:space="preserve">
+    <value>
+· … (see the activity log)</value>
+  </data>
+  <data name="Fs_RecoverUntrustedTitle" xml:space="preserve">
+    <value>Recovery with untrusted ranges</value>
+  </data>
+  <data name="Fs_RecoverFailed" xml:space="preserve">
+    <value>Could not recover: {0}</value>
+  </data>
+  <data name="Error_RecoverFile" xml:space="preserve">
+    <value>The file could not be recovered</value>
+  </data>
+  <data name="Recover_NoSource" xml:space="preserve">
+    <value>Open a disk image and its NTFS file system.</value>
+  </data>
+  <data name="Recover_Source" xml:space="preserve">
+    <value>Source: {0} · NTFS "{1}". Tick the files and folders you want to recover.</value>
+  </data>
+  <data name="Recover_SourceNoFs" xml:space="preserve">
+    <value>Source: {0}. "Load tree" opens its NTFS file system.</value>
+  </data>
+  <data name="Recover_Building" xml:space="preserve">
+    <value>Building the virtual tree… {0:P0}</value>
+  </data>
+  <data name="Recover_BuildCancelled" xml:space="preserve">
+    <value>Tree building cancelled.</value>
+  </data>
+  <data name="Log_VfsBuilt" xml:space="preserve">
+    <value>Virtual tree of {0}: {1:N0} files, {2:N0} directories, {3:N0} deleted.</value>
+  </data>
+  <data name="Error_BuildVfs" xml:space="preserve">
+    <value>The virtual tree could not be built</value>
+  </data>
+  <data name="Recover_NodeSize" xml:space="preserve">
+    <value> · {0:N0} B</value>
+  </data>
+  <data name="Recover_TreeSummary" xml:space="preserve">
+    <value>{0:N0} files ({1:N0} intact), {2:N0} directories, {3:N0} deleted</value>
+  </data>
+  <data name="Recover_TreeIncomplete" xml:space="preserve">
+    <value> · INCOMPLETE TREE</value>
+  </data>
+  <data name="Recover_DestTitle" xml:space="preserve">
+    <value>Recovery destination folder</value>
+  </data>
+  <data name="Recover_NothingChecked" xml:space="preserve">
+    <value>Tick at least one file or folder in the tree.</value>
+  </data>
+  <data name="Recover_NoDestination" xml:space="preserve">
+    <value>Enter the destination folder.</value>
+  </data>
+  <data name="Recover_OverwriteQuestion" xml:space="preserve">
+    <value>Files that already exist in the destination with the same name will be REPLACED (atomically). Existing directories are reused. Continue?</value>
+  </data>
+  <data name="Recover_OverwriteTitle" xml:space="preserve">
+    <value>Replace existing files</value>
+  </data>
+  <data name="Recover_NoCategory" xml:space="preserve">
+    <value>Choose at least one category.</value>
+  </data>
+  <data name="Log_RecoverStart" xml:space="preserve">
+    <value>Recovery of {0} items from {1} to {2} (conflicts: {3}).</value>
+  </data>
+  <data name="Recover_Progress" xml:space="preserve">
+    <value>{0:N0} of {1:N0} files · {2:N0} of {3:N0} bytes</value>
+  </data>
+  <data name="Recover_Progress_Untrusted" xml:space="preserve">
+    <value> · {0:N0} UNTRUSTED</value>
+  </data>
+  <data name="Recover_Progress_Errors" xml:space="preserve">
+    <value> · {0:N0} errors</value>
+  </data>
+  <data name="Recover_Written" xml:space="preserve">
+    <value>{0:N0} of {1:N0} files written</value>
+  </data>
+  <data name="Log_RecoverDone" xml:space="preserve">
+    <value>Recovery finished ({0}): {1} Journal: {2}</value>
+  </data>
+  <data name="Error_Recover" xml:space="preserve">
+    <value>Could not recover</value>
+  </data>
+  <data name="Recover_Head_Cancelled" xml:space="preserve">
+    <value>CANCELLED: only finished files are kept. </value>
+  </data>
+  <data name="Recover_Head_Failed" xml:space="preserve">
+    <value>STOPPED: {0}. </value>
+  </data>
+  <data name="Recover_Head_Intact" xml:space="preserve">
+    <value>Complete: everything written is intact. </value>
+  </data>
+  <data name="Recover_Head_NotIntact" xml:space="preserve">
+    <value>Complete, with files that are NOT intact (see the journal). </value>
+  </data>
+  <data name="Recover_Summary" xml:space="preserve">
+    <value>{0:N0} files written: {1:N0} intact, {2:N0} deleted without errors (origin not verifiable), {3:N0} partial and {4:N0} overwritten (with fill; marked with .mrbad). {5:N0} skipped because of their state, {6:N0} because of a conflict, {7:N0} identical already present, {8:N0} unsupported, {9:N0} errors. {10:N0} folders created; {11:N0} untrusted bytes</value>
+  </data>
+  <data name="Recover_Summary_LongPaths" xml:space="preserve">
+    <value>; {0:N0} paths longer than 259 characters</value>
+  </data>
+  <data name="Cmd_GoToSector" xml:space="preserve">
+    <value>Go to sector</value>
+  </data>
+  <data name="Cmd_GoToOffset" xml:space="preserve">
+    <value>Go to offset</value>
+  </data>
+  <data name="Cmd_PrevSector" xml:space="preserve">
+    <value>Previous sector</value>
+  </data>
+  <data name="Cmd_NextSector" xml:space="preserve">
+    <value>Next sector</value>
+  </data>
+  <data name="Cmd_FirstSector" xml:space="preserve">
+    <value>First sector</value>
+  </data>
+  <data name="Cmd_LastSector" xml:space="preserve">
+    <value>Last sector</value>
+  </data>
+  <data name="Cmd_OpenRange" xml:space="preserve">
+    <value>Open sector range as a device</value>
+  </data>
+  <data name="Cmd_OpenFileSystem" xml:space="preserve">
+    <value>Open the source's NTFS file system</value>
+  </data>
+  <data name="Cmd_CopyHex" xml:space="preserve">
+    <value>Copy hex dump</value>
+  </data>
+  <data name="Dlg_Fill_BadError" xml:space="preserve">
+    <value>Unreadable: {0}</value>
+  </data>
+  <data name="Dlg_Fill_SkipError" xml:space="preserve">
+    <value>Skipped: {0}</value>
+  </data>
+  <data name="Dlg_Input_Hint" xml:space="preserve">
+    <value>Valid range: {0:N0} – {1:N0} (0x{0:X} – 0x{1:X}). Accepts decimal, 0x… or …h.</value>
+  </data>
+  <data name="Dlg_Input_Invalid" xml:space="preserve">
+    <value>Invalid number.</value>
+  </data>
+  <data name="Dlg_Input_OutOfRange" xml:space="preserve">
+    <value>Outside the valid range.</value>
+  </data>
+  <data name="Dlg_Parent_Intro" xml:space="preserve">
+    <value>"{0}" is a differencing disk: the sectors it has not written live in its parent disk. For safety MemRescue never opens the parent on its own: choose the parent file yourself (and, if that one is differencing too, its parent, down to the base disk). MemRescue will check that each one matches.</value>
+  </data>
+  <data name="Dlg_Parent_PickTitle" xml:space="preserve">
+    <value>Choose the parent disk (it will be opened read-only)</value>
+  </data>
+  <data name="Dlg_Parent_Filter" xml:space="preserve">
+    <value>Virtual disks (*.vhd;*.vhdx;*.avhd;*.avhdx)|*.vhd;*.vhdx;*.avhd;*.avhdx|All files (*.*)|*.*</value>
+  </data>
+  <data name="Dlg_Parent_NoPath" xml:space="preserve">
+    <value>Type or choose the path of the parent file.</value>
+  </data>
+  <data name="Dlg_Parent_Duplicate" xml:space="preserve">
+    <value>That file is already in the chain.</value>
+  </data>
+  <data name="Dlg_Parent_AlreadyComplete" xml:space="preserve">
+    <value>The last parent is already a base disk: the chain is complete.</value>
+  </data>
+  <data name="Dlg_Parent_Unusable" xml:space="preserve">
+    <value>That file cannot be used: {0}</value>
+  </data>
+  <data name="Dlg_Parent_AlsoDifferencing" xml:space="preserve">
+    <value>  (differencing too; its parent: {0})</value>
+  </data>
+  <data name="Dlg_Parent_SeeHints" xml:space="preserve">
+    <value>see the hints</value>
+  </data>
+  <data name="Dlg_Parent_AddImmediate" xml:space="preserve">
+    <value>Add the immediate parent file.</value>
+  </data>
+  <data name="Dlg_Parent_Incomplete" xml:space="preserve">
+    <value>The last parent is differencing too: add its parent (the chain is incomplete).</value>
+  </data>
+  <data name="Dlg_Parent_CompleteOne" xml:space="preserve">
+    <value>Complete chain: {0} parent; the last one is a base disk.</value>
+  </data>
+  <data name="Dlg_Parent_CompleteMany" xml:space="preserve">
+    <value>Complete chain: {0} parents; the last one is a base disk.</value>
+  </data>
+  <data name="Dlg_Vmdk_Summary" xml:space="preserve">
+    <value>{0}: {1}, {2:N0} bytes</value>
+  </data>
+  <data name="Dlg_Vmdk_Issue" xml:space="preserve">
+    <value>Cannot be opened: {0}</value>
+  </data>
+  <data name="Dlg_Vmdk_Col_Access" xml:space="preserve">
+    <value>Access</value>
+  </data>
+  <data name="Dlg_Vmdk_Col_Type" xml:space="preserve">
+    <value>Type</value>
+  </data>
+  <data name="Dlg_Vmdk_Col_Sectors" xml:space="preserve">
+    <value>Sectors</value>
+  </data>
+  <data name="Dlg_Vmdk_Col_Name" xml:space="preserve">
+    <value>Name in the descriptor</value>
+  </data>
+  <data name="Dlg_Vmdk_Col_File" xml:space="preserve">
+    <value>Chosen file</value>
+  </data>
+  <data name="Dlg_Vmdk_Col_Confirmed" xml:space="preserve">
+    <value>Confirmed</value>
+  </data>
+  <data name="Dlg_Vmdk_Problem" xml:space="preserve">
+    <value>PROBLEM: {0}</value>
+  </data>
+  <data name="Dlg_Vmdk_NoAccess" xml:space="preserve">
+    <value>Not opened: NOACCESS, it will read as UNREADABLE</value>
+  </data>
+  <data name="Dlg_Vmdk_NoFile" xml:space="preserve">
+    <value>No file: reads as zeros (sparse)</value>
+  </data>
+  <data name="Dlg_Vmdk_ExtentFileName" xml:space="preserve">
+    <value>File of extent {0}</value>
+  </data>
+  <data name="Dlg_Vmdk_Choose" xml:space="preserve">
+    <value>Choose…</value>
+  </data>
+  <data name="Dlg_Vmdk_UseFile" xml:space="preserve">
+    <value>Use this file</value>
+  </data>
+  <data name="Dlg_Vmdk_PickTitle" xml:space="preserve">
+    <value>File of extent "{0}" (read-only)</value>
+  </data>
+  <data name="Dlg_Conflict_Title" xml:space="preserve">
+    <value>Name conflict in the destination</value>
+  </data>
+  <data name="Dlg_Conflict_Size" xml:space="preserve">
+    <value> ({0:N0} bytes)</value>
+  </data>
+  <data name="Dlg_Conflict_ExistsDir" xml:space="preserve">
+    <value>The folder "{0}" already exists in the destination{1}:
+{2}
+
+</value>
+  </data>
+  <data name="Dlg_Conflict_ExistsFile" xml:space="preserve">
+    <value>The file "{0}" already exists in the destination{1}:
+{2}
+
+</value>
+  </data>
+  <data name="Dlg_Conflict_DirChoices" xml:space="preserve">
+    <value>You can rename the recovered folder, skip it with its contents or reuse the existing one.</value>
+  </data>
+  <data name="Dlg_Conflict_NewSize" xml:space="preserve">
+    <value>The recovered file has {0:N0} bytes</value>
+  </data>
+  <data name="Dlg_Conflict_DeletedVersion" xml:space="preserve">
+    <value> (DELETED version)</value>
+  </data>
+  <data name="Dlg_Conflict_ApplyAll" xml:space="preserve">
+    <value>Apply to every following conflict of this kind</value>
+  </data>
+  <data name="Dlg_Conflict_Rename" xml:space="preserve">
+    <value>Rename</value>
+  </data>
+  <data name="Dlg_Conflict_Skip" xml:space="preserve">
+    <value>Skip</value>
+  </data>
+  <data name="Dlg_Conflict_Reuse" xml:space="preserve">
+    <value>Reuse the folder</value>
+  </data>
+  <data name="Dlg_Conflict_SkipIdentical" xml:space="preserve">
+    <value>Skip if identical</value>
+  </data>
+  <data name="Dlg_Conflict_Overwrite" xml:space="preserve">
+    <value>Replace</value>
+  </data>
+  <data name="Dlg_Conflict_Cancel" xml:space="preserve">
+    <value>Cancel the recovery</value>
+  </data>
+  <data name="Dlg_Fill_Title" xml:space="preserve">
+    <value>Fill patterns</value>
+  </data>
+  <data name="Dlg_Fill_Intro" xml:space="preserve">
+    <value>When a sector cannot be read (unreadable) or is not read because of a jump over a damaged area (skipped), MemRescue fills it with a repeated 4-byte pattern. That fill is NEVER data from the source: every sector always states its condition and the viewer marks it as UNTRUSTED.</value>
+  </data>
+  <data name="Dlg_Fill_BadLabel" xml:space="preserve">
+    <value>_Unreadable sectors:</value>
+  </data>
+  <data name="Dlg_Fill_SkipLabel" xml:space="preserve">
+    <value>_Skipped sectors:</value>
+  </data>
+  <data name="Dlg_Fill_Help" xml:space="preserve">
+    <value>Type 4 ASCII characters (e.g. BAD!) or 8 hex digits (e.g. DEADBEEF). Patterns whose four bytes are equal are not accepted (00000000 would be mistaken for sparse sectors or zeroed data), nor the same pattern for both states. Defaults: BAD! and SKIP.</value>
+  </data>
+  <data name="Dlg_Fill_Reset" xml:space="preserve">
+    <value>_Restore defaults</value>
+  </data>
+  <data name="Dlg_Fill_Save" xml:space="preserve">
+    <value>Save</value>
+  </data>
+  <data name="Common_Ok" xml:space="preserve">
+    <value>OK</value>
+  </data>
+  <data name="Dlg_Parent_Title" xml:space="preserve">
+    <value>Differencing disk</value>
+  </data>
+  <data name="Dlg_Parent_HintsLabel" xml:space="preserve">
+    <value>What the differencing disk says about its parent (for guidance only; MemRescue does not open that path):</value>
+  </data>
+  <data name="Dlg_Parent_ChainLabel" xml:space="preserve">
+    <value>Chosen parent files (from the immediate parent to the base disk):</value>
+  </data>
+  <data name="Dlg_Parent_PathLabel" xml:space="preserve">
+    <value>_Parent file:</value>
+  </data>
+  <data name="Dlg_Parent_Add" xml:space="preserve">
+    <value>_Add</value>
+  </data>
+  <data name="Dlg_Parent_Browse" xml:space="preserve">
+    <value>_Browse…</value>
+  </data>
+  <data name="Dlg_Parent_RemoveLast" xml:space="preserve">
+    <value>_Remove the last one</value>
+  </data>
+  <data name="Dlg_Parent_Confirm" xml:space="preserve">
+    <value>I confirm that these files are the parents of this disk and allow MemRescue to open them read-only.</value>
+  </data>
+  <data name="Dlg_Parent_IgnoreMismatch" xml:space="preserve">
+    <value>Open even if the parent identifier does not match (NOT recommended: the data might not belong to the original disk; the description will warn about it).</value>
+  </data>
+  <data name="Dlg_Parent_Open" xml:space="preserve">
+    <value>_Open read-only</value>
+  </data>
+  <data name="Dlg_Vmdk_Title" xml:space="preserve">
+    <value>VMDK extents</value>
+  </data>
+  <data name="Dlg_Vmdk_Explanation" xml:space="preserve">
+    <value>This descriptor describes a disk made of other files. For safety MemRescue opens no file you have not approved: give the file of each extent (the one in the same directory with the exact name in the descriptor is suggested, without opening it) and confirm them one by one. The files are opened read-only.</value>
+  </data>
+  <data name="Dlg_Vmdk_Open" xml:space="preserve">
+    <value>Open with these extents</value>
+  </data>
+  <data name="Log_GoToOffset" xml:space="preserve">
+    <value>Offset {0:N0} (0x{0:X}) → LBA {1:N0}, byte {2} of the sector.</value>
+  </data>
+</root>

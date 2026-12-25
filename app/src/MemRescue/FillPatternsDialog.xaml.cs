@@ -36,8 +36,8 @@ public partial class FillPatternsDialog : Window
         var okSkip = FillPattern.TryParse(SkipFillBox.Text, out var skip, out var skipError);
         BadFillPreview.Text = okBad ? bad.Describe() : "";
         SkipFillPreview.Text = okSkip ? skip.Describe() : "";
-        var error = !okBad ? $"Ilegibles: {badError}"
-            : !okSkip ? $"Saltados: {skipError}"
+        var error = !okBad ? Loc.F("Dlg_Fill_BadError", badError)
+            : !okSkip ? Loc.F("Dlg_Fill_SkipError", skipError)
             : FillPattern.Validate(bad, skip);
         ErrorText.Text = error ?? "";
         OkButton.IsEnabled = error is null;

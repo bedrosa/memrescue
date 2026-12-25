@@ -193,9 +193,9 @@ Referencias abreviadas a documentos de investigación: `F1-05` = `investigacion/
 | UX-03 | Panel de ficheros con marcadores de estado | Borrado/encontrado/RAW/fragmento | File panel | MAN | M | UI con iconos propios | No iniciado | - | - |
 | UX-04 | Disposiciones de ventana (árbol, panel, editor) | - | Windows | F1-04 | B | UI | No iniciado | - | - |
 | UX-05 | Atajos de teclado familiares | Ctrl+E, Ctrl+W, F2, Insert/Espacio… | Varios | MAN, F1-02 (lista de atajos) | M B | Mapa de atajos configurable | **Implementado parcial** (M1: Ctrl+O, Ctrl+F4, Ctrl+G, Ctrl+Mayús+G, Ctrl+Mayús+R, RePág/AvPág, Ctrl+Inicio/Fin, Ctrl+Mayús+C) | - | Lista completa de la referencia ?; atajos no configurables aún |
-| UX-06 | Idiomas | Localización | Language | MAN, F1-09 | M B | Recursos `.resx` propios (WPF) | No iniciado | - | ES/EN primero |
-| UX-07 | Tema oscuro, alto DPI | - | "Dark Mode (Unofficial)" | F1-04 | B | WPF: PerMonitorV2 (hecho en M0) + temas claro/oscuro propios | No iniciado (DPI: configurado) | Captura con `--screenshot` | Tema oscuro pendiente |
-| UX-08 | Pistas para usuarios noveles | Ayudas contextuales | - | F1-04 | B | UI | No iniciado | - | - |
+| UX-06 | Idiomas | Localización | Language | MAN, F1-09 | M B | Recursos `.resx` propios (WPF) | **Hecho (#99, ADR-043)**: español e inglés con `.resx`, cambio en caliente, idioma del sistema por defecto y elección guardada; pruebas de paridad de claves y de textos escritos a mano. Los textos del motor siguen en español | - | ES/EN primero |
+| UX-07 | Tema oscuro, alto DPI | - | "Dark Mode (Unofficial)" | F1-04 | B | WPF: PerMonitorV2 (hecho en M0) + temas claro/oscuro propios | **Hecho (#99, ADR-043)**: temas claro y oscuro propios que siguen a Windows y respetan el contraste alto, con contraste WCAG comprobado; PerMonitorV2 desde M0 | Captura con `--screenshot` | - |
+| UX-08 | Pistas para usuarios noveles | Ayudas contextuales | - | F1-04 | B | UI | **Hecho (#99, ADR-043)**: pista breve en cada pestaña principal, que se puede ocultar (`show_hints`). Falta ayuda contextual por control | - | - |
 | UX-09 | Portable sin instalación | - | Base | MAN | M | Publicación WPF autocontenida (ADR-011) | **Implementado** (M0) | Autodiagnóstico del exe publicado sin .NET instalado: superado 2026-10-17 | Falta empaquetado (zip/firma) y configuración junto al exe |
 | UX-10 | Activación/licencias | - | - | - | - | **No aplica** (no se replica) | - | - | - |
 

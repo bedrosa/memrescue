@@ -9,6 +9,15 @@ using Microsoft.Win32;
 
 namespace MemRescue;
 
+/// <summary>Estado de una fila de la lista de ficheros, para su color.</summary>
+public enum FsRowStatus
+{
+    Normal,
+    Deleted,
+    Partial,
+    Unavailable,
+}
+
 /// <summary>
 /// Fila de la lista de ficheros de un directorio NTFS (textos ya formateados). Con <paramref name="deleted"/>,
 /// un borrado o una entrada residual (#23) con su recuperabilidad.
@@ -21,7 +30,7 @@ public sealed class FsEntryRow(NtfsEntry entry, NtfsDeletedEntry? deleted = null
 
     public string Name => Entry.Name;
 
-    public string SizeText => Entry.IsDirectory ? "<DIR>" : Entry.Size.ToString("N0", CultureInfo.CurrentCulture);
+    public string SizeText => Entry.IsDirectory ? Loc.T("Fs_DirMarker") : Entry.Size.ToString("N0", CultureInfo.CurrentCulture);
 
     private static string Date(DateTime? d) => d?.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) ?? "";
 
@@ -32,10 +41,28 @@ public sealed class FsEntryRow(NtfsEntry entry, NtfsDeletedEntry? deleted = null
     public string RecordText => $"{Entry.Record}-{Entry.Sequence}";
 
     public string StateText => Deleted is { HasRecord: true } d
-        ? $"BORRADO ({d.OriginsText})"
-        : Entry.State.Label() + (Entry.IsSystem ? " · sistema" : "");
+        ? Loc.F("Fs_State_Deleted", d.OriginsText)
+        : Entry.State.Label() + (Entry.IsSystem ? Loc.T("Fs_State_SystemSuffix") : "");
 
     public string RecoverableText => Deleted?.Recoverability.Label() ?? "";
+
+    /// <summary>Clase de estado para colorear la fila con los pinceles de estado del tema.</summary>
+    public FsRowStatus Status => Deleted switch
+    {
+        { HasRecord: true } d => d.Recoverability switch
+        {
+            NtfsRecoverability.Partial => FsRowStatus.Partial,
+            NtfsRecoverability.None => FsRowStatus.Unavailable,
+            _ => FsRowStatus.Deleted,
+        },
+        { } => FsRowStatus.Deleted,
+        null => Entry.State switch
+        {
+            NtfsEntryState.Live => FsRowStatus.Normal,
+            NtfsEntryState.RecordUnusable or NtfsEntryState.InvalidReference => FsRowStatus.Unavailable,
+            _ => FsRowStatus.Deleted,
+        },
+    };
 
     public string AutomationId => Deleted switch
     {
@@ -45,9 +72,9 @@ public sealed class FsEntryRow(NtfsEntry entry, NtfsDeletedEntry? deleted = null
     };
 
     public string AutomationName =>
-        $"{Entry.Name}: {(Entry.IsDirectory ? "directorio" : $"{Entry.Size} bytes")}, registro {Entry.Record} (secuencia {Entry.Sequence}), " +
-        $"modificado {ModifiedText}, {(Deleted is { HasRecord: true } ? "BORRADO" : Entry.State.Label())}" +
-        (Deleted is { } x ? $", recuperable: {x.Recoverability.Label()}" + (x.Summary.Length > 0 ? $" ({x.Summary})" : "") : "");
+        Loc.F("Fs_Row_Name", Entry.Name, Entry.IsDirectory ? Loc.T("Fs_Row_Directory") : Loc.F("Fs_Row_Bytes", Entry.Size),
+            Entry.Record, Entry.Sequence, ModifiedText, Deleted is { HasRecord: true } ? Loc.T("Fs_Row_DeletedUpper") : Entry.State.Label()) +
+        (Deleted is { } x ? Loc.F("Fs_Row_Recoverable", x.Recoverability.Label()) + (x.Summary.Length > 0 ? Loc.F("Fs_Row_Summary", x.Summary) : "") : "");
 }
 
 /// <summary>Elemento del árbol de un directorio borrado (#23).</summary>
@@ -82,7 +109,7 @@ public partial class MainWindow
         {
             try
             {
-                StatusText.Text = "Abriendo el sistema de archivos…";
+                StatusText.Text = Loc.T("Fs_Opening");
                 var v = await Task.Run(s.Source.OpenNtfs);
                 if (!_sources.Contains(s) || s.Ntfs is not null)
                 {
@@ -92,22 +119,22 @@ public partial class MainWindow
                 {
                     s.Ntfs = v;
                     var i = v.Info;
-                    Log($"Sistema de archivos NTFS de {s.FileName}: «{i.Label}», {i.RecordCount:N0} registros MFT, clúster de {i.ClusterSize} B, " +
-                        $"confianza {i.Confidence.Label()}{(i.UpcaseFromVolume ? "" : ", mayúsculas por plegado simple ($UpCase no utilizable)")}.");
+                    Log(Loc.F("Log_FsOpened", s.FileName, i.Label, i.RecordCount, i.ClusterSize, i.Confidence.Label(),
+                        i.UpcaseFromVolume ? "" : Loc.T("Log_FsSimpleUpcase")));
                     foreach (var a in i.Anomalies)
                     {
-                        Log($"  Volumen: {a}");
+                        Log(Loc.F("Log_FsVolumeAnomaly", a));
                     }
                 }
             }
             catch (EngineException ex)
             {
-                ShowError("No se pudo abrir el sistema de archivos", ex);
+                ShowError(Loc.T("Error_OpenFs"), ex);
                 return null;
             }
             finally
             {
-                StatusText.Text = "Listo";
+                StatusText.Text = Loc.T("Main_Status_Ready");
             }
         }
         if (Selected == s)
@@ -155,28 +182,27 @@ public partial class MainWindow
             FsGoButton.IsEnabled = false;
             FsShowDeletedToggle.IsEnabled = false;
             FsVolumeText.Text = s is null
-                ? "Abra una imagen de disco y después su sistema de archivos NTFS."
-                : "El sistema de archivos de este origen no está abierto: Disco → Abrir sistema de archivos NTFS del origen " +
-                  "(o, en la pestaña Particiones, «Abrir sistema de archivos» sobre una partición o un volumen encontrado).";
+                ? Loc.T("Fs_NoSource")
+                : Loc.T("Fs_NotOpen");
             return;
         }
         var i = v.Info;
         FsGoButton.IsEnabled = true;
         FsShowDeletedToggle.IsEnabled = _deletedScanCts is null;
         FsVolumeText.Text =
-            $"NTFS «{i.Label}» · serie {i.Serial:X16}" +
-            (i.Version is { } ver ? $" · versión {ver.Major}.{ver.Minor}" : "") +
-            $" · clúster {i.ClusterSize} B · {i.RecordCount:N0} registros MFT · confianza {i.Confidence.Label()}" +
-            (i.BootFromBackup ? " · ARRANQUE DESDE LA COPIA" : "") +
-            (i.UpcaseFromVolume ? "" : " · mayúsculas: plegado simple") +
-            ". Solo lectura.";
+            Loc.F("Fs_Volume_Label", i.Label, i.Serial) +
+            (i.Version is { } ver ? Loc.F("Fs_Volume_Version", ver.Major, ver.Minor) : "") +
+            Loc.F("Fs_Volume_Geometry", i.ClusterSize, i.RecordCount, i.Confidence.Label()) +
+            (i.BootFromBackup ? Loc.T("Fs_Volume_BootBackup") : "") +
+            (i.UpcaseFromVolume ? "" : Loc.T("Fs_Volume_SimpleUpcase")) +
+            Loc.T("Fs_Volume_ReadOnly");
         var root = DirItem(NtfsVolume.RootRecord, "/");
         FsTree.Items.Add(root);
         if (ShowingDeleted(s) is { } scan && scan.Entries.Any(e => e.ParentState == NtfsParentState.Orphan))
         {
-            var orphans = new TreeViewItem { Header = "<borrados sin ruta>", Tag = new FsDeletedOrphans() };
+            var orphans = new TreeViewItem { Header = Loc.T("Fs_OrphansHeader"), Tag = new FsDeletedOrphans() };
             AutomationProperties.SetAutomationId(orphans, "FsDeletedOrphans");
-            AutomationProperties.SetName(orphans, "Borrados sin ruta (huérfanos)");
+            AutomationProperties.SetName(orphans, Loc.T("Fs_OrphansName"));
             FsTree.Items.Add(orphans);
         }
         root.IsExpanded = true;
@@ -188,9 +214,9 @@ public partial class MainWindow
 
     private TreeViewItem DeletedDirItem(ulong record, string name)
     {
-        var item = new TreeViewItem { Header = name + " (borrado)", Tag = new FsDeletedDir(record) };
+        var item = new TreeViewItem { Header = Loc.F("Fs_DeletedDir", name), Tag = new FsDeletedDir(record) };
         AutomationProperties.SetAutomationId(item, "FsDeletedDir" + record.ToString(CultureInfo.InvariantCulture));
-        AutomationProperties.SetName(item, name + " (borrado)");
+        AutomationProperties.SetName(item, Loc.F("Fs_DeletedDir", name));
         item.Items.Add("…");
         item.Expanded += FsDir_Expanded;
         return item;
@@ -236,25 +262,24 @@ public partial class MainWindow
         try
         {
             using var task = v.StartDeletedScan();
-            var progress = new Progress<TaskProgress>(p => FsStatusText.Text = $"Buscando borrados… {p.Done:N0} de {p.Total:N0}");
+            var progress = new Progress<TaskProgress>(p => FsStatusText.Text = Loc.F("Fs_DeletedScanProgress", p.Done, p.Total));
             if (await task.WaitAsync(progress, _deletedScanCts.Token) != EngineTaskState.Completed)
             {
-                FsStatusText.Text = "Búsqueda de borrados cancelada.";
+                FsStatusText.Text = Loc.T("Fs_DeletedScanCancelled");
                 return false;
             }
             var d = task.GetResult();
             s.FsDeleted = d;
-            Log($"Borrados de {s.FileName}: {d.Entries.Count:N0} entradas ({d.ResidualOnlyCount:N0} solo en índices de directorio); " +
-                $"índices: {d.IndexDirectories:N0} directorios, {d.IndexNodes:N0} nodos ({d.IndexFreeNodes:N0} libres), " +
-                $"{d.ResidualAccepted:N0} entradas residuales aceptadas y {d.ResidualRejected:N0} restos rechazados" +
-                (d.IndexUnreadable ? "; HAY NODOS DE ÍNDICE ILEGIBLES (no se interpretan)" : "") +
-                (d.MftUnreadable ? "; HAY REGISTROS MFT ILEGIBLES" : "") +
-                (d.BitmapUnusable ? "; $Bitmap NO UTILIZABLE: la asignación es desconocida" : "") + ".");
+            Log(Loc.F("Log_DeletedScan", s.FileName, d.Entries.Count, d.ResidualOnlyCount, d.IndexDirectories, d.IndexNodes,
+                    d.IndexFreeNodes, d.ResidualAccepted, d.ResidualRejected) +
+                (d.IndexUnreadable ? Loc.T("Log_DeletedScan_IndexUnreadable") : "") +
+                (d.MftUnreadable ? Loc.T("Log_DeletedScan_MftUnreadable") : "") +
+                (d.BitmapUnusable ? Loc.T("Log_DeletedScan_BitmapUnusable") : "") + ".");
             return true;
         }
         catch (EngineException ex)
         {
-            ShowError("No se pudieron buscar los borrados", ex);
+            ShowError(Loc.T("Error_DeletedScan"), ex);
             return false;
         }
         finally
@@ -292,14 +317,14 @@ public partial class MainWindow
             s.FsListings[record] = l;
             foreach (var a in l.Anomalies)
             {
-                Log($"Directorio {record} de {s.FileName}: {a}");
+                Log(Loc.F("Log_DirAnomaly", record, s.FileName, a));
             }
             return l;
         }
         catch (EngineException ex)
         {
-            Log($"No se pudo listar el directorio {record} de {s.FileName}: [{ex.Status}] {ex.Message}");
-            FsStatusText.Text = $"No se pudo listar el directorio (registro {record}): {ex.Message}";
+            Log(Loc.F("Log_ListFailed", record, s.FileName, ex.Status, ex.Message));
+            FsStatusText.Text = Loc.F("Fs_ListFailed", record, ex.Message);
             return null;
         }
     }
@@ -387,19 +412,19 @@ public partial class MainWindow
             .Select(e => new FsEntryRow(e.Entry, e)).ToList();
         FsFileList.ItemsSource = rows;
         var path = record is { } rec
-            ? scan.Entries.FirstOrDefault(e => e.Entry.Record == rec && e.HasRecord)?.Path ?? $"(registro {rec})"
-            : "<borrados sin ruta>";
+            ? scan.Entries.FirstOrDefault(e => e.Entry.Record == rec && e.HasRecord)?.Path ?? Loc.F("Fs_RecordPath", rec)
+            : Loc.T("Fs_OrphansHeader");
         FsPathBox.Text = path;
         FsStatusText.Text = record is null
-            ? $"{rows.Count} borrados cuyo directorio no se puede mostrar (huérfanos: la ruta es <huérfano N>/nombre)."
-            : $"{path} (DIRECTORIO BORRADO): {rows.Count} borrados.";
+            ? Loc.F("Fs_OrphansStatus", rows.Count)
+            : Loc.F("Fs_DeletedDirStatus", path, rows.Count);
     }
 
     /// <summary>Muestra las entradas del directorio en la lista (vivas y residuales, con su estado).</summary>
     internal async Task<NtfsDirectoryListing?> ShowDirectoryAsync(SourceEntry s, ulong record)
     {
         var request = Interlocked.Increment(ref _fsRequest);
-        FsStatusText.Text = "Leyendo el directorio…";
+        FsStatusText.Text = Loc.T("Fs_ReadingDir");
         var l = await ListAsync(s, record);
         if (request != _fsRequest || FsSource != s || l is null)
         {
@@ -412,7 +437,7 @@ public partial class MainWindow
         }
         catch (EngineException)
         {
-            path = $"(registro {record})";
+            path = Loc.F("Fs_RecordPath", record);
         }
         if (request != _fsRequest)
         {
@@ -432,11 +457,11 @@ public partial class MainWindow
         FsFileList.ItemsSource = rows;
         FsPathBox.Text = path;
         var notLive = l.Entries.Count(x => !x.IsLive);
-        FsStatusText.Text = $"{path}: {l.Entries.Count} entradas, {l.Entries.Count - notLive} vivas" +
-            (notLive > 0 ? $", {notLive} NO vivas (residuales o con el registro dañado: no son ficheros vivos)" : "") +
-            (ShowingDeleted(s) is not null ? $" · {deleted.Count} borrados mostrados" : "") +
-            (l.Anomalies.Count > 0 ? $" · {l.Anomalies.Count} anomalías del índice (ver el registro de actividad)" : "") +
-            (l.Unreadable ? " · HAY NODOS O REGISTROS ILEGIBLES" : "");
+        FsStatusText.Text = Loc.F("Fs_DirStatus", path, l.Entries.Count, l.Entries.Count - notLive) +
+            (notLive > 0 ? Loc.F("Fs_DirStatus_NotLive", notLive) : "") +
+            (ShowingDeleted(s) is not null ? Loc.F("Fs_DirStatus_Deleted", deleted.Count) : "") +
+            (l.Anomalies.Count > 0 ? Loc.F("Fs_DirStatus_Anomalies", l.Anomalies.Count) : "") +
+            (l.Unreadable ? Loc.T("Fs_DirStatus_Unreadable") : "");
         return l;
     }
 
@@ -517,7 +542,7 @@ public partial class MainWindow
         }
         catch (EngineException ex)
         {
-            FsStatusText.Text = ex.Status == EngineStatus.NotFound ? $"No existe: {ex.Message}" : $"Ruta no válida: {ex.Message}";
+            FsStatusText.Text = ex.Status == EngineStatus.NotFound ? Loc.F("Fs_PathNotFound", ex.Message) : Loc.F("Fs_PathInvalid", ex.Message);
             System.Media.SystemSounds.Beep.Play();
             return null;
         }
@@ -531,7 +556,7 @@ public partial class MainWindow
             item.IsExpanded = true;
             if (item.Items.OfType<TreeViewItem>().FirstOrDefault(i => i.Tag is ulong && (string)i.Header == name) is not { } next)
             {
-                FsStatusText.Text = $"No se encuentra «{name}» en el árbol.";
+                FsStatusText.Text = Loc.F("Fs_NotInTree", name);
                 return null;
             }
             item = next;
@@ -562,14 +587,14 @@ public partial class MainWindow
         try
         {
             var src = await Task.Run(() => s.Ntfs!.OpenStream(entry.Record));
-            var e = new SourceEntry(src, ImageFormat.Raw, false, $"{entry.Name} [registro {entry.Record} de {s.FileName}]", s.Tolerant);
+            var e = new SourceEntry(src, ImageFormat.Raw, false, Loc.F("Source_FileLabel", entry.Name, entry.Record, s.FileName), s.Tolerant);
             AddSource(e);
-            Log($"Fichero abierto en el visor: {src.Description}.");
+            Log(Loc.F("Log_FileOpened", src.Description));
             return e;
         }
         catch (EngineException ex)
         {
-            ShowError("No se pudo abrir el fichero", ex);
+            ShowError(Loc.T("Error_OpenFile"), ex);
             return null;
         }
     }
@@ -585,9 +610,9 @@ public partial class MainWindow
         {
             var dlg = new SaveFileDialog
             {
-                Title = "Guardar fichero como",
+                Title = Loc.T("Fs_SaveAsTitle"),
                 FileName = entry.Name,
-                Filter = "Todos los ficheros (*.*)|*.*",
+                Filter = Loc.T("Common_AllFilesFilter"),
                 OverwritePrompt = true,
                 AddExtension = false,
             };
@@ -616,32 +641,30 @@ public partial class MainWindow
         {
             using var task = s.Ntfs!.StartCopy(entry.Record, path, overwrite: overwrite);
             var progress = new Progress<TaskProgress>(p =>
-                FsStatusText.Text = $"Guardando «{entry.Name}»… {p.Done:N0} de {p.Total:N0} bytes");
+                FsStatusText.Text = Loc.F("Fs_SaveProgress", entry.Name, p.Done, p.Total));
             var state = await task.WaitAsync(progress, _copyCts.Token);
             if (state == EngineTaskState.Cancelled)
             {
-                FsStatusText.Text = "Copia cancelada: no se escribió ningún fichero.";
+                FsStatusText.Text = Loc.T("Fs_SaveCancelled");
                 return null;
             }
             var r = task.GetReport();
             FsStatusText.Text = r.AllTrustworthy
-                ? $"Guardado «{entry.Name}» en {path} ({r.Bytes:N0} bytes)."
-                : $"Guardado en {path} con {r.UntrustedBytes:N0} de {r.Bytes:N0} bytes NO FIABLES (patrón de relleno o posiblemente sobrescritos: no son datos fiables).";
-            Log($"Fichero {entry.Name} (registro {entry.Record}) guardado en {path}: {r.Bytes:N0} bytes, {r.UntrustedBytes:N0} no fiables.");
+                ? Loc.F("Fs_Saved", entry.Name, path, r.Bytes)
+                : Loc.F("Fs_SavedUntrusted", path, r.UntrustedBytes, r.Bytes);
+            Log(Loc.F("Log_FileSaved", entry.Name, entry.Record, path, r.Bytes, r.UntrustedBytes));
             if (!r.AllTrustworthy)
             {
                 MessageBox.Show(this,
-                    $"{r.UntrustedBytes:N0} de {r.Bytes:N0} bytes no son datos fiables del fichero: " +
-                    $"{r.UntrustedBytes - r.PossiblyOverwrittenBytes:N0} se escribieron con el patrón de relleno (ilegibles o sin mapa) y " +
-                    $"{r.PossiblyOverwrittenBytes:N0} se leyeron de clústeres que pueden haberse reutilizado.",
-                    "Copia con tramos no fiables", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    Loc.F("Fs_SaveUntrustedDetail", r.UntrustedBytes, r.Bytes, r.UntrustedBytes - r.PossiblyOverwrittenBytes, r.PossiblyOverwrittenBytes),
+                    Loc.T("Fs_SaveUntrustedTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             return r;
         }
         catch (EngineException ex)
         {
-            FsStatusText.Text = $"No se pudo guardar: {ex.Message}";
-            ShowError("No se pudo guardar el fichero", ex);
+            FsStatusText.Text = Loc.F("Fs_SaveFailed", ex.Message);
+            ShowError(Loc.T("Error_SaveFile"), ex);
             return null;
         }
         finally
@@ -663,9 +686,9 @@ public partial class MainWindow
         {
             var dlg = new SaveFileDialog
             {
-                Title = "Recuperar fichero borrado como",
+                Title = Loc.T("Fs_RecoverAsTitle"),
                 FileName = deleted.Entry.Name,
-                Filter = "Todos los ficheros (*.*)|*.*",
+                Filter = Loc.T("Common_AllFilesFilter"),
                 OverwritePrompt = true,
                 AddExtension = false,
             };
@@ -696,41 +719,38 @@ public partial class MainWindow
         try
         {
             using var task = s.Ntfs!.StartRecover(deleted.Entry.Record, deleted.Entry.Sequence, path, overwrite: overwrite);
-            var progress = new Progress<TaskProgress>(p => FsStatusText.Text = $"Recuperando «{name}»… {p.Done:N0} de {p.Total:N0}");
+            var progress = new Progress<TaskProgress>(p => FsStatusText.Text = Loc.F("Fs_RecoverProgress", name, p.Done, p.Total));
             var state = await task.WaitAsync(progress, _copyCts.Token);
             if (state == EngineTaskState.Cancelled)
             {
-                FsStatusText.Text = "Recuperación cancelada: no se escribió ningún fichero.";
+                FsStatusText.Text = Loc.T("Fs_RecoverCancelled");
                 return null;
             }
             var r = task.GetReport();
-            Log($"Borrado {name} (registro {deleted.Entry.Record}, secuencia {deleted.Entry.Sequence}) recuperado en {path}: " +
-                $"{r.Bytes:N0} bytes, {r.UntrustedBytes:N0} no fiables ({r.PossiblyOverwrittenBytes:N0} posiblemente sobrescritos); " +
-                $"recuperabilidad {r.Recoverability.Label()}{(r.Summary.Length > 0 ? ": " + r.Summary : "")}.");
+            Log(Loc.F("Log_DeletedRecovered", name, deleted.Entry.Record, deleted.Entry.Sequence, path, r.Bytes, r.UntrustedBytes,
+                r.PossiblyOverwrittenBytes, r.Recoverability.Label(), r.Summary.Length > 0 ? ": " + r.Summary : ""));
             foreach (var x in r.Suspect)
             {
-                Log($"  Posiblemente sobrescritos: bytes {x.Offset:N0}..{x.Offset + x.Length:N0} (LCN {x.Lcn:N0}, {x.Clusters:N0} clústeres): {x.Description}.");
+                Log(Loc.F("Log_SuspectRange", x.Offset, x.Offset + x.Length, x.Lcn, x.Clusters, x.Description));
             }
             FsStatusText.Text = r.AllTrustworthy
-                ? $"Recuperado «{name}» en {path} ({r.Bytes:N0} bytes)."
-                : $"Recuperado en {path} con {r.UntrustedBytes:N0} de {r.Bytes:N0} bytes NO FIABLES ({r.PossiblyOverwrittenBytes:N0} posiblemente sobrescritos).";
+                ? Loc.F("Fs_Recovered", name, path, r.Bytes)
+                : Loc.F("Fs_RecoveredUntrusted", path, r.UntrustedBytes, r.Bytes, r.PossiblyOverwrittenBytes);
             if (!r.AllTrustworthy)
             {
                 var ranges = string.Join("\n", r.Suspect.Take(10).Select(x =>
-                    $"· bytes {x.Offset:N0}..{x.Offset + x.Length:N0}: {x.Description}"));
+                    Loc.F("Fs_SuspectRangeItem", x.Offset, x.Offset + x.Length, x.Description)));
                 MessageBox.Show(this,
-                    $"{r.UntrustedBytes:N0} de {r.Bytes:N0} bytes no son datos fiables del fichero: " +
-                    $"{r.PossiblyOverwrittenBytes:N0} se leyeron de clústeres que pueden haberse reutilizado (se copian tal como están) y " +
-                    $"{r.FilledBytes:N0} se escribieron con el patrón de relleno (ilegibles o sin mapa)." +
-                    (ranges.Length > 0 ? "\n\nTramos posiblemente sobrescritos:\n" + ranges + (r.Suspect.Count > 10 ? "\n· … (ver el registro de actividad)" : "") : ""),
-                    "Recuperación con tramos no fiables", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    Loc.F("Fs_RecoverUntrustedDetail", r.UntrustedBytes, r.Bytes, r.PossiblyOverwrittenBytes, r.FilledBytes) +
+                    (ranges.Length > 0 ? Loc.T("Fs_SuspectRangesHeader") + ranges + (r.Suspect.Count > 10 ? Loc.T("Fs_SuspectRangesMore") : "") : ""),
+                    Loc.T("Fs_RecoverUntrustedTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             return r;
         }
         catch (EngineException ex)
         {
-            FsStatusText.Text = $"No se pudo recuperar: {ex.Message}";
-            ShowError("No se pudo recuperar el fichero", ex);
+            FsStatusText.Text = Loc.F("Fs_RecoverFailed", ex.Message);
+            ShowError(Loc.T("Error_RecoverFile"), ex);
             return null;
         }
         finally

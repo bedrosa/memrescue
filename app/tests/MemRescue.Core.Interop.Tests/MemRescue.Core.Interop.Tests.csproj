@@ -3,6 +3,8 @@
   <PropertyGroup>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <!-- Las pruebas de idiomas y temas cargan las ventanas reales de la aplicación. -->
+    <UseWPF>true</UseWPF>
   </PropertyGroup>
 
   <ItemGroup>
@@ -13,6 +15,12 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\MemRescue.Core.Interop\MemRescue.Core.Interop.csproj" />
+    <ProjectReference Include="..\..\src\MemRescue\MemRescue.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Con UseWPF el SDK deja fuera System.IO de los using implícitos; el resto de pruebas lo usa. -->
+    <Using Include="System.IO" />
   </ItemGroup>
 
 </Project>
