@@ -180,6 +180,9 @@ pub struct DeletedInfo {
     pub node: u32,
     pub offset: u16,
     pub parent: ParentState,
+    /// El hilo vivo del CNID confirma el registro (mismo padre y nombre) y el registro vivo no se
+    /// puede leer: es una entrada **viva** rescatada de una hoja dañada; sus bloques son suyos.
+    pub live_thread: bool,
 }
 
 /// Carpeta o fichero del catálogo.
@@ -221,6 +224,12 @@ impl CatalogEntry {
 
     pub fn is_deleted(&self) -> bool {
         self.deleted.is_some()
+    }
+
+    /// `true` si la entrada es viva: se listó como tal o se rescató de una hoja dañada y su hilo la
+    /// confirma ([`DeletedInfo::live_thread`]).
+    pub fn is_allocated(&self) -> bool {
+        self.deleted.is_none_or(|d| d.live_thread)
     }
 
     pub fn is_symlink(&self) -> bool {

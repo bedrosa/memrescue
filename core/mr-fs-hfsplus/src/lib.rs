@@ -80,6 +80,9 @@ pub enum HfsError {
     InvalidPath { path: String, reason: String },
     #[error("{path}: un componente intermedio no es un directorio")]
     NotADirectory { path: String },
+    /// Enlace duro cuyo nodo indirecto no se encuentra: no tiene contenido conocido.
+    #[error("no se encuentra el nodo indirecto {inode} del enlace duro")]
+    HardLinkUnresolved { inode: u32 },
     #[error("lectura de {len} bytes (máximo {max} por petición)")]
     ReadTooLarge { len: usize, max: usize },
     /// Incoherencia interna (nunca debería ocurrir con datos del origen).
@@ -97,6 +100,7 @@ impl HfsError {
             HfsError::NotFound { .. } => "not_found",
             HfsError::InvalidPath { .. } => "invalid_path",
             HfsError::NotADirectory { .. } => "not_a_directory",
+            HfsError::HardLinkUnresolved { .. } => "hard_link_unresolved",
             HfsError::ReadTooLarge { .. } => "read_too_large",
             HfsError::Internal(_) => "internal",
         }

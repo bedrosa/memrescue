@@ -482,6 +482,248 @@ fn loops_in_the_tree_are_detected() {
         .any(|i| matches!(i.code(), "tree_descent_loop" | "tree_descent_failed")));
 }
 
+fn codes(v: &HfsVolume, path: &str) -> Vec<&'static str> {
+    v.content(&get(v, path), ForkKind::Data)
+        .unwrap()
+        .issue_codes()
+}
+
+#[test]
+fn unreadable_attribute_is_not_an_absent_attribute() {
+    let mut b = Builder::new(Geometry::standard());
+    let r = b.root();
+    b.compressed(r, "z.txt", &b"zz".repeat(40_000), 4);
+    let img = b.finish();
+    // Hoja de los atributos con un sector ilegible.
+    let lba = img.attributes_node(img.attributes_leaves[0]).start as u64 / 512;
+    let dev = FaultyDevice::new(MemDevice::new(img.bytes.clone(), 512).unwrap()).with_bad([lba]);
+    let v = open_dev(Arc::new(dev), OpenOptions::default()).unwrap();
+    assert_eq!(codes(&v, "/z.txt"), ["decmpfs_attribute_unreadable"]);
+    // Cabecera del árbol dañada: el árbol entero no se puede usar.
+    let mut bytes = img.bytes.clone();
+    bytes[img.attributes_node(0).start + 8] = 7;
+    let v = open(bytes);
+    assert_eq!(codes(&v, "/z.txt"), ["decmpfs_attribute_unreadable"]);
+    // Árbol sano sin el atributo: ausente de verdad.
+    let mut bytes = img.bytes.clone();
+    let leaf = img.attributes_node(img.attributes_leaves[0]);
+    bytes[leaf.start + 14 + 7] ^= 0x40;
+    let v = open(bytes);
+    assert_eq!(codes(&v, "/z.txt"), ["decmpfs_attribute_missing"]);
+}
+
+#[test]
+fn unresolved_hard_links_have_no_content() {
+    let mut b = Builder::new(Geometry::standard());
+    let r = b.root();
+    let t = b.file(r, "original.bin", &content(3, 9000));
+    b.hard_link(r, "enlace.bin", t);
+    let mut img = b.finish();
+    img.rename_everywhere("iNode", "jNode");
+    let v = open(img.bytes);
+    let l = v.list_dir(ROOT_ID, false).unwrap();
+    assert!(l.issues.iter().any(|i| i.code() == "hard_link_unresolved"));
+    for kind in [ForkKind::Data, ForkKind::Resource] {
+        let e = v.content(&get(&v, "/enlace.bin"), kind).unwrap_err();
+        assert_eq!(e.code(), "hard_link_unresolved");
+    }
+}
+
+#[test]
+fn records_of_a_damaged_leaf_in_use_are_recovered() {
+    let (img, _) = sample();
+    let docs = get(&open(img.bytes.clone()), "/Documentos").cnid;
+    let (leaf, _) = img.catalog_record(docs, "f20.txt");
+    let mut bytes = img.bytes.clone();
+    let end = img.catalog_node(leaf).end;
+    bytes[end - 2..end].copy_from_slice(&16u16.to_be_bytes());
+    let v = open(bytes);
+    assert!(v.resolve("/Documentos/f20.txt").is_err());
+    let scan = v.deleted(&crate::NoObserver).unwrap().unwrap();
+    let e = scan
+        .entries
+        .iter()
+        .find(|e| e.name == "f20.txt")
+        .expect("registro del nodo dañado");
+    assert_eq!(e.deleted.unwrap().origin, RecordOrigin::DamagedNode);
+    assert_eq!(e.deleted.unwrap().parent, ParentState::Live);
+    // Sus bloques están asignados a él mismo: no son «posiblemente sobrescritos».
+    assert_eq!(read_all(&v, e, ForkKind::Data).0, content(120, 300));
+    let mut paths = Vec::new();
+    v.walk(ROOT_ID, "", true, &mut |it| {
+        paths.push(it.path.clone());
+        true
+    })
+    .unwrap()
+    .unwrap();
+    for i in 0..30 {
+        let p = format!("/Documentos/f{i:02}.txt");
+        assert_eq!(paths.iter().filter(|x| **x == p).count(), 1, "{p}");
+    }
+}
+
+#[test]
+fn children_of_a_folder_lost_in_a_damaged_leaf_are_reached() {
+    let (img, files) = sample();
+    let mut bytes = img.bytes.clone();
+    let docs = get(&open(img.bytes.clone()), "/Documentos").cnid;
+    let (leaf, _) = img.catalog_record(docs, "Sub");
+    let end = img.catalog_node(leaf).end;
+    bytes[end - 2..end].copy_from_slice(&16u16.to_be_bytes());
+    let v = open(bytes);
+    let mut found = None;
+    v.walk(ROOT_ID, "", true, &mut |it| {
+        // La hoja también tenía el registro y el hilo de «Documentos»: cuelga de los huérfanos.
+        if it.path.ends_with("/Documentos/Sub/hondo.dat") {
+            found = Some(it.entry.clone());
+        }
+        true
+    })
+    .unwrap()
+    .unwrap();
+    let e = found.expect("hijo de la carpeta del nodo dañado");
+    assert_eq!(read_all(&v, &e, ForkKind::Data).0, files[3].1);
+}
+
+#[test]
+fn damaged_index_or_chain_does_not_make_the_walk_quadratic() {
+    let mut b = Builder::new(Geometry::standard());
+    let r = b.root();
+    for i in 0..200 {
+        let d = b.mkdir(r, &format!("d{i:03}"));
+        b.file(d, "f", b"x");
+    }
+    let img = b.finish();
+    let mid = img.catalog_leaves[img.catalog_leaves.len() / 2];
+    for (bad, complete) in [(img.catalog_root, true), (mid, false)] {
+        let lba = img.catalog_node(bad).start as u64 / 512;
+        let dev = Arc::new(
+            FaultyDevice::new(MemDevice::new(img.bytes.clone(), 512).unwrap()).with_bad([lba]),
+        );
+        let v = open_dev(dev.clone(), OpenOptions::default()).unwrap();
+        let before = dev.read_calls();
+        let s = v.walk(ROOT_ID, "", true, &mut |_| true).unwrap().unwrap();
+        let reads = dev.read_calls() - before;
+        if complete {
+            assert_eq!((s.files, s.directories), (200, 200));
+            // El nodo ilegible se recuerda: no se relee en cada búsqueda.
+            assert!(dev.reads_of(lba) < 20, "{}", dev.reads_of(lba));
+        }
+        assert!(!s.problems.is_empty());
+        let limit = 10 * 200 + 4 * u64::from(img.catalog_nodes);
+        assert!(reads < limit, "{reads} lecturas (límite {limit})");
+    }
+}
+
+#[test]
+fn cancellation_reaches_the_tree_scans() {
+    /// Se cancela a partir de la consulta `limit`.
+    struct After {
+        calls: std::sync::atomic::AtomicU32,
+        limit: u32,
+    }
+    impl crate::ScanObserver for After {
+        fn cancelled(&self) -> bool {
+            self.calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                >= self.limit
+        }
+    }
+    let (img, _) = sample();
+    let lba = img.catalog_node(img.catalog_root).start as u64 / 512;
+    let mut complete = 0;
+    for n in 1..200 {
+        let dev = FaultyDevice::new(MemDevice::new(img.bytes.clone(), 512).unwrap());
+        let v = open_dev(Arc::new(dev.with_bad([lba])), OpenOptions::default()).unwrap();
+        let obs = After {
+            calls: 0.into(),
+            limit: n,
+        };
+        let r = v
+            .walk_observed(ROOT_ID, "", false, &obs, &mut |_| true)
+            .unwrap();
+        // O se cancela o el resultado está completo: nunca un recorrido a medias.
+        if let Some(s) = r {
+            assert_eq!((s.files, s.directories), (34, 2));
+            complete += 1;
+        }
+        // Lo cancelado no queda en las cachés.
+        let l = v.list_dir(ROOT_ID, false).unwrap();
+        assert_eq!(l.entries.len(), 3);
+        assert!(l.issues.iter().all(|i| i.code() != "cancelled"));
+    }
+    assert!(complete > 0 && complete < 199, "{complete}");
+}
+
+/// Imagen cuyo catálogo declara `nodes` nodos (y un fork de ese tamaño) sin tramos que los cubran.
+fn inflated_catalog(nodes: u32) -> Image {
+    let (mut img, _) = sample();
+    let size = u64::from(nodes) * u64::from(img.node_size);
+    let blocks = (size / u64::from(img.block_size)) as u32;
+    let alt = img.bytes.len() - 1024;
+    for h in [1024, alt] {
+        img.bytes[h + 272..h + 280].copy_from_slice(&size.to_be_bytes());
+        img.bytes[h + 284..h + 288].copy_from_slice(&blocks.to_be_bytes());
+    }
+    let n0 = img.catalog_node(0).start;
+    img.bytes[n0 + 14 + 22..n0 + 14 + 26].copy_from_slice(&nodes.to_be_bytes());
+    img
+}
+
+#[test]
+fn declared_node_count_is_bounded_by_the_mapped_blocks() {
+    let img = inflated_catalog(200_000);
+    let real = u64::from(img.catalog_nodes);
+    let tolerant = OpenOptions {
+        mode: Mode::Tolerant,
+        ..OpenOptions::default()
+    };
+    let dev = || Arc::new(MemDevice::new(img.bytes.clone(), 512).unwrap());
+    let v = open_dev(dev(), tolerant).unwrap();
+    assert_eq!(v.list_dir(ROOT_ID, false).unwrap().entries.len(), 3);
+    let scan = v.deleted(&crate::NoObserver).unwrap().unwrap();
+    assert!(scan.nodes_scanned < real, "{}", scan.nodes_scanned);
+    assert!(scan.unreadable_nodes.is_empty());
+    // En estricto, un fork especial con más bloques que el volumen se rechaza.
+    let e = open_dev(dev(), OpenOptions::default()).unwrap_err();
+    assert!(e.to_string().contains("más bloques que el volumen"), "{e}");
+}
+
+#[test]
+fn a_size_above_the_volume_is_cut_and_reported() {
+    let (mut img, files) = sample();
+    let docs = get(&open(img.bytes.clone()), "/Documentos").cnid;
+    let (_, at) = img.catalog_record(docs, "informe.pdf");
+    for size in [1u64 << 56, u64::MAX] {
+        img.bytes[at + 88..at + 96].copy_from_slice(&size.to_be_bytes());
+        let v = open(img.bytes.clone());
+        let c = v
+            .content(&get(&v, "/Documentos/informe.pdf"), ForkKind::Data)
+            .unwrap();
+        assert_eq!(c.size(), 4096 * 4);
+        assert_eq!(c.issue_codes(), ["size_above_volume"]);
+        let mut out = Vec::new();
+        v.copy(&c, CopyPolicy::default(), &mut out).unwrap();
+        assert_eq!(&out[..files[2].1.len()], &files[2].1[..]);
+    }
+    // Lo mismo en un comprimido cuyo método no se admite.
+    let mut b = Builder::new(Geometry::standard());
+    let r = b.root();
+    b.compressed(r, "lzvn.bin", b"xxxx", 8);
+    let mut img = b.finish();
+    let leaf = img.attributes_node(img.attributes_leaves[0]);
+    let magic = img.bytes[leaf.clone()]
+        .windows(4)
+        .position(|w| w == b"fpmc")
+        .unwrap();
+    let p = leaf.start + magic + 8;
+    img.bytes[p..p + 8].copy_from_slice(&(1u64 << 56).to_le_bytes());
+    let v = open(img.bytes);
+    let e = v.content(&get(&v, "/lzvn.bin"), ForkKind::Data).unwrap();
+    assert_eq!(e.size(), 0);
+    assert!(e.issue_codes().contains(&"decmpfs_size_implausible"));
+}
+
 /// Generador pseudoaleatorio determinista.
 struct Rng(u64);
 impl Rng {

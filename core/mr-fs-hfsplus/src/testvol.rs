@@ -132,6 +132,10 @@ pub struct Image {
     /// Nodos hoja del catálogo en uso.
     pub catalog_leaves: Vec<u32>,
     pub catalog_root: u32,
+    /// Byte del nodo 0 del árbol de atributos (0 si no hay árbol).
+    pub attributes_offset: u64,
+    /// Nodos hoja del árbol de atributos en uso.
+    pub attributes_leaves: Vec<u32>,
 }
 
 impl Image {
@@ -139,6 +143,45 @@ impl Image {
     pub fn catalog_node(&self, n: u32) -> std::ops::Range<usize> {
         let a = self.catalog_offset as usize + n as usize * self.node_size as usize;
         a..a + self.node_size as usize
+    }
+
+    /// Rango de bytes del nodo `n` del árbol de atributos.
+    pub fn attributes_node(&self, n: u32) -> std::ops::Range<usize> {
+        let a = self.attributes_offset as usize + n as usize * self.node_size as usize;
+        a..a + self.node_size as usize
+    }
+
+    /// Primera hoja del catálogo con el registro (no el hilo) de `name` en la carpeta `parent` y
+    /// byte de la imagen donde empieza su valor.
+    pub fn catalog_record(&self, parent: u32, name: &str) -> (u32, usize) {
+        let k = key(parent, &u16s(name));
+        self.catalog_leaves
+            .iter()
+            .find_map(|&n| {
+                let r = self.catalog_node(n);
+                self.bytes[r.clone()]
+                    .windows(k.len())
+                    .position(|w| w == k)
+                    .map(|p| (n, r.start + p + k.len()))
+            })
+            .expect("registro del catálogo")
+    }
+
+    /// Cambia todas las apariciones del nombre `from` por `to` (misma longitud) en el catálogo.
+    pub fn rename_everywhere(&mut self, from: &str, to: &str) {
+        let units = |s: &str| -> Vec<u8> { u16s(s).iter().flat_map(|u| u.to_be_bytes()).collect() };
+        let (a, b) = (units(from), units(to));
+        assert_eq!(a.len(), b.len());
+        for n in self.catalog_leaves.clone() {
+            let r = self.catalog_node(n);
+            let mut at = r.start;
+            while at + a.len() <= r.end {
+                if self.bytes[at..at + a.len()] == a[..] {
+                    self.bytes[at..at + a.len()].copy_from_slice(&b);
+                }
+                at += 2;
+            }
+        }
     }
 
     /// La misma imagen dentro de un envoltorio HFS (bloque maestro «BD» con el volumen
@@ -807,6 +850,8 @@ impl Builder {
             catalog_nodes: cat_nodes as u32,
             catalog_leaves: cat.leaves,
             catalog_root: cat.root,
+            attributes_offset: u64::from(attr_start) * bs,
+            attributes_leaves: attr.map(|a| a.leaves).unwrap_or_default(),
         }
     }
 }

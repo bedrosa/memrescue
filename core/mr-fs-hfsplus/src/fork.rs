@@ -181,6 +181,9 @@ pub enum ForkIssue {
     Allocated { blocks: u64 },
     /// Borrado: bloques cuyo bit de asignación no se pudo leer.
     AllocationUnknown { blocks: u64 },
+    /// El tamaño lógico supera el del volumen (un fork de HFS+ no puede ser disperso): se usa solo
+    /// lo que cubren los tramos y el tamaño real no se conoce.
+    SizeAboveVolume { size: u64 },
 }
 
 impl ForkIssue {
@@ -194,6 +197,7 @@ impl ForkIssue {
             ForkIssue::DeletedOverflowLost { .. } => "deleted_overflow_lost",
             ForkIssue::Allocated { .. } => "blocks_allocated",
             ForkIssue::AllocationUnknown { .. } => "allocation_unknown",
+            ForkIssue::SizeAboveVolume { .. } => "size_above_volume",
         }
     }
 }
@@ -228,6 +232,10 @@ impl fmt::Display for ForkIssue {
             ForkIssue::AllocationUnknown { blocks } => write!(
                 f,
                 "{blocks} bloques con el bit de asignación ilegible (asignación desconocida)"
+            ),
+            ForkIssue::SizeAboveVolume { size } => write!(
+                f,
+                "tamaño de {size} B, mayor que el volumen: solo se da lo que cubren los tramos"
             ),
         }
     }
@@ -312,6 +320,18 @@ impl Acc {
     }
 }
 
+/// Recorta un tamaño lógico mayor que el volumen y lo informa. Devuelve si lo hizo: entonces el
+/// tamaño final es el que cubren los tramos, sin añadir un hueco hasta el límite.
+fn cut_size(l: &mut ForkLayout, total_blocks: u32) -> bool {
+    let max = u64::from(total_blocks) * u64::from(l.block_size);
+    if l.size <= max {
+        return false;
+    }
+    l.issues.push(ForkIssue::SizeAboveVolume { size: l.size });
+    l.size = max;
+    true
+}
+
 /// Disposición de un fork **vivo**: los 8 tramos del registro y, si no bastan, los registros de
 /// desbordamiento (`overflow`: clave `startBlock` y sus 8 tramos, en orden; `None` si el árbol no
 /// se pudo consultar). Solo se usan los bloques que pide el tamaño.
@@ -330,6 +350,7 @@ pub(crate) fn layout_live(
         issues: Vec::new(),
         recoverability: None,
     };
+    let above = cut_size(&mut l, total_blocks);
     let needed = l.needed_blocks();
     let mut acc = Acc {
         v: Vec::new(),
@@ -399,6 +420,10 @@ pub(crate) fn layout_live(
             }
         }
     }
+    if above {
+        l.size = acc.blocks * u64::from(block_size);
+    }
+    let needed = l.needed_blocks();
     if acc.blocks < needed && !l.issues.contains(&ForkIssue::TooManyExtents) {
         l.issues.push(ForkIssue::ExtentsShort {
             blocks: acc.blocks,
@@ -443,6 +468,7 @@ pub(crate) fn layout_deleted(
         issues: Vec::new(),
         recoverability: None,
     };
+    let above = cut_size(&mut l, total_blocks);
     let needed = l.needed_blocks();
     let mut acc = Acc {
         v: Vec::new(),
@@ -488,7 +514,9 @@ pub(crate) fn layout_deleted(
             b += n;
         }
     }
-    if acc.blocks < needed {
+    if above {
+        l.size = acc.blocks * u64::from(block_size);
+    } else if acc.blocks < needed {
         let gap = needed - acc.blocks;
         if fork.total_blocks > 8 && u64::from(fork.total_blocks) > fork.record_blocks() {
             l.issues
@@ -510,7 +538,7 @@ pub(crate) fn layout_deleted(
     }
     l.recoverability = Some(if needed == 0 {
         Recoverability::Full
-    } else if free == needed {
+    } else if free == needed && !above {
         Recoverability::Likely
     } else if free > 0 {
         Recoverability::Partial
@@ -655,8 +683,8 @@ pub(crate) fn read_layout(
     let bs = u64::from(layout.block_size);
     let mut pos = 0u64;
     for e in &layout.extents {
-        let ext_len = e.blocks() * bs;
-        let (from_f, to_f) = (pos, pos + ext_len);
+        let ext_len = e.blocks().saturating_mul(bs);
+        let (from_f, to_f) = (pos, pos.saturating_add(ext_len));
         pos = to_f;
         if to_f <= offset {
             continue;

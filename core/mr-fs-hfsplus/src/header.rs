@@ -247,6 +247,8 @@ pub enum HeaderNote {
     SpecialExtentOutside(SpecialFile),
     /// El tamaño lógico de un fichero especial supera sus bloques.
     SpecialSizeAboveBlocks(SpecialFile),
+    /// Un fichero especial declara más bloques que el volumen.
+    SpecialBlocksAboveVolume(SpecialFile),
     /// El fichero de asignación no tiene un bit por bloque.
     AllocationTooSmall { bytes: u64, needed: u64 },
 }
@@ -259,6 +261,7 @@ impl HeaderNote {
             HeaderNote::FreeBlocks { .. } => "header_free_blocks",
             HeaderNote::SpecialExtentOutside(_) => "header_special_extent_outside",
             HeaderNote::SpecialSizeAboveBlocks(_) => "header_special_size",
+            HeaderNote::SpecialBlocksAboveVolume(_) => "header_special_blocks",
             HeaderNote::AllocationTooSmall { .. } => "header_allocation_small",
         }
     }
@@ -279,6 +282,13 @@ impl fmt::Display for HeaderNote {
             }
             HeaderNote::SpecialSizeAboveBlocks(s) => {
                 write!(f, "el tamaño del fichero {} supera sus bloques", s.code())
+            }
+            HeaderNote::SpecialBlocksAboveVolume(s) => {
+                write!(
+                    f,
+                    "el fichero {} declara más bloques que el volumen",
+                    s.code()
+                )
             }
             HeaderNote::AllocationTooSmall { bytes, needed } => write!(
                 f,
@@ -415,6 +425,9 @@ impl VolumeHeader {
                     notes.push(HeaderNote::SpecialExtentOutside(s));
                     break;
                 }
+            }
+            if f.total_blocks > total_blocks {
+                notes.push(HeaderNote::SpecialBlocksAboveVolume(s));
             }
             if f.logical_size > u64::from(f.total_blocks) * u64::from(block_size) {
                 notes.push(HeaderNote::SpecialSizeAboveBlocks(s));

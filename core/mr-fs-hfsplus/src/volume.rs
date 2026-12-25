@@ -301,8 +301,28 @@ impl VolumeInfo {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListingIssue {
     Tree(TreeIssue),
-    Truncated { max: usize },
-    HardLinkUnresolved { name: String, inode: u32 },
+    Truncated {
+        max: usize,
+    },
+    HardLinkUnresolved {
+        name: String,
+        inode: u32,
+    },
+    /// Registros con nombre de esta carpeta que no se pueden interpretar (`node`, el primero).
+    DamagedRecords {
+        count: u64,
+        node: u32,
+    },
+    /// Carpeta a más profundidad que [`MAX_DEPTH`]: no se sigue.
+    DepthLimit {
+        max: usize,
+    },
+    /// Una carpeta (no un enlace duro) que ya se había recorrido: bucle o registro repetido.
+    RepeatedFolder {
+        first: String,
+    },
+    /// La búsqueda de borrados no vio todo el catálogo.
+    DeletedScanIncomplete(String),
 }
 
 impl ListingIssue {
@@ -311,6 +331,10 @@ impl ListingIssue {
             ListingIssue::Tree(t) => t.code(),
             ListingIssue::Truncated { .. } => "listing_truncated",
             ListingIssue::HardLinkUnresolved { .. } => "hard_link_unresolved",
+            ListingIssue::DamagedRecords { .. } => "catalog_damaged_records",
+            ListingIssue::DepthLimit { .. } => "depth_limit",
+            ListingIssue::RepeatedFolder { .. } => "repeated_folder",
+            ListingIssue::DeletedScanIncomplete(_) => "deleted_scan_incomplete",
         }
     }
 }
@@ -325,6 +349,19 @@ impl fmt::Display for ListingIssue {
                     f,
                     "{name}: no se encuentra el nodo indirecto {inode} del enlace duro"
                 )
+            }
+            ListingIssue::DamagedRecords { count, node } => write!(
+                f,
+                "{count} registros dañados en la carpeta (el primero, en el nodo {node})"
+            ),
+            ListingIssue::DepthLimit { max } => {
+                write!(f, "más de {max} niveles: el contenido no se recorre")
+            }
+            ListingIssue::RepeatedFolder { first } => {
+                write!(f, "carpeta ya recorrida en {first}: no se repite")
+            }
+            ListingIssue::DeletedScanIncomplete(e) => {
+                write!(f, "búsqueda de borrados incompleta: {e}")
             }
         }
     }
@@ -366,6 +403,9 @@ pub struct WalkSummary {
     pub problems: Vec<(String, ListingIssue)>,
     /// Directorios repetidos (enlaces o bucles) no seguidos.
     pub cycles: u64,
+    /// Enlaces duros a carpetas ya recorridas, no seguidos: ruta y primera ruta de esa carpeta
+    /// (su contenido está allí: no falta nada).
+    pub not_followed: Vec<(String, String)>,
     pub files: u64,
     pub directories: u64,
 }
@@ -378,6 +418,9 @@ pub trait ScanObserver {
     fn progress(&self, _done: u64, _total: u64) {}
 }
 
+/// Máximo de nodos ilegibles que se enumeran (el recuento es exacto).
+pub const MAX_UNREADABLE_LISTED: usize = 10_000;
+
 /// Observador que no hace nada.
 pub struct NoObserver;
 impl ScanObserver for NoObserver {}
@@ -388,7 +431,11 @@ pub struct DeletedScan {
     pub entries: Vec<CatalogEntry>,
     pub nodes_scanned: u64,
     pub free_nodes: u64,
+    /// Nodos ilegibles que no son libres (como mucho [`MAX_UNREADABLE_LISTED`]).
     pub unreadable_nodes: Vec<u32>,
+    pub unreadable_count: u64,
+    /// Nodos que declara el árbol sin bloques conocidos dentro del origen: no se miraron.
+    pub unreachable_nodes: u64,
     /// Copias viejas de registros vivos (su CNID tiene hilo) descartadas.
     pub stale_live_copies: u64,
     /// Duplicados del mismo CNID descartados (se queda el más reciente).
@@ -405,6 +452,24 @@ impl DeletedScan {
             .into_iter()
             .flatten()
             .map(|&i| &self.entries[i])
+    }
+
+    /// Por qué la búsqueda no vio todo el catálogo (`None` si lo vio).
+    pub fn incomplete(&self) -> Option<String> {
+        let mut why = Vec::new();
+        if self.unreadable_count > 0 {
+            why.push(format!("{} nodos ilegibles", self.unreadable_count));
+        }
+        if self.unreachable_nodes > 0 {
+            why.push(format!("{} nodos sin bloques", self.unreachable_nodes));
+        }
+        if let Some(i) = self.map_issues.first() {
+            why.push(format!("mapa de nodos: {i}"));
+        }
+        if self.truncated {
+            why.push(format!("más de {MAX_DELETED} registros"));
+        }
+        (!why.is_empty()).then(|| why.join(", "))
     }
 
     pub fn orphans(&self) -> impl Iterator<Item = &CatalogEntry> {
@@ -437,6 +502,22 @@ impl Content {
         }
     }
 
+    /// Por qué no hay contenido que entregar aunque el tamaño sea 0 (`None` si lo hay o el
+    /// fichero está de verdad vacío).
+    pub fn unavailable(&self) -> Option<String> {
+        match self {
+            Content::Fork(l) => l
+                .issues
+                .iter()
+                .find(|i| l.size == 0 && matches!(i, ForkIssue::SizeAboveVolume { .. }))
+                .map(ToString::to_string),
+            Content::Compressed(c) => c.size_unknown().then(|| {
+                let v: Vec<String> = c.issues.iter().map(ToString::to_string).collect();
+                v.join("; ")
+            }),
+        }
+    }
+
     pub fn recoverability(&self) -> Option<Recoverability> {
         match self {
             Content::Fork(l) => l.recoverability,
@@ -452,8 +533,16 @@ impl Content {
     }
 }
 
-/// Nodos indirectos de los enlaces duros por nombre.
-type InodeMap = HashMap<Vec<u16>, CatalogEntry>;
+/// Nodos indirectos de los enlaces duros por nombre y problemas al listarlos.
+#[derive(Default)]
+struct Inodes {
+    map: HashMap<Vec<u16>, CatalogEntry>,
+    issues: Vec<ListingIssue>,
+}
+
+fn never() -> bool {
+    false
+}
 
 /// Volumen abierto.
 pub struct HfsVolume {
@@ -464,7 +553,7 @@ pub struct HfsVolume {
     attributes: Option<BTree>,
     allocation: ForkLayout,
     deleted: Mutex<Option<Arc<DeletedScan>>>,
-    inodes: Mutex<Option<Arc<InodeMap>>>,
+    inodes: Mutex<Option<Arc<Inodes>>>,
 }
 
 impl fmt::Debug for HfsVolume {
@@ -515,7 +604,7 @@ fn overflow_records(
         Some((be32(k, 4), k[2]).cmp(&target))
     };
     let mut out = Vec::new();
-    let issues = tree.scan(&cmp, &mut |_, k, v| {
+    let issues = tree.scan(&cmp, &never, &mut |_, k, v| {
         if v.len() >= 64 && out.len() < crate::fork::MAX_EXTENTS {
             let mut e = [ExtentDescriptor::default(); 8];
             for (i, x) in e.iter_mut().enumerate() {
@@ -526,12 +615,7 @@ fn overflow_records(
         }
         true
     });
-    let fatal = issues.iter().any(|i| {
-        !matches!(
-            i,
-            TreeIssue::DescentFailed(_) | TreeIssue::DescentLoop { .. }
-        )
-    });
+    let fatal = issues.iter().any(TreeIssue::loses_records);
     (!fatal).then_some(out)
 }
 
@@ -785,7 +869,7 @@ impl HfsVolume {
             deleted: Mutex::new(None),
             inodes: Mutex::new(None),
         };
-        let (root, _) = vol.children(ROOT_ID);
+        let (root, _) = vol.children(ROOT_ID, &never);
         let pd = private_data_name();
         let pdir = private_dir_name();
         for e in &root {
@@ -820,6 +904,14 @@ impl HfsVolume {
 
     /// Hilo del CNID (`Ok(None)` si no existe).
     pub fn thread(&self, cnid: u32) -> (Option<Thread>, Vec<TreeIssue>) {
+        self.thread_until(cnid, &never)
+    }
+
+    fn thread_until(
+        &self,
+        cnid: u32,
+        cancel: &dyn Fn() -> bool,
+    ) -> (Option<Thread>, Vec<TreeIssue>) {
         let cmp = |k: &[u8]| -> Option<Ordering> {
             let c = cmp_parent(k, cnid)?;
             Some(match c {
@@ -829,7 +921,7 @@ impl HfsVolume {
             })
         };
         let mut found = None;
-        let issues = self.catalog.scan(&cmp, &mut |_, _, v| {
+        let issues = self.catalog.scan(&cmp, cancel, &mut |_, _, v| {
             found = parse_thread(v);
             false
         });
@@ -837,22 +929,28 @@ impl HfsVolume {
     }
 
     /// Hijos vivos de una carpeta en el orden del catálogo (sin resolver enlaces).
-    fn children(&self, parent: u32) -> (Vec<CatalogEntry>, Vec<ListingIssue>) {
+    fn children(
+        &self,
+        parent: u32,
+        cancel: &dyn Fn() -> bool,
+    ) -> (Vec<CatalogEntry>, Vec<ListingIssue>) {
         let mut out = Vec::new();
+        let mut damaged: Option<(u64, u32)> = None;
         let mut truncated = false;
         let issues = self
             .catalog
-            .scan(&|k| cmp_parent(k, parent), &mut |_, k, v| {
+            .scan(&|k| cmp_parent(k, parent), cancel, &mut |node, k, v| {
                 if out.len() >= MAX_LISTING {
                     truncated = true;
                     return false;
                 }
-                if let Some(key) = parse_key(k) {
-                    if !key.name.is_empty() {
-                        if let Some(e) = parse_entry(&key, v) {
-                            out.push(e);
-                        }
-                    }
+                let key = parse_key(k);
+                if key.as_ref().is_some_and(|k| k.name.is_empty()) {
+                    return true;
+                }
+                match key.and_then(|key| parse_entry(&key, v)) {
+                    Some(e) => out.push(e),
+                    None => damaged.get_or_insert((0, node.number)).0 += 1,
                 }
                 true
             });
@@ -860,39 +958,51 @@ impl HfsVolume {
         if truncated {
             li.push(ListingIssue::Truncated { max: MAX_LISTING });
         }
+        if let Some((count, node)) = damaged {
+            li.push(ListingIssue::DamagedRecords { count, node });
+        }
         (out, li)
     }
 
     /// Nodos indirectos de los enlaces duros (de fichero y de directorio) por nombre.
-    fn inodes(&self) -> Arc<InodeMap> {
+    fn inodes(&self, cancel: &dyn Fn() -> bool) -> Arc<Inodes> {
         let mut g = self.inodes.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(m) = &*g {
             return Arc::clone(m);
         }
-        let mut m = HashMap::new();
+        let mut m = Inodes::default();
         for d in [self.info.private_data_dir, self.info.private_dir_dir]
             .into_iter()
             .flatten()
         {
-            for e in self.children(d).0 {
-                m.insert(e.name_units.clone(), e);
+            let (entries, issues) = self.children(d, cancel);
+            for e in entries {
+                m.map.insert(e.name_units.clone(), e);
             }
+            m.issues.extend(issues);
         }
         let m = Arc::new(m);
-        *g = Some(Arc::clone(&m));
+        let cancelled = m.issues.contains(&ListingIssue::Tree(TreeIssue::Cancelled));
+        if !cancelled {
+            *g = Some(Arc::clone(&m));
+        }
         m
     }
 
     /// Resuelve los enlaces duros de una entrada viva: los forks, los indicadores y los permisos
     /// pasan a ser los del nodo indirecto y `link_target` su CNID.
-    fn resolve_link(&self, e: &mut CatalogEntry) -> Option<ListingIssue> {
+    fn resolve_link(
+        &self,
+        e: &mut CatalogEntry,
+        cancel: &dyn Fn() -> bool,
+    ) -> Option<ListingIssue> {
         let (name, inode) = match e.link {
             LinkKind::Hard { inode } => (format!("iNode{inode}"), inode),
             LinkKind::Directory { inode } => (format!("dir_{inode}"), inode),
             _ => return None,
         };
         let units: Vec<u16> = name.encode_utf16().collect();
-        match self.inodes().get(&units) {
+        match self.inodes(cancel).map.get(&units) {
             Some(t) => {
                 e.link_target = Some(t.cnid);
                 if e.link != (LinkKind::Directory { inode }) {
@@ -914,14 +1024,40 @@ impl HfsVolume {
     /// padre es este directorio (la primera vez recorre el catálogo entero; ver
     /// [`HfsVolume::deleted`]).
     pub fn list_dir(&self, dir: u32, include_deleted: bool) -> Result<DirListing, HfsError> {
-        let (mut entries, mut issues) = self.children(dir);
+        let mut l = self.list_dir_until(dir, include_deleted, &NoObserver)?;
+        if include_deleted {
+            if let Some(e) = self.deleted(&NoObserver)?.and_then(|s| s.incomplete()) {
+                l.issues.push(ListingIssue::DeletedScanIncomplete(e));
+            }
+        }
+        Ok(l)
+    }
+
+    fn list_dir_until(
+        &self,
+        dir: u32,
+        include_deleted: bool,
+        obs: &dyn ScanObserver,
+    ) -> Result<DirListing, HfsError> {
+        let cancel = || obs.cancelled();
+        let (mut entries, mut issues) = self.children(dir, &cancel);
+        let mut unresolved = false;
         for e in &mut entries {
-            if let Some(i) = self.resolve_link(e) {
+            if let Some(i) = self.resolve_link(e, &cancel) {
                 issues.push(i);
+                unresolved = true;
+            }
+        }
+        if unresolved {
+            // Por qué falta el nodo indirecto, si se sabe.
+            for i in &self.inodes(&cancel).issues {
+                if !issues.contains(i) {
+                    issues.push(i.clone());
+                }
             }
         }
         if include_deleted {
-            if let Some(scan) = self.deleted(&NoObserver)? {
+            if let Some(scan) = self.deleted(obs)? {
                 entries.extend(scan.children(dir).cloned());
             }
         }
@@ -994,9 +1130,21 @@ impl HfsVolume {
         include_deleted: bool,
         visit: &mut dyn FnMut(&WalkItem) -> bool,
     ) -> Result<Option<WalkSummary>, HfsError> {
+        self.walk_observed(start, base, include_deleted, &NoObserver, visit)
+    }
+
+    /// Como [`HfsVolume::walk`], y además mira la cancelación de `obs` en cada nodo que lee (el
+    /// índice de hojas de un árbol dañado puede tardar) y le da el progreso de la búsqueda de
+    /// borrados si aún no se hizo.
+    pub fn walk_observed(
+        &self,
+        start: u32,
+        base: &str,
+        include_deleted: bool,
+        obs: &dyn ScanObserver,
+        visit: &mut dyn FnMut(&WalkItem) -> bool,
+    ) -> Result<Option<WalkSummary>, HfsError> {
         let mut summary = WalkSummary::default();
-        let mut seen = HashSet::new();
-        seen.insert(start);
         let mut index = 0usize;
         // Pila de (carpeta, ruta, índice del padre, profundidad, entradas pendientes).
         struct Frame {
@@ -1006,17 +1154,20 @@ impl HfsVolume {
             pending: std::vec::IntoIter<CatalogEntry>,
         }
         let base = base.trim_end_matches(['/', '\\']).to_string();
+        // Carpeta ya recorrida y su primera ruta.
+        let mut seen: HashMap<u32, String> = HashMap::new();
+        seen.insert(start, shown(&base));
         let list = |dir: u32, deleted_dir: bool, path: &str, s: &mut WalkSummary| {
             if deleted_dir {
                 return Ok::<_, HfsError>(
-                    self.deleted(&NoObserver)?
+                    self.deleted(obs)?
                         .map(|d| d.children(dir).cloned().collect())
                         .unwrap_or_default(),
                 );
             }
-            let l = self.list_dir(dir, include_deleted)?;
+            let l = self.list_dir_until(dir, include_deleted, obs)?;
             for i in l.issues {
-                s.problems.push((path.to_string(), i));
+                s.problems.push((shown(path), i));
             }
             Ok(l.entries
                 .into_iter()
@@ -1025,11 +1176,21 @@ impl HfsVolume {
         };
         let mut first = list(start, false, &base, &mut summary)?;
         if include_deleted && start == ROOT_ID {
-            if let Some(d) = self.deleted(&NoObserver)? {
+            if let Some(d) = self.deleted(obs)? {
                 if d.orphans().next().is_some() {
                     first.push(synthetic_folder());
                 }
             }
+        }
+        if include_deleted {
+            if let Some(e) = self.deleted(obs)?.and_then(|s| s.incomplete()) {
+                summary
+                    .problems
+                    .push((shown(&base), ListingIssue::DeletedScanIncomplete(e)));
+            }
+        }
+        if obs.cancelled() {
+            return Ok(None);
         }
         let mut stack = vec![Frame {
             path: base,
@@ -1062,29 +1223,47 @@ impl HfsVolume {
             summary.directories += 1;
             let depth = item.depth + 1;
             if depth > MAX_DEPTH {
-                summary.cycles += 1;
+                summary
+                    .problems
+                    .push((path, ListingIssue::DepthLimit { max: MAX_DEPTH }));
                 continue;
             }
             let children = if e.cnid == 0 {
-                self.deleted(&NoObserver)?
+                self.deleted(obs)?
                     .map(|d| d.orphans().cloned().collect())
                     .unwrap_or_default()
-            } else if e.is_deleted() {
-                if !seen.insert(e.cnid) {
-                    summary.cycles += 1;
-                    continue;
-                }
-                list(e.cnid, true, &path, &mut summary)?
             } else {
-                let Some(d) = self.subdir(&e) else {
+                // Una carpeta rescatada de una hoja dañada puede estar viva (aunque su hilo se haya
+                // perdido con ella): su contenido vivo cuelga de su CNID, que no se reutiliza.
+                let only_deleted = e
+                    .deleted
+                    .is_some_and(|d| d.origin != RecordOrigin::DamagedNode);
+                let dir = if only_deleted {
+                    Some(e.cnid)
+                } else {
+                    self.subdir(&e)
+                };
+                let Some(d) = dir else {
                     continue;
                 };
-                if !seen.insert(d) {
+                if let Some(first) = seen.get(&d) {
                     summary.cycles += 1;
+                    if matches!(e.link, LinkKind::Directory { .. }) {
+                        summary.not_followed.push((path, first.clone()));
+                    } else {
+                        let first = first.clone();
+                        summary
+                            .problems
+                            .push((path, ListingIssue::RepeatedFolder { first }));
+                    }
                     continue;
                 }
-                list(d, false, &path, &mut summary)?
+                seen.insert(d, path.clone());
+                list(d, only_deleted, &path, &mut summary)?
             };
+            if obs.cancelled() {
+                return Ok(None);
+            }
             stack.push(Frame {
                 path,
                 parent: Some(my_index),
@@ -1146,10 +1325,18 @@ impl HfsVolume {
         out
     }
 
-    /// Valor del atributo `name` del fichero `file_id` (solo en línea o con fork, hasta 1 MiB).
-    fn attribute(&self, file_id: u32, name: &str) -> Option<Vec<u8>> {
-        let tree = self.attributes.as_ref()?;
-        let want: Vec<u16> = name.encode_utf16().collect();
+    /// Valor del atributo decmpfs del fichero `file_id` (en línea o con fork, hasta 1 MiB).
+    /// Distingue «no está» de «no se pudo leer».
+    fn decmpfs_attribute(&self, file_id: u32) -> Result<Vec<u8>, CompressionIssue> {
+        let unreadable = |e: String| CompressionIssue::AttributeUnreadable(e);
+        let Some(tree) = self.attributes.as_ref() else {
+            return Err(if self.info.header.attributes_file.is_empty() {
+                CompressionIssue::AttributeMissing
+            } else {
+                unreadable("árbol de atributos no utilizable".into())
+            });
+        };
+        let want: Vec<u16> = DECMPFS_ATTR.encode_utf16().collect();
         let cmp = |k: &[u8]| -> Option<Ordering> {
             if k.len() < 8 {
                 return None;
@@ -1157,16 +1344,31 @@ impl HfsVolume {
             Some(be32(k, 4).cmp(&file_id))
         };
         let mut found = None;
-        tree.scan(&cmp, &mut |_, k, v| match parse_attr_key(k) {
+        let mut bad_key = false;
+        let issues = tree.scan(&cmp, &never, &mut |_, k, v| match parse_attr_key(k) {
             Some(ak) if ak.name == want && ak.start_block == 0 => {
-                found = parse_attr_value(v);
+                found = Some(parse_attr_value(v));
                 false
             }
-            _ => true,
+            Some(_) => true,
+            None => {
+                bad_key = true;
+                true
+            }
         });
-        match found? {
-            AttrValue::Inline(d) => Some(d),
-            AttrValue::Fork(f) if f.logical_size <= 1 << 20 => {
+        let Some(value) = found else {
+            if let Some(i) = issues.iter().find(|i| i.loses_records()) {
+                return Err(unreadable(i.to_string()));
+            }
+            return Err(if bad_key {
+                unreadable("clave dañada en el árbol de atributos".into())
+            } else {
+                CompressionIssue::AttributeMissing
+            });
+        };
+        match value {
+            Some(AttrValue::Inline(d)) => Ok(d),
+            Some(AttrValue::Fork(f)) if f.logical_size <= 1 << 20 => {
                 let l = layout_live(
                     ForkKind::Data,
                     &f,
@@ -1183,10 +1385,14 @@ impl HfsVolume {
                     DEFAULT_FILL,
                     self.info.options.retries,
                 )
-                .ok()?;
-                c.all_trustworthy().then_some(c.data)
+                .map_err(|e| unreadable(e.to_string()))?;
+                if l.issues.is_empty() && c.all_trustworthy() {
+                    Ok(c.data)
+                } else {
+                    Err(unreadable("bytes no fiables en su fork".into()))
+                }
             }
-            _ => None,
+            _ => Err(unreadable("registro dañado o demasiado grande".into())),
         }
     }
 
@@ -1196,7 +1402,7 @@ impl HfsVolume {
             ForkKind::Resource => &e.resource_fork,
         };
         let (bs, tb) = (self.info.header.block_size, self.info.header.total_blocks);
-        if e.is_deleted() {
+        if !e.is_allocated() {
             return layout_deleted(kind, f, bs, tb, &mut |s, c| self.allocation_runs(s, c));
         }
         let id = e.link_target.unwrap_or(e.cnid);
@@ -1211,22 +1417,27 @@ impl HfsVolume {
     }
 
     /// Contenido de un fork de una entrada. El fork de datos de un fichero comprimido (decmpfs)
-    /// se da descomprimido; el de recursos, tal cual.
+    /// se da descomprimido; el de recursos, tal cual. Un enlace duro sin su nodo indirecto no tiene
+    /// contenido conocido: [`HfsError::HardLinkUnresolved`] (sus forks propios están vacíos).
     pub fn content(&self, e: &CatalogEntry, kind: ForkKind) -> Result<Content, HfsError> {
+        if let (LinkKind::Hard { inode }, None) = (e.link, e.link_target) {
+            return Err(HfsError::HardLinkUnresolved { inode });
+        }
         if kind == ForkKind::Data && e.is_compressed() {
-            if e.is_deleted() {
+            if !e.is_allocated() {
                 let mut c = decmpfs_missing();
                 c.issues = vec![CompressionIssue::AttributeMissing];
                 return Ok(Content::Compressed(c));
             }
             let id = e.link_target.unwrap_or(e.cnid);
-            let attr = self.attribute(id, DECMPFS_ATTR);
+            let attr = self.decmpfs_attribute(id);
             let rsrc = self.fork_layout(e, ForkKind::Resource);
             let c = crate::decmpfs::layout(
                 &*self.dev,
                 self.info.base,
-                attr.as_deref(),
+                attr.as_deref().map_err(Clone::clone),
                 rsrc,
+                self.info.header.volume_bytes(),
                 self.info.options.retries,
             )?;
             return Ok(Content::Compressed(c));
@@ -1280,6 +1491,9 @@ impl HfsVolume {
             return Ok(None);
         }
         let c = self.content(e, ForkKind::Data)?;
+        if c.unavailable().is_some() {
+            return Ok(None);
+        }
         let chunk = self.read(&c, 0, c.size() as usize, DEFAULT_FILL)?;
         Ok(chunk
             .all_trustworthy()
@@ -1305,6 +1519,7 @@ impl HfsVolume {
         let mut s = DeletedScan::default();
         let (map, map_issues) = self.catalog.node_map();
         s.map_issues = map_issues;
+        s.unreachable_nodes = u64::from(self.catalog.unreachable_nodes);
         let p = Plausibility {
             total_blocks: self.info.header.total_blocks,
             block_size: self.info.header.block_size,
@@ -1326,7 +1541,10 @@ impl HfsVolume {
             let (data, from, to, origin) = match self.catalog.read_raw(n) {
                 RawNode::Unusable(e) => {
                     if !matches!(e, crate::btree::NodeError::OutOfTree { .. }) && !free {
-                        s.unreadable_nodes.push(n);
+                        s.unreadable_count += 1;
+                        if s.unreadable_nodes.len() < MAX_UNREADABLE_LISTED {
+                            s.unreadable_nodes.push(n);
+                        }
                     }
                     continue;
                 }
@@ -1363,36 +1581,61 @@ impl HfsVolume {
                         node: n,
                         offset: off as u16,
                         parent: ParentState::Missing,
+                        live_thread: false,
                     },
                 ));
             }
         }
         obs.progress(total, total);
-        // Un CNID con hilo vivo es una copia vieja de un registro vivo.
+        let cancel = || obs.cancelled();
+        // Un CNID con hilo vivo es una copia vieja de un registro vivo, salvo en un nodo dañado: su
+        // hilo suele estar en otra hoja sana y el registro del nodo puede ser el único que queda.
+        // Ahí solo es una copia si el registro vivo se puede leer de verdad.
+        let mut readable: HashMap<u32, HashSet<u32>> = HashMap::new();
         let mut live_cache: HashMap<u32, Option<EntryKind>> = HashMap::new();
         let mut live = |cnid: u32| -> Option<EntryKind> {
             *live_cache
                 .entry(cnid)
-                .or_insert_with(|| self.thread(cnid).0.map(|t| t.kind))
+                .or_insert_with(|| self.thread_until(cnid, &cancel).0.map(|t| t.kind))
         };
         let mut best: HashMap<u32, usize> = HashMap::new();
         let mut kept: Vec<CatalogEntry> = Vec::new();
-        for (mut e, d) in found {
+        for (mut e, mut d) in found {
             if obs.cancelled() {
                 return None;
             }
-            if live(e.cnid).is_some() {
+            let stale = if d.origin == RecordOrigin::DamagedNode {
+                let t = self.thread_until(e.cnid, &cancel).0;
+                let parent = t.as_ref().map_or(e.parent_id, |t| t.parent_id);
+                d.live_thread =
+                    t.is_some_and(|t| t.parent_id == e.parent_id && t.name == e.name_units);
+                readable
+                    .entry(parent)
+                    .or_insert_with(|| {
+                        let l = self.children(parent, &cancel).0;
+                        l.iter().map(|c| c.cnid).collect()
+                    })
+                    .contains(&e.cnid)
+            } else {
+                live(e.cnid).is_some()
+            };
+            if stale {
                 s.stale_live_copies += 1;
                 continue;
             }
             e.deleted = Some(d);
+            if d.live_thread {
+                // Sin su nodo indirecto, `content` da el error.
+                let _ = self.resolve_link(&mut e, &cancel);
+            }
             match best.get(&e.cnid) {
                 Some(&i) => {
                     s.duplicates += 1;
                     let k = &kept[i];
-                    if (e.content_mod_date, e.attribute_mod_date)
-                        > (k.content_mod_date, k.attribute_mod_date)
-                    {
+                    let rank = |x: &CatalogEntry| {
+                        (x.is_allocated(), x.content_mod_date, x.attribute_mod_date)
+                    };
+                    if rank(&e) > rank(k) {
                         kept[i] = e;
                     }
                 }
@@ -1408,6 +1651,9 @@ impl HfsVolume {
             .map(|e| e.cnid)
             .collect();
         for (i, e) in kept.iter_mut().enumerate() {
+            if obs.cancelled() {
+                return None;
+            }
             let parent = if live(e.parent_id) == Some(EntryKind::Folder) {
                 ParentState::Live
             } else if deleted_folders.contains(&e.parent_id) {
@@ -1422,8 +1668,20 @@ impl HfsVolume {
                 s.by_parent.entry(e.parent_id).or_default().push(i);
             }
         }
+        if obs.cancelled() {
+            return None;
+        }
         s.entries = kept;
         Some(s)
+    }
+}
+
+/// Ruta de una carpeta para los informes («/» en la raíz).
+fn shown(path: &str) -> String {
+    if path.is_empty() {
+        "/".into()
+    } else {
+        path.into()
     }
 }
 

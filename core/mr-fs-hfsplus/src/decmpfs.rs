@@ -149,8 +149,12 @@ impl Method {
 /// Problema de un fichero comprimido.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompressionIssue {
-    /// `UF_COMPRESSED` sin atributo `com.apple.decmpfs` legible.
+    /// `UF_COMPRESSED` sin atributo `com.apple.decmpfs` (el árbol se leyó y no está).
     AttributeMissing,
+    /// No se sabe si hay atributo o cuál es: árbol inutilizable, nodo ilegible o valor dañado.
+    AttributeUnreadable(String),
+    /// Sin datos descomprimibles y con un tamaño declarado mayor que el volumen.
+    SizeImplausible(u64),
     /// Atributo sin la cabecera «cmpf».
     BadHeader,
     Unsupported(u32),
@@ -166,6 +170,8 @@ impl CompressionIssue {
     pub fn code(&self) -> &'static str {
         match self {
             CompressionIssue::AttributeMissing => "decmpfs_attribute_missing",
+            CompressionIssue::AttributeUnreadable(_) => "decmpfs_attribute_unreadable",
+            CompressionIssue::SizeImplausible(_) => "decmpfs_size_implausible",
             CompressionIssue::BadHeader => "decmpfs_bad_header",
             CompressionIssue::Unsupported(_) => "decmpfs_unsupported",
             CompressionIssue::InlineUndecodable => "decmpfs_inline_undecodable",
@@ -180,6 +186,12 @@ impl fmt::Display for CompressionIssue {
         match self {
             CompressionIssue::AttributeMissing => {
                 write!(f, "comprimido sin el atributo com.apple.decmpfs")
+            }
+            CompressionIssue::AttributeUnreadable(e) => {
+                write!(f, "no se pudo leer el atributo com.apple.decmpfs: {e}")
+            }
+            CompressionIssue::SizeImplausible(n) => {
+                write!(f, "tamaño sin comprimir de {n} B, mayor que el volumen")
             }
             CompressionIssue::BadHeader => write!(f, "cabecera decmpfs no válida"),
             CompressionIssue::Unsupported(k) => {
@@ -210,6 +222,22 @@ pub struct CompressedLayout {
     pub issues: Vec<CompressionIssue>,
 }
 
+impl CompressedLayout {
+    /// `true` si ni siquiera se conoce el tamaño: no hay contenido que entregar (tamaño 0 no
+    /// significa fichero vacío).
+    pub fn size_unknown(&self) -> bool {
+        self.issues.iter().any(|i| {
+            matches!(
+                i,
+                CompressionIssue::AttributeMissing
+                    | CompressionIssue::AttributeUnreadable(_)
+                    | CompressionIssue::BadHeader
+                    | CompressionIssue::SizeImplausible(_)
+            )
+        })
+    }
+}
+
 fn inflate(src: &[u8], limit: usize) -> Option<Vec<u8>> {
     if src.first().is_some_and(|b| b & 0x0F == 0x0F) {
         return Some(src[1..].to_vec());
@@ -217,12 +245,14 @@ fn inflate(src: &[u8], limit: usize) -> Option<Vec<u8>> {
     miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(src, limit).ok()
 }
 
-/// Disposición a partir del atributo (`attr` = valor completo del atributo).
+/// Disposición a partir del atributo (`attr` = valor completo del atributo o por qué no lo hay).
+/// `max_size` = tamaño máximo creíble cuando no hay datos que lo confirmen.
 pub(crate) fn layout(
     dev: &dyn BlockDevice,
     base: u64,
-    attr: Option<&[u8]>,
+    attr: Result<&[u8], CompressionIssue>,
     resource: ForkLayout,
+    max_size: u64,
     retries: u32,
 ) -> Result<CompressedLayout, HfsError> {
     let mut l = CompressedLayout {
@@ -233,9 +263,12 @@ pub(crate) fn layout(
         blocks: Vec::new(),
         issues: Vec::new(),
     };
-    let Some(attr) = attr else {
-        l.issues.push(CompressionIssue::AttributeMissing);
-        return Ok(l);
+    let attr = match attr {
+        Ok(a) => a,
+        Err(i) => {
+            l.issues.push(i);
+            return Ok(l);
+        }
     };
     let Some(h) = parse_header(attr) else {
         l.issues.push(CompressionIssue::BadHeader);
@@ -246,17 +279,18 @@ pub(crate) fn layout(
     let payload = &attr[16..];
     match l.method {
         Method::InlineRaw | Method::InlineZlib => {
-            if h.size > MAX_INLINE_SIZE {
-                l.issues.push(CompressionIssue::InlineTooLarge(h.size));
-                return Ok(l);
-            }
-            let data = if l.method == Method::InlineRaw {
+            let data = if h.size > MAX_INLINE_SIZE {
+                None
+            } else if l.method == Method::InlineRaw {
                 Some(payload.to_vec())
             } else {
                 inflate(payload, h.size as usize)
             };
             match data {
                 Some(d) if d.len() as u64 == h.size => l.inline = Some(d),
+                None if h.size > MAX_INLINE_SIZE => {
+                    l.issues.push(CompressionIssue::InlineTooLarge(h.size))
+                }
                 _ => l.issues.push(CompressionIssue::InlineUndecodable),
             }
         }
@@ -268,6 +302,10 @@ pub(crate) fn layout(
             Err(e) => l.issues.push(CompressionIssue::BlockTable(e)),
         },
         Method::Unsupported(k) => l.issues.push(CompressionIssue::Unsupported(k)),
+    }
+    if l.inline.is_none() && l.resource.is_none() && l.size > max_size {
+        l.issues.push(CompressionIssue::SizeImplausible(l.size));
+        l.size = 0;
     }
     Ok(l)
 }
