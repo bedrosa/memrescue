@@ -13,15 +13,14 @@
 //! [`ApiError`] (la ABI no tiene aún funciones Btrfs); en una tarea se convierten a [`ApiError`]
 //! conservando el código en el mensaje.
 
-use std::collections::HashMap;
 use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use mr_fs_btrfs::{
-    BtrfsError, BtrfsVolume, CopyError, CopyPolicy, CopyReport, DirEntry, DirListing, FileType,
-    InodeId, OpenOptions, Resolved, SubvolumeList,
+    BtrfsAnomaly, BtrfsError, BtrfsVolume, Confidence, CopyError, CopyPolicy, CopyReport, DirEntry,
+    DirListing, EntryIssue, FileType, InodeId, OpenOptions, Resolved, SubvolumeList, WalkLimits,
 };
 use mr_io::{BlockDevice, IoError};
 use mr_recover::names::{conflict_suffix, dest_name, with_suffix};
@@ -144,19 +143,20 @@ pub struct BtrfsExtractedFile {
     pub dest: PathBuf,
     pub size: u64,
     pub report: CopyReport,
-    /// Problemas de la disposición (códigos).
+    /// Problemas de la disposición (códigos distintos).
     pub issues: Vec<String>,
 }
 
 impl BtrfsExtractedFile {
-    /// `true` si todos sus bytes son fiables (verificados, sin checksum o huecos).
+    /// `true` si todos sus bytes son fiables (verificados, `nodatasum` o huecos) y su disposición
+    /// no tiene problemas (lista de extents entera, sin solapes ni nodos sospechosos).
     pub fn is_complete(&self) -> bool {
-        self.report.untrusted_bytes() == 0
+        self.report.untrusted_bytes() == 0 && self.issues.is_empty()
     }
 }
 
 /// Resultado de una extracción.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BtrfsExtractSummary {
     pub root: PathBuf,
     pub files: Vec<BtrfsExtractedFile>,
@@ -167,11 +167,24 @@ pub struct BtrfsExtractSummary {
     pub failed: Vec<(String, String)>,
     /// Problemas de los directorios recorridos: ruta y descripción.
     pub directory_problems: Vec<(String, String)>,
+    /// Anomalías del volumen (raíz de respaldo, sin árbol de checksums, chunks rechazados...).
+    pub anomalies: Vec<BtrfsAnomaly>,
+    /// Confianza del volumen (escala de ADR-022).
+    pub confidence: Confidence,
 }
 
 impl BtrfsExtractSummary {
     pub fn incomplete_files(&self) -> usize {
         self.files.iter().filter(|f| !f.is_complete()).count()
+    }
+
+    /// `true` si el volumen tiene anomalías sospechosas: ni lo extraído ni lo que falta se
+    /// puede dar por bueno sin revisarlas.
+    pub fn is_suspicious(&self) -> bool {
+        matches!(
+            self.confidence,
+            Confidence::Suspicious(_) | Confidence::Invalid(_)
+        )
     }
 }
 
@@ -195,15 +208,118 @@ impl<W: Write> Write for Counting<'_, W> {
     }
 }
 
+/// Entrada del plan. El destino se resuelve por la posición del directorio padre en el plan (no
+/// por la ruta completa de cada entrada, que en árboles profundos crece con el cuadrado).
 struct Planned {
     source: String,
-    rel: Vec<String>,
-    entry: DirEntry,
+    /// Nombre propio en el destino.
+    name: String,
+    /// Posición en el plan del directorio que la contiene (`None`: la carpeta de destino).
+    parent: Option<usize>,
+    id: Option<InodeId>,
+    is_dir: bool,
+    /// Tipo según el inodo (o según la entrada si no se pudo leer).
+    kind: FileType,
+    size: u64,
+}
+
+impl Planned {
+    fn new(source: String, parent: Option<usize>, e: &DirEntry) -> Planned {
+        Planned {
+            source,
+            name: name_of(e),
+            parent,
+            id: e.id(),
+            is_dir: e.is_dir(),
+            kind: e.inode.as_ref().map_or(e.kind, |i| i.item.file_type()),
+            size: e.size(),
+        }
+    }
 }
 
 fn name_of(e: &DirEntry) -> String {
     let units: Vec<u16> = e.display_name().encode_utf16().collect();
     dest_name(&units).name
+}
+
+/// Problema de una entrada que no se ve en ningún fichero escrito ni en los fallos: contenido
+/// que falta (directorio sin inodo, subvolumen ilegible) o de otro tipo.
+fn entry_loss(e: &DirEntry) -> Option<String> {
+    let codes: Vec<&str> = e
+        .issues
+        .iter()
+        .filter(|i| i.is_loss())
+        // Un fichero sin inodo ya acaba en `failed`.
+        .filter(|i| **i != EntryIssue::InodeMissing || e.kind != FileType::Regular)
+        .map(|i| i.code())
+        .collect();
+    (!codes.is_empty()).then(|| format!("entrada con problemas: {}", codes.join(", ")))
+}
+
+/// Entradas que se van a escribir (cada directorio antes que su contenido) y, en `problems`, lo
+/// que puede faltar. Los límites valen para toda la petición: acotan la memoria del plan.
+fn plan_extract(
+    vol: &BtrfsVolume,
+    start: InodeId,
+    paths: &[String],
+    limits: WalkLimits,
+    problems: &mut Vec<(String, String)>,
+    ctx: &TaskContext,
+) -> BtrfsResult<Vec<Planned>> {
+    let mut plan: Vec<Planned> = Vec::new();
+    let mut path_bytes = 0u64;
+    for p in paths {
+        let r = vol.resolve(start, p)?;
+        let trimmed = p.trim_end_matches(['/', '\\']).to_string();
+        if let Some(e) = &r.entry {
+            if let Some(t) = entry_loss(e) {
+                problems.push((trimmed.clone(), t));
+            }
+            if e.issues.contains(&EntryIssue::Suspect) {
+                problems.push((trimmed.clone(), "entrada de un nodo sospechoso".into()));
+            }
+        }
+        let (dir, base_parent) = match &r.entry {
+            None => (start, None),
+            Some(e) => {
+                plan.push(Planned::new(trimmed.clone(), None, e));
+                match e.id() {
+                    Some(id) if e.is_dir() => (id, Some(plan.len() - 1)),
+                    _ => continue,
+                }
+            }
+        };
+        // El recorrido numera las entradas en orden de visita: la posición en el plan es fija.
+        let first = plan.len();
+        let left = WalkLimits {
+            entries: limits.entries.saturating_sub(first as u64),
+            total_path_bytes: limits.total_path_bytes.saturating_sub(path_bytes),
+        };
+        let walked = vol.walk_limited(dir, &trimmed, left, &mut |it| {
+            if ctx.is_cancelled() {
+                return false;
+            }
+            path_bytes = path_bytes.saturating_add(it.path.len() as u64);
+            if let Some(t) = entry_loss(&it.entry) {
+                problems.push((it.path.clone(), t));
+            }
+            let parent = it.parent_index.map(|i| first + i).or(base_parent);
+            plan.push(Planned::new(it.path.clone(), parent, &it.entry));
+            true
+        })?;
+        let Some(w) = walked else {
+            return Err(ApiError::Cancelled.into());
+        };
+        for t in w.messages() {
+            let at = if trimmed.is_empty() { "/" } else { &trimmed };
+            problems.push((at.to_string(), t));
+        }
+        for d in w.problems {
+            let text = d.messages().join("; ");
+            problems.push((d.path, text));
+        }
+    }
+    Ok(plan)
 }
 
 /// Extrae a la carpeta `dest` (que se crea si no existe) las entradas pedidas, conservando la
@@ -222,7 +338,13 @@ pub fn btrfs_extract(
         .map_err(|e| ApiError::InvalidArgument(e.to_string()))?;
     let mut summary = BtrfsExtractSummary {
         root: root.canonical.clone(),
-        ..BtrfsExtractSummary::default()
+        files: Vec::new(),
+        directories: 0,
+        skipped: Vec::new(),
+        failed: Vec::new(),
+        directory_problems: Vec::new(),
+        anomalies: vol.info().anomalies.clone(),
+        confidence: vol.info().confidence(),
     };
     let start = btrfs_start(vol, req.subvolume)?;
     let paths = if req.paths.is_empty() {
@@ -230,112 +352,55 @@ pub fn btrfs_extract(
     } else {
         req.paths.clone()
     };
-    let mut plan: Vec<Planned> = Vec::new();
-    for p in &paths {
-        let r = vol.resolve(start, p)?;
-        let trimmed = p.trim_end_matches(['/', '\\']).to_string();
-        let (dir, base_rel) = match &r.entry {
-            None => (start, Vec::new()),
-            Some(e) if e.is_dir() => {
-                let name = name_of(e);
-                plan.push(Planned {
-                    source: trimmed.clone(),
-                    rel: vec![name.clone()],
-                    entry: e.clone(),
-                });
-                match e.id() {
-                    Some(id) => (id, vec![name]),
-                    None => continue,
-                }
-            }
-            Some(e) => {
-                plan.push(Planned {
-                    source: p.clone(),
-                    rel: vec![name_of(e)],
-                    entry: e.clone(),
-                });
-                continue;
-            }
-        };
-        let mut rels: Vec<Option<Vec<String>>> = Vec::new();
-        let mut index_of: HashMap<usize, usize> = HashMap::new();
-        let walked = vol.walk(dir, &trimmed, &mut |it| {
-            if ctx.is_cancelled() {
-                return false;
-            }
-            let mut rel = match it.parent_index.and_then(|i| index_of.get(&i)) {
-                Some(&k) => rels.get(k).cloned().flatten().unwrap_or_default(),
-                None => base_rel.clone(),
-            };
-            rel.push(name_of(&it.entry));
-            index_of.insert(it.index, rels.len());
-            rels.push(it.entry.is_dir().then(|| rel.clone()));
-            plan.push(Planned {
-                source: it.path.clone(),
-                rel,
-                entry: it.entry.clone(),
-            });
-            true
-        })?;
-        let Some(w) = walked else {
-            return Err(ApiError::Cancelled.into());
-        };
-        for d in w.problems {
-            let mut text: Vec<String> = d.issues.iter().map(|i| i.to_string()).collect();
-            if !d.complete {
-                text.push("listado incompleto (nodos no utilizables)".into());
-            }
-            if d.malformed_items > 0 {
-                text.push(format!("{} elementos no interpretables", d.malformed_items));
-            }
-            for t in text {
-                summary.directory_problems.push((d.path.clone(), t));
-            }
-        }
-    }
-    let total: u64 = plan
+    let plan = plan_extract(
+        vol,
+        start,
+        &paths,
+        WalkLimits::default(),
+        &mut summary.directory_problems,
+        ctx,
+    )?;
+    // Los tamaños salen de los inodos (hasta 2^63 - 1 cada uno): la suma puede no caber.
+    let total = plan
         .iter()
-        .filter(|p| p.entry.kind == FileType::Regular)
-        .map(|p| p.entry.size())
-        .sum();
+        .filter(|p| !p.is_dir && p.kind == FileType::Regular)
+        .fold(0u64, |a, p| a.saturating_add(p.size));
     ctx.set_total(total);
     ctx.set_done(0);
-    let mut dir_map: HashMap<Vec<String>, PathBuf> = HashMap::new();
-    dir_map.insert(Vec::new(), root.canonical.clone());
-    for item in plan {
+    // Carpeta creada para cada directorio del plan.
+    let mut dirs: Vec<Option<PathBuf>> = vec![None; plan.len()];
+    for (at, item) in plan.into_iter().enumerate() {
         if ctx.is_cancelled() {
             return Err(ApiError::Cancelled.into());
         }
-        let parent_rel = &item.rel[..item.rel.len() - 1];
-        let Some(parent) = dir_map.get(parent_rel).cloned() else {
-            continue;
+        let parent = match item.parent {
+            None => root.canonical.clone(),
+            // Si el directorio no se pudo crear, ya consta en `failed`.
+            Some(p) => match dirs.get(p).cloned().flatten() {
+                Some(d) => d,
+                None => continue,
+            },
         };
-        let name = item.rel.last().cloned().unwrap_or_default();
-        if item.entry.is_dir() {
-            match make_dir(&root, &parent, &name) {
+        if item.is_dir {
+            match make_dir(&root, &parent, &item.name) {
                 Ok(p) => {
                     summary.directories += 1;
-                    dir_map.insert(item.rel.clone(), p);
+                    dirs[at] = Some(p);
                 }
-                Err(e) => summary.failed.push((item.source.clone(), e)),
+                Err(e) => summary.failed.push((item.source, e)),
             }
             continue;
         }
-        let kind = item
-            .entry
-            .inode
-            .as_ref()
-            .map_or(item.entry.kind, |i| i.item.file_type());
-        if kind != FileType::Regular {
+        if item.kind != FileType::Regular {
             summary
                 .skipped
-                .push((item.source.clone(), kind.code().to_string()));
+                .push((item.source, item.kind.code().to_string()));
             continue;
         }
-        match write_file(src, vol, &parent, &name, &item, req.policy, ctx) {
+        match write_file(src, vol, &parent, &item, req.policy, ctx) {
             Ok(f) => summary.files.push(f),
             Err(BtrfsApiError::Api(ApiError::Cancelled)) => return Err(ApiError::Cancelled.into()),
-            Err(e) => summary.failed.push((item.source.clone(), e.to_string())),
+            Err(e) => summary.failed.push((item.source, e.to_string())),
         }
     }
     Ok(summary)
@@ -363,15 +428,12 @@ fn write_file(
     src: &Source,
     vol: &BtrfsVolume,
     parent: &Path,
-    name: &str,
     item: &Planned,
     policy: CopyPolicy,
     ctx: &TaskContext,
 ) -> BtrfsResult<BtrfsExtractedFile> {
-    let id = item
-        .entry
-        .id()
-        .ok_or(BtrfsError::Internal("entrada sin inodo"))?;
+    let name = item.name.as_str();
+    let id = item.id.ok_or(BtrfsError::Internal("entrada sin inodo"))?;
     let layout = vol.layout(id)?;
     let mut out = None;
     for n in 0..1000u32 {
@@ -400,12 +462,18 @@ fn write_file(
         Err(CopyError::Write(e)) => return Err(ApiError::Io(IoError::Io(e)).into()),
     };
     let dest = w.inner.commit()?;
+    let mut issues: Vec<String> = Vec::new();
+    for i in &layout.issues {
+        if !issues.iter().any(|c| c == i.code()) {
+            issues.push(i.code().to_string());
+        }
+    }
     Ok(BtrfsExtractedFile {
         source: item.source.clone(),
         dest,
         size: layout.size,
         report,
-        issues: layout.issues.iter().map(|i| i.code().to_string()).collect(),
+        issues,
     })
 }
 
@@ -546,5 +614,81 @@ mod tests {
         assert_eq!(e.code(), "cancelled");
         assert_eq!(btrfs_subvolumes(&vol).subvolumes.len(), 2);
         assert_eq!(btrfs_list_dir(&vol, top).unwrap().entries.len(), 4);
+    }
+
+    /// Una cadena muy profunda da un plan acotado, y lo que falta se informa.
+    #[test]
+    fn plans_have_limits_and_report_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut b = Builder::new(Options::default());
+        let mut d = b.root();
+        for _ in 0..200 {
+            d = b.mkdir(d, &"d".repeat(255));
+        }
+        let p = tmp.path().join("hondo.img");
+        std::fs::write(&p, b.finish().bytes).unwrap();
+        let src = crate::open_source(&p, 0).unwrap();
+        let vol = btrfs_open(&src, OpenOptions::default()).unwrap();
+        let start = btrfs_start(&vol, None).unwrap();
+        let ctx = TaskContext::detached();
+        for (limits, want) in [
+            (WalkLimits::default(), "demasiado profundos"),
+            (
+                WalkLimits {
+                    entries: 5,
+                    ..WalkLimits::default()
+                },
+                "límite del recorrido",
+            ),
+        ] {
+            let mut problems = Vec::new();
+            let paths = ["/".to_string(), "/".to_string()];
+            let plan = plan_extract(&vol, start, &paths, limits, &mut problems, &ctx).unwrap();
+            assert!(plan.len() as u64 <= limits.entries.min(2 * 130));
+            assert!(plan.iter().all(|p| p.source.len() <= 33 << 10));
+            assert!(plan
+                .iter()
+                .enumerate()
+                .all(|(i, p)| p.parent.is_none_or(|k| k < i)));
+            assert!(
+                problems.iter().any(|(_, t)| t.contains(want)),
+                "{problems:?}"
+            );
+        }
+    }
+
+    /// Tres ficheros dispersos del tamaño máximo: la suma de tamaños no cabe en 64 bits.
+    #[test]
+    fn the_progress_total_saturates() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut b = Builder::new(Options::default());
+        let root = b.root();
+        for n in ["a", "b", "c"] {
+            b.file(
+                root,
+                n,
+                Body::Segments(vec![Segment::Hole((1 << 63) - 1)]),
+                false,
+            );
+        }
+        let p = tmp.path().join("enorme.img");
+        std::fs::write(&p, b.finish().bytes).unwrap();
+        let src = crate::open_source(&p, 0).unwrap();
+        let vol = Arc::new(btrfs_open(&src, OpenOptions::default()).unwrap());
+        let t = start_btrfs_extract_task(
+            src,
+            vol,
+            tmp.path().join("salida"),
+            BtrfsExtractRequest::default(),
+        )
+        .unwrap();
+        // Se cancela en cuanto empieza a escribir.
+        while t.state() == TaskState::Running && t.progress().1 == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(t.progress().1, u64::MAX);
+        t.cancel();
+        assert!(t.wait().is_err());
+        assert_eq!(t.state(), TaskState::Cancelled);
     }
 }

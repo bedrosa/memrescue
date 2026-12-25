@@ -6,7 +6,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use mr_fs_btrfs::testvol::{content, Body, Builder, Options, Segment};
+use mr_fs_btrfs::node::{key_type, objectid};
+use mr_fs_btrfs::testvol::{content, Body, Builder, Image, Options, Segment};
+use mr_fs_btrfs::Key;
 
 fn run(args: &[&str]) -> (i32, String, String) {
     let o = Command::new(env!("CARGO_BIN_EXE_memrescue-cli"))
@@ -153,4 +155,179 @@ fn damaged_data_gives_exit_code_3() {
     assert!(err.contains("CHECKSUM ERRÓNEO"), "{err}");
     let got = std::fs::read(to.join("x.bin")).unwrap();
     assert_eq!(&got[..4], b"BAD!");
+}
+
+/// Volumen con `/x.bin` (8 KiB); devuelve también su inodo.
+fn small() -> (Builder, u64) {
+    let mut b = Builder::new(Options::default());
+    let root = b.root();
+    let m = b.file(
+        root,
+        "x.bin",
+        Body::Segments(vec![Segment::Data(content(3, 8192))]),
+        false,
+    );
+    (b, m.ino)
+}
+
+fn save(dir: &Path, name: &str, img: &Image) -> String {
+    let p = dir.join(name);
+    std::fs::write(&p, &img.bytes).unwrap();
+    p.to_str().unwrap().to_string()
+}
+
+/// Extrae todo a una carpeta nueva.
+fn extract(dir: &Path, img: &str, extra: &[&str]) -> (i32, String, String) {
+    let to = tempfile::tempdir_in(dir).unwrap().keep();
+    let mut a = vec!["btrfs-extract", img, "--to", to.to_str().unwrap()];
+    a.extend_from_slice(extra);
+    run(&a)
+}
+
+#[test]
+fn volume_anomalies_reach_every_command() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut img = small().0.finish();
+    img.patch_item(
+        objectid::ROOT_TREE,
+        Key::new(objectid::CSUM_TREE, key_type::ROOT_ITEM, 0),
+        true,
+        |k, _| k[8] += 1,
+    );
+    let p = save(tmp.path(), "a.img", &img);
+    let (code, _, err) = extract(tmp.path(), &p, &[]);
+    assert_eq!(code, 3, "{err}");
+    assert!(err.contains("csum_tree_missing"), "{err}");
+    assert!(err.contains("NO VERIFICADO"), "{err}");
+    let (code, out, err) = run(&["btrfs-ls", &p]);
+    assert_eq!(code, 3, "{err}");
+    assert!(out.contains("/x.bin"));
+    assert!(err.contains("csum_tree_missing"), "{err}");
+    for cmd in ["btrfs-ls", "btrfs-subvols"] {
+        let (code, out, _) = run(&[cmd, &p, "--json"]);
+        assert_eq!(code, 3, "{out}");
+        assert!(out.contains("\"code\":\"csum_tree_missing\""), "{out}");
+        assert!(out.contains("\"confidence\":\"suspicious\""), "{out}");
+    }
+}
+
+#[test]
+fn a_bad_extent_item_is_reported_by_the_extraction() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (b, ino) = small();
+    let mut img = b.finish();
+    img.patch_item(
+        objectid::FS_TREE,
+        Key::new(ino, key_type::EXTENT_DATA, 0),
+        true,
+        |_, d| d[20] = 3,
+    );
+    let p = save(tmp.path(), "b.img", &img);
+    let (code, _, err) = extract(tmp.path(), &p, &[]);
+    assert_eq!(code, 3, "{err}");
+    assert!(err.contains("bad_extent_item"), "{err}");
+}
+
+#[test]
+fn suspect_metadata_is_reported_by_the_extraction_and_the_listing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (b, ino) = small();
+    let mut img = b.finish();
+    img.patch_item(
+        objectid::FS_TREE,
+        Key::new(ino, key_type::EXTENT_DATA, 0),
+        false,
+        |_, d| d[20] = 2,
+    );
+    let p = save(tmp.path(), "c.img", &img);
+    let (code, _, err) = extract(tmp.path(), &p, &["--metadata-tolerant"]);
+    assert_eq!(code, 3, "{err}");
+    assert!(err.contains("extents_suspect"), "{err}");
+    // El directorio también sale de la hoja sospechosa.
+    for args in [
+        vec!["btrfs-ls", &p, "--metadata-tolerant", "--json"],
+        vec!["btrfs-ls", &p, "-r", "--metadata-tolerant", "--json"],
+    ] {
+        let (code, out, _) = run(&args);
+        assert_eq!(code, 3, "{out}");
+        assert!(out.contains("\"complete\":false"), "{out}");
+    }
+}
+
+#[test]
+fn malformed_directory_items_make_the_listing_incomplete() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut img = small().0.finish();
+    // `name_len` de la única entrada, tanto en DIR_INDEX como en DIR_ITEM (hash del nombre).
+    let hash = {
+        let mut c: u32 = !1;
+        for b in b"x.bin" {
+            c ^= u32::from(*b);
+            for _ in 0..8 {
+                c = (c >> 1) ^ (0x82F6_3B78 & (0u32.wrapping_sub(c & 1)));
+            }
+        }
+        u64::from(c)
+    };
+    for k in [
+        Key::new(256, key_type::DIR_INDEX, 2),
+        Key::new(256, key_type::DIR_ITEM, hash),
+    ] {
+        img.patch_item(objectid::FS_TREE, k, true, |_, d| d[27] = 200);
+    }
+    let p = save(tmp.path(), "d.img", &img);
+    for args in [
+        vec!["btrfs-ls", &p, "--json"],
+        vec!["btrfs-ls", &p, "-r", "--json"],
+    ] {
+        let (code, out, _) = run(&args);
+        assert_eq!(code, 3, "{out}");
+        assert!(out.contains("\"complete\":false"), "{out}");
+        assert!(out.contains("no interpretables"), "{out}");
+    }
+    assert_eq!(extract(tmp.path(), &p, &[]).0, 3);
+}
+
+#[test]
+fn repeated_directories_are_reported() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut b, _) = small();
+    let root = b.root();
+    let d = b.mkdir(root, "d");
+    // Entrada de `d` que vuelve al directorio raíz (ciclo).
+    let mut e = Key::new(256, key_type::INODE_ITEM, 0).to_bytes().to_vec();
+    e.extend_from_slice(&1u64.to_le_bytes());
+    e.extend_from_slice(&[0, 0, 5, 0, 2]);
+    e.extend_from_slice(b"ciclo");
+    b.raw_item(d.tree, Key::new(d.ino, key_type::DIR_INDEX, 2), e);
+    let p = save(tmp.path(), "e.img", &b.finish());
+    let (code, _, err) = extract(tmp.path(), &p, &[]);
+    assert_eq!(code, 3, "{err}");
+    assert!(err.contains("repetidos"), "{err}");
+    let (code, out, _) = run(&["btrfs-ls", &p, "-r", "--json"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("\"complete\":false"), "{out}");
+}
+
+#[test]
+fn unreadable_subvolumes_are_not_empty_directories() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut b, _) = small();
+    let root = b.root();
+    let sub = b.subvolume(root, "sub");
+    b.file(sub, "z.txt", Body::Inline(b"z".to_vec()), false);
+    let mut img = b.finish();
+    // Sin su ROOT_ITEM (la clave cambia de tipo) el subvolumen no se puede leer.
+    img.patch_item(
+        objectid::ROOT_TREE,
+        Key::new(sub.tree, key_type::ROOT_ITEM, 0),
+        true,
+        |k, _| k[8] += 1,
+    );
+    let p = save(tmp.path(), "f.img", &img);
+    let (code, _, err) = extract(tmp.path(), &p, &[]);
+    assert_eq!(code, 3, "{err}");
+    assert!(err.contains("subvolume_unreadable"), "{err}");
+    let (code, out, _) = run(&["btrfs-ls", &p, "--json"]);
+    assert_eq!(code, 3, "{out}");
 }

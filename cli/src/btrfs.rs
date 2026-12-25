@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use mr_api::mr_fs_btrfs::items::uuid_string;
 use mr_api::mr_fs_btrfs::{
-    BtrfsVolume, Confidence, CopyPolicy, DirEntry, EntryTarget, Mode, OpenOptions, RangeState,
-    RootChoice, RootSource, SuperChoice, Timespec, DEFAULT_FILL,
+    BtrfsVolume, Confidence, CopyPolicy, DirEntry, EntryIssue, EntryTarget, Mode, OpenOptions,
+    RangeState, RootChoice, RootSource, SuperChoice, Timespec, DEFAULT_FILL,
 };
 use mr_api::task::TaskState;
 use mr_api::{BtrfsApiError, BtrfsExtractRequest};
@@ -39,15 +39,18 @@ VOLÚMENES BTRFS (btrfs-info, btrfs-subvols, btrfs-ls, btrfs-extract):
   btrfs-info: superbloque usado y estado de sus copias, características, raíces de respaldo,
   chunks con su perfil, dispositivos y anomalías. Código 3 si la confianza es sospechosa.
   btrfs-subvols: subvolúmenes e instantáneas con su ruta, solo lectura y origen. Código 3 si el
-  árbol de raíces no se pudo recorrer entero.
+  árbol de raíces no se pudo recorrer entero o la confianza es sospechosa.
   btrfs-ls: entradas con tipo, tamaño, fecha de modificación y problemas; los subvolúmenes se
-  recorren como directorios. Código 3 si algún directorio está incompleto.
+  recorren como directorios. Código 3 si algún directorio está incompleto, si alguna entrada no
+  es fiable o si la confianza del volumen es sospechosa.
   btrfs-extract: copia los ficheros de las RUTAS («/» por defecto) con su estructura a DIR, que se
   crea si no existe y nunca puede ser el origen ni estar dentro de él; nunca se sustituye un
   fichero existente (« (2)»). Los enlaces simbólicos y ficheros especiales se omiten y se
   informan. Los bytes sin datos (ilegibles, sin mapa, comprimidos dañados o no soportados) y,
   salvo las opciones, los posiblemente sobrescritos y los de checksum erróneo llevan el patrón
-  BAD!. Código 0 si todo es fiable, 3 si algún fichero no lo es, 1 si alguno no se pudo escribir.
+  BAD!. Los bytes cuyo checksum falta se escriben y se informan («no verificado»). Código 0 si
+  todo es fiable, 3 si algún fichero o directorio no lo es o la confianza del volumen es
+  sospechosa, 1 si alguno no se pudo escribir.
 ";
 
 struct BtrfsArgs {
@@ -196,6 +199,44 @@ fn hex16(u: &[u8; 16]) -> String {
     uuid_string(u)
 }
 
+fn anomalies_json(vol: &BtrfsVolume) -> String {
+    let v: Vec<String> = vol
+        .info()
+        .anomalies
+        .iter()
+        .map(|a| {
+            format!(
+                "{{\"code\":\"{}\",\"severity\":\"{}\",\"text\":{}}}",
+                a.code(),
+                severity_name(a.severity()),
+                json_str(&a.to_string())
+            )
+        })
+        .collect();
+    v.join(",")
+}
+
+/// Anomalías del volumen por la salida de errores (listados y extracción).
+fn print_anomalies(vol: &BtrfsVolume) {
+    for a in &vol.info().anomalies {
+        eprintln!(
+            "ANOMALÍA [{}] {}: {a}",
+            a.code(),
+            severity_name(a.severity())
+        );
+    }
+}
+
+/// Código 3 si la confianza del volumen es sospechosa.
+fn check_confidence(vol: &BtrfsVolume) -> Result<(), (u8, String)> {
+    match vol.info().confidence() {
+        Confidence::Suspicious(_) | Confidence::Invalid(_) => {
+            Err((3, "volumen con anomalías sospechosas".into()))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn info(vol: &BtrfsVolume, json: bool) -> Result<(), (u8, String)> {
     let i = vol.info();
     let sb = &i.superblock;
@@ -265,18 +306,6 @@ fn info(vol: &BtrfsVolume, json: bool) -> Result<(), (u8, String)> {
                 )
             })
             .collect();
-        let anomalies: Vec<String> = i
-            .anomalies
-            .iter()
-            .map(|a| {
-                format!(
-                    "{{\"code\":\"{}\",\"severity\":\"{}\",\"text\":{}}}",
-                    a.code(),
-                    severity_name(a.severity()),
-                    json_str(&a.to_string())
-                )
-            })
-            .collect();
         let feats: Vec<String> = features.iter().map(|f| json_str(f)).collect();
         println!(
             "{{\"label\":{},\"fsid\":\"{}\",\"mode\":\"{}\",\"super_used\":{},\"generation\":{},\"view_generation\":{},\"root_source\":\"{source}\",\"sectorsize\":{},\"nodesize\":{},\"csum_type\":\"{}\",\"total_bytes\":{},\"bytes_used\":{},\"num_devices\":{},\"devid\":{},\"incompat\":[{}],\"log_tree\":{},\"copies\":[{}],\"backup_roots\":[{}],\"chunks\":[{}],\"devices\":[{}],\"anomalies\":[{}],\"confidence\":\"{}\"}}",
@@ -299,7 +328,7 @@ fn info(vol: &BtrfsVolume, json: bool) -> Result<(), (u8, String)> {
             backups.join(","),
             chunks.join(","),
             devices.join(","),
-            anomalies.join(","),
+            anomalies_json(vol),
             confidence_name(&conf)
         );
     } else {
@@ -365,10 +394,7 @@ fn info(vol: &BtrfsVolume, json: bool) -> Result<(), (u8, String)> {
         }
         println!("Confianza: {}", confidence_name(&conf));
     }
-    if matches!(conf, Confidence::Suspicious(_) | Confidence::Invalid(_)) {
-        return Err((3, "volumen con anomalías sospechosas".into()));
-    }
-    Ok(())
+    check_confidence(vol)
 }
 
 fn time_text(t: Option<Timespec>) -> String {
@@ -400,12 +426,15 @@ fn subvols(vol: &BtrfsVolume, json: bool) -> Result<(), (u8, String)> {
             })
             .collect();
         println!(
-            "{{\"default\":{},\"complete\":{},\"subvolumes\":[{}]}}",
+            "{{\"default\":{},\"complete\":{},\"subvolumes\":[{}],\"anomalies\":[{}],\"confidence\":\"{}\"}}",
             l.default.map_or("null".into(), |d| d.to_string()),
-            l.outcome.complete,
-            v.join(",")
+            l.is_complete(),
+            v.join(","),
+            anomalies_json(vol),
+            confidence_name(&vol.info().confidence())
         );
     } else {
+        print_anomalies(vol);
         for s in &l.subvolumes {
             let mut flags = Vec::new();
             if s.root.readonly() {
@@ -439,11 +468,17 @@ fn subvols(vol: &BtrfsVolume, json: bool) -> Result<(), (u8, String)> {
         for i in &l.outcome.issues {
             eprintln!("PROBLEMA: {i}");
         }
+        if l.malformed_items > 0 {
+            eprintln!(
+                "PROBLEMA: {} elementos del árbol de raíces no interpretables",
+                l.malformed_items
+            );
+        }
     }
-    if !l.outcome.complete {
+    if !l.is_complete() {
         return Err((3, "árbol de raíces incompleto".into()));
     }
-    Ok(())
+    check_confidence(vol)
 }
 
 fn entry_flags(e: &DirEntry) -> Vec<String> {
@@ -519,41 +554,44 @@ fn ls(
             entry_line(p, e)
         }
     };
+    // Una entrada sin su contenido o de un nodo sospechoso también hace el listado no fiable.
+    let doubtful = |e: &DirEntry| {
+        e.issues
+            .iter()
+            .any(|i| i.is_loss() || *i == EntryIssue::Suspect)
+    };
+    if let Some(e) = &r.entry {
+        incomplete |= doubtful(e);
+    }
     match (&r.entry, r.id) {
         (Some(e), _) if !e.is_dir() => lines.push(line(&base, e)),
         (_, None) => {}
         (_, Some(dir)) => {
             if recursive {
+                let mut bad_entries = false;
                 let s = vol
                     .walk(dir, &base, &mut |it| {
+                        bad_entries |= doubtful(&it.entry);
                         lines.push(line(&it.path, &it.entry));
                         true
                     })
                     .map_err(|e| (1u8, e.to_string()))?
                     .ok_or((1u8, "cancelado".to_string()))?;
-                for p in s.problems {
-                    incomplete |= !p.complete;
-                    for i in &p.issues {
-                        problems.push(format!("{}: {i}", p.path));
-                    }
-                    if !p.complete {
-                        problems.push(format!("{}: listado incompleto", p.path));
-                    }
+                incomplete |= bad_entries || !s.is_reliable();
+                for p in &s.problems {
+                    let text = p.messages().join("; ");
+                    problems.push(format!("{}: {text}", p.path));
                 }
-                if s.cycles > 0 {
-                    problems.push(format!("{} directorios repetidos no seguidos", s.cycles));
-                }
+                problems.extend(s.messages());
             } else {
                 let l = mr_api::btrfs_list_dir(vol, dir).map_err(err)?;
-                incomplete = !l.outcome.complete;
                 for e in &l.entries {
+                    incomplete |= doubtful(e);
                     lines.push(line(&format!("{base}/{}", e.display_name()), e));
                 }
-                for i in &l.outcome.issues {
-                    problems.push(i.to_string());
-                }
-                if incomplete {
-                    problems.push("listado incompleto (nodos no utilizables)".into());
+                if let Some(p) = l.problem(&base) {
+                    incomplete |= !p.is_reliable();
+                    problems.extend(p.messages());
                 }
             }
         }
@@ -561,12 +599,15 @@ fn ls(
     if json {
         let pj: Vec<String> = problems.iter().map(|p| json_str(p)).collect();
         println!(
-            "{{\"entries\":[{}],\"problems\":[{}],\"complete\":{}}}",
+            "{{\"entries\":[{}],\"problems\":[{}],\"complete\":{},\"anomalies\":[{}],\"confidence\":\"{}\"}}",
             lines.join(","),
             pj.join(","),
-            !incomplete
+            !incomplete,
+            anomalies_json(vol),
+            confidence_name(&vol.info().confidence())
         );
     } else {
+        print_anomalies(vol);
         for l in &lines {
             println!("{l}");
         }
@@ -575,9 +616,12 @@ fn ls(
         }
     }
     if incomplete {
-        return Err((3, "algún directorio no se pudo leer entero".into()));
+        return Err((
+            3,
+            "algún directorio no se pudo leer entero o tiene entradas no fiables".into(),
+        ));
     }
-    Ok(())
+    check_confidence(vol)
 }
 
 fn extract_cmd(
@@ -586,6 +630,7 @@ fn extract_cmd(
     to: &Path,
     req: BtrfsExtractRequest,
 ) -> Result<(), (u8, String)> {
+    print_anomalies(&vol);
     let t = mr_api::start_btrfs_extract_task(src, vol, to.to_path_buf(), req)
         .map_err(|e| (1u8, e.to_string()))?;
     let s = t.wait().map_err(|e| (1u8, e.to_string()))?;
@@ -611,6 +656,13 @@ fn extract_cmd(
                 format!(" [{}]", flags.join("; "))
             }
         );
+        if !f.issues.is_empty() {
+            eprintln!(
+                "  {}: extents con problemas: {}",
+                f.source,
+                f.issues.join(", ")
+            );
+        }
         for r in f.report.untrusted.iter().take(20) {
             eprintln!("  {}: {r}", f.source);
         }
@@ -646,6 +698,9 @@ fn extract_cmd(
                 s.incomplete_files()
             ),
         ));
+    }
+    if s.is_suspicious() {
+        return Err((3, "volumen con anomalías sospechosas".into()));
     }
     Ok(())
 }
