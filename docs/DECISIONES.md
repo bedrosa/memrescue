@@ -1062,12 +1062,15 @@ compresión, y cómo se ofrecen las versiones anteriores. Investigación con fue
    había al hacer una instantánea. La lista de subvolúmenes da ruta, padre, solo lectura,
    instantánea de qué (por `parent_uuid`), borrado pendiente y el subvolumen por defecto.
 6. **Huecos como Linux, solo con la lista completa**: sin extent, un tramo se lee como ceros solo si
-   la lista de extents del fichero se leyó entera; si faltan nodos es `unmapped`.
-7. **Estados de tramo** `verified`, `data`, `sparse` (fiables); `suspect`, `possibly_overwritten`,
-   `checksum_mismatch` (bytes del disco no fiables: los dos últimos con patrón salvo
+   la lista de extents del fichero se leyó entera; si faltan nodos o hay un extent no interpretable
+   es `unmapped`. Los ceros que dependen de un nodo sospechoso son `suspect`, no `sparse`.
+7. **Estados de tramo** `verified`, `data`, `sparse` (fiables); `suspect`, `unverified`,
+   `possibly_overwritten`, `checksum_mismatch` (bytes del disco no fiables: los dos últimos con
+   patrón salvo
    `include_reallocated_bytes` o `include_mismatched_bytes`); `unreadable`, `unmapped`,
    `outside_source`, `damaged` y `unsupported` (siempre patrón). Un sector ilegible nunca se presenta
-   como dato.
+   como dato. `data` es solo para ficheros `nodatasum`: si falta el checksum de un fichero que debe
+   tenerlo (Linux daría error de lectura), sus bytes se escriben como `unverified`, no fiables.
 8. **Raíces de respaldo** como vista de una generación anterior (`--generation`), y como respaldo
    automático si la raíz actual no se lee (anomalía sospechosa). En una vista anterior los datos sin
    checksum correcto son `possibly_overwritten`, porque sus bloques pudieron reutilizarse.
@@ -1078,7 +1081,10 @@ compresión, y cómo se ofrecen las versiones anteriores. Investigación con fue
 10. **API sin tocar la ABI**: errores `BtrfsApiError` convertidos al `ApiError` existente; la
     extracción escribe solo ficheros regulares en una carpeta validada (`prepare_root`, `ApiSink`,
     `create_output`) e informa los omitidos. CLI `btrfs-info`, `btrfs-subvols`, `btrfs-ls` y
-    `btrfs-extract` con los códigos de salida de ADR-034.
+    `btrfs-extract` con los códigos de salida de ADR-034; las anomalías del volumen y los problemas
+    de disposición llegan a todos los comandos y una confianza sospechosa da código 3. Los
+    recorridos tienen límites (rutas de 32 KiB; 4 194 304 entradas y 512 MiB de rutas en total) y lo
+    que se corta se informa.
 11. **Pruebas**: generador sintético propio (`testvol`, independiente del lector) para las unitarias
     y el fuzzing; corpus generado con `mkfs.btrfs` y poblado por el controlador de Linux en un
     ejecutor Ubuntu desechable (workflow `btrfs-corpus.yml`), con el propio controlador montado en

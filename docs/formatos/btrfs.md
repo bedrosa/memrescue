@@ -72,16 +72,24 @@ sigue con el resto del árbol y se informa incompleto (como mucho 1000 problemas
 - Un subvolumen cuelga de un directorio solo si su `ROOT_REF` (padre, directorio y nombre) coincide;
   si no (por ejemplo, un subvolumen anidado dentro de una instantánea) se presenta como directorio
   vacío con `subvolume_not_linked`, como Linux.
-- Límites: 2 097 152 entradas por directorio, profundidad 4096, ciclos detectados.
+- Si el árbol de raíces no se pudo leer donde estaría la referencia, o falta la raíz del
+  subvolumen, la entrada es `subvolume_unreadable` (no un directorio vacío).
+- Límites: 2 097 152 entradas por directorio; profundidad 4096 y rutas de 32 KiB (en un directorio
+  más profundo no se entra); 4 194 304 entradas y 512 MiB de rutas por recorrido o extracción
+  (`WalkLimits`); ciclos detectados. Todo lo que se corta se cuenta en `WalkSummary`, se informa y da
+  código 3.
+- Un listado no es completo si faltan nodos, hay elementos no interpretables, se alcanzó un límite, se
+  repite un directorio, sale de nodos sospechosos o alguna entrada no tiene su inodo o su subvolumen.
 
 ## Estados de los tramos de un fichero
 
 | Estado | Fiable | Se escribe | Significado |
 |---|---|---|---|
 | `verified` | Sí | Bytes | Checksum de datos correcto |
-| `data` | Sí | Bytes | Sin checksum (fichero `nodatasum` o en línea) |
-| `sparse` | Sí | Ceros | Hueco o extent reservado |
-| `suspect` | No | Bytes | De nodos aceptados en tolerante |
+| `data` | Sí | Bytes | Sin checksum porque el fichero es `nodatasum` (con su inodo comprobado) |
+| `sparse` | Sí | Ceros | Hueco o extent reservado, según metadatos comprobados |
+| `suspect` | No | Bytes o ceros | De nodos aceptados en tolerante, huecos y reservados incluidos |
+| `unverified` | No | Bytes | Falta el checksum de un fichero que debe tenerlo: nodo de checksums dañado o sospechoso, elemento ausente, sin árbol de checksums o tipo no soportado |
 | `possibly_overwritten` | No | Patrón salvo `include_reallocated_bytes` | Vista de una generación anterior sin verificar |
 | `checksum_mismatch` | No | Patrón salvo `include_mismatched_bytes` | Checksum de datos incorrecto en todas las copias |
 | `unreadable` | No | Patrón | Sectores ilegibles (con su LBA) |
@@ -91,12 +99,22 @@ sigue con el resto del árbol y se informa incompleto (como mucho 1000 problemas
 | `unsupported` | No | Patrón | LZO, zstd, cifrado u otra codificación |
 
 El patrón de relleno por defecto es `BAD!`. Sin extent, un tramo se lee como ceros solo si la lista
-de extents del fichero está completa (como Linux); si no, es `unmapped`.
+de extents del fichero está completa (como Linux); si no, es `unmapped`. Un elemento de extent no
+interpretable (tipo desconocido, truncado, de longitud cero o que se sale del espacio de
+direcciones) hace incompleta la lista (`bad_extent_item` y `extents_incomplete`), y lo que le falte a
+un extent en línea respecto a su tamaño declarado es `damaged`. Un extent o una banda cuya dirección
+se sale de los 64 bits es `unmapped`.
+
+Un fichero extraído solo cuenta como fiable si todos sus tramos lo son y su disposición no tiene
+problemas (`bad_extent_item`, `extent_overlap`, `too_many_extents`, `extents_incomplete`,
+`extents_suspect`).
 
 ## Límites de memoria
 
 Lectura de 16 MiB como mucho por llamada y copia por trozos de 1 MiB; caché de nodos de 32 MiB;
-extents comprimidos de 4 MiB como mucho (entrada y salida).
+extents comprimidos de 4 MiB como mucho (entrada y salida). El plan de una extracción guarda por
+entrada su ruta, su nombre y la posición de su directorio, dentro de los límites del recorrido; las
+rutas de subvolúmenes se reconstruyen hasta 32 KiB cada una y 64 MiB en total.
 
 ## API y CLI
 
@@ -107,14 +125,19 @@ solo ficheros regulares en una carpeta validada; enlaces simbólicos, dispositiv
 omiten e informan.
 
 CLI: `btrfs-info`, `btrfs-subvols`, `btrfs-ls` y `btrfs-extract` (`memrescue-cli help btrfs`).
-Código de salida 0 si todo es fiable, 3 si algo no lo es o la confianza es sospechosa, 1 con
-errores y 2 con argumentos incorrectos.
+Código de salida 0 si todo es fiable, 3 si algo no lo es o la confianza es sospechosa (en los cuatro
+comandos), 1 con errores y 2 con argumentos incorrectos. `btrfs-subvols`, `btrfs-ls` y
+`btrfs-extract` escriben las anomalías del volumen por la salida de errores, y el JSON de los dos
+primeros lleva `anomalies` y `confidence`; `BtrfsExtractSummary` tiene los mismos campos. Los
+problemas de disposición de cada fichero se escriben con su código.
 
 ## Pruebas
 
 - Unitarias con el generador sintético `testvol` (independiente del lector): volúmenes ricos con
   varios checksums, tamaños de nodo, DUP y sin `NO_HOLES`; copias dañadas; sectores ilegibles;
-  superbloques; características no soportadas; raíces de respaldo; volúmenes al azar (fuzzing).
+  superbloques; características no soportadas; raíces de respaldo; checksums ausentes; extents no
+  interpretables o cerca del límite de direcciones; ceros de nodos sospechosos; cadenas de
+  directorios profundas; volúmenes al azar (fuzzing).
 - Corpus (`.github/workflows/btrfs-corpus.yml`): imágenes de `mkfs.btrfs` pobladas por el
   controlador de Linux; el lector y la CLI se comparan con el controlador montado en solo lectura y
   con `btrfs restore`.
