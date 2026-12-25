@@ -97,6 +97,7 @@ impl CloneJob {
                     pass: 1,
                     pos,
                 },
+                finalized: false,
                 map: CloneMap::new(units),
             },
         })
@@ -116,6 +117,14 @@ impl CloneJob {
     /// Texto del registro (con metadatos) o del mapfile limpio (sin ellos).
     pub fn render(&self, now: u64, with_meta: bool) -> String {
         self.log.render(now, with_meta)
+    }
+
+    /// Longitud mínima que tiene un fichero del destino con los bytes `[start, end)` de la imagen
+    /// según el registro: hasta el último byte escrito, sin contar lo no intentado ni lo que el
+    /// origen `src` declara disperso (se da por copiado sin escribirlo). Un fichero más corto ha
+    /// perdido datos que el registro da por escritos.
+    pub fn min_written_len(&self, src: &dyn mr_io::BlockDevice, start: u64, end: u64) -> u64 {
+        engine::min_written_len(&self.log, src, start, end)
     }
 
     /// `true` si todas las fases terminaron.

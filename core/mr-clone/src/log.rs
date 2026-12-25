@@ -166,6 +166,9 @@ pub struct CloneLog {
     pub dest: DestMeta,
     pub options: CloneOptions,
     pub position: Position,
+    /// El destino ya se llevó una vez a su tamaño final (al terminar o al cancelar): desde
+    /// entonces cada parte mide exactamente lo suyo, porque ninguna escritura la acorta.
+    pub finalized: bool,
     pub map: CloneMap,
 }
 
@@ -327,6 +330,10 @@ impl CloneLog {
             kv("destino.ruta", self.dest.path.clone());
             kv("destino.tamano_parte", self.dest.part_size.to_string());
             kv("destino.partes", self.dest.parts.to_string());
+            kv(
+                "destino.finalizado",
+                if self.finalized { "si" } else { "no" }.into(),
+            );
             kv("opciones.direccion", self.options.direction.code().into());
             kv("opciones.bloque", self.options.block_sectors.to_string());
             kv("opciones.salto", self.options.jump_sectors.to_string());
@@ -461,6 +468,18 @@ impl CloneLog {
                 phase.as_char()
             )));
         }
+        let finalized = match kv.get("destino.finalizado").map(String::as_str) {
+            Some("si") => true,
+            Some("no") => false,
+            Some(other) => {
+                return Err(LogError::Value {
+                    key: "destino.finalizado",
+                    value: other.into(),
+                })
+            }
+            // Sin la clave, un registro terminado se supone finalizado (lo más estricto).
+            None => phase == Phase::Finished,
+        };
         let log = CloneLog {
             id: get("id")?,
             engine: get("motor")?,
@@ -478,6 +497,7 @@ impl CloneLog {
                 pass: mf.current_pass,
                 pos,
             },
+            finalized,
             map,
         };
         crate::engine::validate_options(&log.options, sector_size)
@@ -536,6 +556,7 @@ pub(crate) mod tests {
                 pass: 2,
                 pos: 6,
             },
+            finalized: false,
             map,
         }
     }
@@ -576,6 +597,7 @@ pub(crate) mod tests {
             text.replace("0x00000C00     ?", "0x00000C01     ?"),
             text.replace("origen.tamano=5220", "origen.tamano=9999"),
             text.replace("opciones.bloque=2048", "opciones.bloque=0"),
+            text.replace("destino.finalizado=no", "destino.finalizado=x"),
         ];
         for (i, t) in cases.iter().enumerate() {
             assert_ne!(t, &text, "caso {i} no cambia nada");

@@ -263,6 +263,69 @@ fn writer_loop(target: &mut dyn CloneTarget, rx: Receiver<Msg>) {
     }
 }
 
+/// Subtramos `[x, y)` de `[a, b)` con datos (`true`) o dispersos (`false`). Si la consulta
+/// falla o es incoherente, todo se trata como datos (nunca se supone disperso).
+fn allocation(src: &dyn BlockDevice, a: u64, b: u64) -> Vec<(u64, u64, bool)> {
+    let full = src.sector_count().min(b);
+    let mut out = Vec::new();
+    if a < full {
+        let runs = src.allocation(a, full - a).ok().filter(|r| {
+            let mut next = a;
+            for &(s, c, _) in r {
+                if s != next || c == 0 {
+                    return false;
+                }
+                next = s.saturating_add(c);
+            }
+            next == full
+        });
+        match runs {
+            Some(runs) => {
+                for (s, c, kind) in runs {
+                    out.push((s, s + c, kind == Allocation::Data));
+                }
+            }
+            None => out.push((a, full, true)),
+        }
+    }
+    if full.max(a) < b {
+        out.push((full.max(a), b, true));
+    }
+    out
+}
+
+/// Sectores por consulta de asignación en [`min_written_len`] (memoria acotada).
+const ALLOCATION_WINDOW: u64 = 1 << 16;
+
+/// Ver [`crate::CloneJob::min_written_len`]. Recorre el mapa desde el final de `[start, end)`.
+pub(crate) fn min_written_len(log: &CloneLog, src: &dyn BlockDevice, start: u64, end: u64) -> u64 {
+    let g = log.geometry;
+    let ss = u64::from(g.sector_size);
+    let first = start / ss;
+    let mut top = end.div_ceil(ss).min(g.units());
+    while top > first {
+        // Tramo escrito más alto por debajo de `top`.
+        let Some((s, e)) = Status::ALL
+            .into_iter()
+            .filter(|&st| st != Status::NonTried)
+            .filter_map(|st| log.map.next_backward(top, st))
+            .max_by_key(|&(_, e)| e)
+        else {
+            return 0;
+        };
+        let e = e.min(top);
+        let s = s.max(first).max(e.saturating_sub(ALLOCATION_WINDOW));
+        if s >= e {
+            return 0;
+        }
+        if let Some(&(_, y, _)) = allocation(src, s, e).iter().rev().find(|r| r.2) {
+            return g.offset(y).min(end).saturating_sub(start);
+        }
+        top = s;
+    }
+    0
+}
+
 struct Engine<'a, 'w> {
     log: &'a mut CloneLog,
     src: &'a dyn BlockDevice,
@@ -487,42 +550,11 @@ impl<'a, 'w> Engine<'a, 'w> {
         self.w.write(off, &fill)
     }
 
-    /// Subtramos `[x, y)` de `[a, b)` con datos (`true`) o dispersos (`false`). Si la consulta
-    /// falla o es incoherente, todo se trata como datos (nunca se supone disperso).
-    fn allocation(&self, a: u64, b: u64) -> Vec<(u64, u64, bool)> {
-        let full = self.src.sector_count().min(b);
-        let mut out = Vec::new();
-        if a < full {
-            let runs = self.src.allocation(a, full - a).ok().filter(|r| {
-                let mut next = a;
-                for &(s, c, _) in r {
-                    if s != next || c == 0 {
-                        return false;
-                    }
-                    next = s.saturating_add(c);
-                }
-                next == full
-            });
-            match runs {
-                Some(runs) => {
-                    for (s, c, kind) in runs {
-                        out.push((s, s + c, kind == Allocation::Data));
-                    }
-                }
-                None => out.push((a, full, true)),
-            }
-        }
-        if full.max(a) < b {
-            out.push((full.max(a), b, true));
-        }
-        out
-    }
-
     fn execute(&mut self, w: Work) -> Result<Option<u64>, CloneError> {
         match w {
             Work::Copy { a, b, failed_pos } => {
                 let mut failed = false;
-                for (x, y, data) in self.allocation(a, b) {
+                for (x, y, data) in allocation(self.src, a, b) {
                     if !data {
                         self.log.map.set(x, y, Status::Finished)?;
                     } else if self.read(x, y) {
@@ -561,6 +593,7 @@ impl<'a, 'w> Engine<'a, 'w> {
             if self.obs.cancelled() {
                 self.update_progress();
                 self.w.finish(self.log.geometry.size)?;
+                self.log.finalized = true;
                 self.checkpoint()?;
                 return Ok(RunStatus::Cancelled);
             }
@@ -582,6 +615,7 @@ impl<'a, 'w> Engine<'a, 'w> {
             }
         }
         self.w.finish(self.log.geometry.size)?;
+        self.log.finalized = true;
         self.update_progress();
         self.checkpoint()?;
         self.obs.progress(&self.progress);

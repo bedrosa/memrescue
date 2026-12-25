@@ -5,8 +5,8 @@
 //!   externos, ni una ruta de dispositivo, ni un directorio) y **no pueden existir**: las partes se
 //!   crean en exclusiva (`create_new`) y el registro se publica con [`crate::create_output`].
 //! - **Reanudación**: solo se abren para escribir los ficheros que nombra el registro, que deben
-//!   existir, ser ficheros normales, no superar su tamaño y volver a pasar
-//!   [`crate::check_output_path`]; el registro debe describir este mismo origen (ruta canónica,
+//!   existir, ser ficheros normales, tener el tamaño que implica el registro, no ser el origen con
+//!   otro nombre (enlace duro) y volver a pasar [`crate::check_output_path`]; el registro debe describir este mismo origen (ruta canónica,
 //!   tamaño, sector y rango). Nunca se trunca nada.
 //! - El primer fichero del destino se bloquea en exclusiva mientras dura el clonado (dos clonados
 //!   no pueden escribir en el mismo destino).
@@ -260,6 +260,137 @@ fn check_outputs(src: &Source, all: &[PathBuf], must_not_exist: &[PathBuf]) -> R
     Ok(())
 }
 
+/// Comprueba que ninguno de los ficheros `files` (abiertos para escribir; `parts` son sus rutas)
+/// es el origen con otro nombre (enlace duro), que [`check_output_path`] no detecta en Windows.
+/// Se comprueba sobre los ficheros ya abiertos y antes de escribir nada; si la identidad no se
+/// puede averiguar, se rechaza.
+fn check_not_source(src: &Source, files: &[File], parts: &[PathBuf]) -> Result<()> {
+    let info = src.info();
+    let main = (!info.path.as_os_str().is_empty()).then_some(&info.path);
+    let sources = main
+        .into_iter()
+        .chain(&info.segments)
+        .chain(&info.external_files);
+    identity::check(sources, files, parts)
+}
+
+fn unverifiable(out: &Path, reason: String) -> ApiError {
+    ApiError::OutputNotVerifiable {
+        output: out.to_path_buf(),
+        reason,
+    }
+}
+
+#[cfg(unix)]
+mod identity {
+    use super::*;
+    use std::os::unix::fs::MetadataExt;
+
+    /// Compara dispositivo e inodo.
+    pub fn check<'a>(
+        sources: impl Iterator<Item = &'a PathBuf>,
+        files: &[File],
+        parts: &[PathBuf],
+    ) -> Result<()> {
+        let mut ids = std::collections::BTreeMap::new();
+        for (f, p) in files.iter().zip(parts) {
+            let md = f.metadata().map_err(|e| unverifiable(p, e.to_string()))?;
+            ids.insert((md.dev(), md.ino()), p);
+        }
+        for s in sources {
+            let md = std::fs::metadata(s)
+                .map_err(|e| unverifiable(&parts[0], format!("{}: {e}", s.display())))?;
+            if let Some(p) = ids.get(&(md.dev(), md.ino())) {
+                return Err(ApiError::InvalidArgument(format!(
+                    "la salida {} es el propio origen: nunca se escribe sobre él",
+                    p.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// En Windows el índice del fichero no está en Rust estable sin `unsafe`, pero los modos de uso
+/// compartido son del fichero, no del nombre: con los destinos abiertos para escribir, abrir un
+/// fichero del origen sin compartir la escritura falla si es uno de ellos.
+#[cfg(windows)]
+mod identity {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const FILE_SHARE_READ: u32 = 1;
+    const FILE_SHARE_DELETE: u32 = 4;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+
+    /// `true` si alguien (este proceso incluido) tiene `p` abierto para escribir.
+    fn open_for_write(p: &Path) -> std::io::Result<bool> {
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+            .open(p)
+        {
+            Ok(_) => Ok(false),
+            Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => Ok(true),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn check<'a>(
+        sources: impl Iterator<Item = &'a PathBuf>,
+        _files: &[File],
+        parts: &[PathBuf],
+    ) -> Result<()> {
+        // Control: los destinos, que sí están abiertos para escribir, tienen que dar positivo. Si
+        // no, el sistema de ficheros no aplica los modos compartidos y no se puede saber.
+        for p in parts {
+            match open_for_write(p) {
+                Ok(true) => {}
+                Ok(false) => {
+                    return Err(unverifiable(
+                        p,
+                        "no se puede comprobar que no sea el origen con otro nombre (el sistema \
+                         de ficheros no aplica los modos de uso compartido)"
+                            .into(),
+                    ))
+                }
+                Err(e) => return Err(unverifiable(p, e.to_string())),
+            }
+        }
+        for s in sources {
+            match open_for_write(s) {
+                Ok(false) => {}
+                Ok(true) => {
+                    return Err(ApiError::InvalidArgument(format!(
+                        "el fichero del origen {} está abierto para escribir: un destino es el \
+                         propio origen con otro nombre (enlace duro) u otro programa lo está \
+                         modificando; nunca se escribe sobre el origen",
+                        s.display()
+                    )))
+                }
+                Err(e) => return Err(unverifiable(&parts[0], format!("{}: {e}", s.display()))),
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+mod identity {
+    use super::*;
+
+    pub fn check<'a>(
+        _sources: impl Iterator<Item = &'a PathBuf>,
+        _files: &[File],
+        parts: &[PathBuf],
+    ) -> Result<()> {
+        Err(unverifiable(
+            &parts[0],
+            "esta plataforma no permite comprobar la identidad de los ficheros".into(),
+        ))
+    }
+}
+
 fn prepare(src: &Source, req: &CloneRequest) -> Result<Prepared> {
     mr_io::path_policy::check_lexical(&req.dest.to_string_lossy())?;
     let log_path = req
@@ -371,9 +502,20 @@ fn prepare_resume(
     log_path: PathBuf,
     exports: Vec<PathBuf>,
 ) -> Result<Prepared> {
-    let mismatch = |m: String| clone_error(mr_clone::CloneError::Mismatch(m));
     let text = read_bounded(&log_path)?;
-    let mut job = CloneJob::parse(&text).map_err(clone_error)?;
+    prepare_resume_from(src, req, log_path, exports, &text)
+}
+
+/// [`prepare_resume`] a partir del texto `text` leído del registro.
+fn prepare_resume_from(
+    src: &Source,
+    req: &CloneRequest,
+    log_path: PathBuf,
+    exports: Vec<PathBuf>,
+    text: &str,
+) -> Result<Prepared> {
+    let mismatch = |m: String| clone_error(mr_clone::CloneError::Mismatch(m));
+    let mut job = CloneJob::parse(text).map_err(clone_error)?;
     let log = job.log().clone();
     // El registro debe describir este origen.
     let info = src.info();
@@ -403,14 +545,21 @@ fn prepare_resume(
             req.dest.display()
         )));
     }
-    let parts = clone_part_paths(&req.dest, log.geometry.size, log.dest.part_size);
-    if parts.len() as u64 != u64::from(log.dest.parts) {
+    // Antes de construir la lista de partes: un registro dañado no puede pedir millones.
+    let part_size = log.dest.part_size;
+    let n = mr_clone::target::part_count(log.geometry.size, part_size);
+    if !part_size.is_multiple_of(u64::from(log.geometry.sector_size)) || n > MAX_CLONE_PARTS {
         return Err(mismatch(format!(
-            "el registro declara {} partes y su tamaño de parte da {}",
-            log.dest.parts,
-            parts.len()
+            "tamaño de parte no válido en el registro: {part_size}"
         )));
     }
+    if n != u64::from(log.dest.parts) {
+        return Err(mismatch(format!(
+            "el registro declara {} partes y su tamaño de parte da {n}",
+            log.dest.parts,
+        )));
+    }
+    let parts = clone_part_paths(&req.dest, log.geometry.size, part_size);
     let all: Vec<PathBuf> = parts
         .iter()
         .chain(std::iter::once(&log_path))
@@ -426,25 +575,57 @@ fn prepare_resume(
                 p.display()
             ))
         })?;
-        let max = if log.dest.part_size == 0 {
-            log.geometry.size
-        } else {
-            (log.geometry.size - i as u64 * log.dest.part_size).min(log.dest.part_size)
-        };
-        if !md.is_file() || md.len() > max {
-            return Err(mismatch(format!(
-                "{} no es el fichero del destino que describe el registro (no es un fichero \
-                 normal o mide más de {max} bytes)",
-                p.display()
-            )));
+        if !md.is_file() {
+            return Err(mismatch(format!("{} no es un fichero normal", p.display())));
         }
         let f = std::fs::OpenOptions::new()
             .write(true)
             .open(p)
             .map_err(io_err)?;
+        if i == 0 {
+            lock(&f, p)?;
+            // Otro clonado pudo avanzar o terminar entre la lectura del registro y el bloqueo: con
+            // un mapa viejo se volvería a leer (y quizá a rellenar) lo que ya copió.
+            if read_bounded(&log_path)? != text {
+                return Err(mismatch(
+                    "el registro cambió mientras se abría el destino (otro clonado lo estaba \
+                     usando); vuelva a intentarlo"
+                        .into(),
+                ));
+            }
+        }
         files.push(f);
     }
-    lock(&files[0], &parts[0])?;
+    check_not_source(src, &files, &parts)?;
+    for (i, (f, p)) in files.iter().zip(&parts).enumerate() {
+        let start = i as u64 * part_size;
+        let full = if part_size == 0 {
+            log.geometry.size
+        } else {
+            (log.geometry.size - start).min(part_size)
+        };
+        // Finalizado: tamaño exacto. Tras un corte: al menos hasta lo último escrito. Un fichero
+        // más corto ha perdido datos que el registro da por copiados y al terminar se rellenaría
+        // con ceros.
+        let min = if log.finalized {
+            full
+        } else {
+            job.min_written_len(src.as_ref(), start, start + full)
+        };
+        let len = f.metadata().map_err(io_err)?.len();
+        if len < min || len > full {
+            return Err(mismatch(format!(
+                "{} mide {len} bytes y según el registro debe medir {}: está truncado o no es \
+                 el fichero de este clonado",
+                p.display(),
+                if min == full {
+                    format!("{full}")
+                } else {
+                    format!("entre {min} y {full}")
+                }
+            )));
+        }
+    }
     if let Some(n) = req.retry_passes {
         job.set_retry_passes(n).map_err(clone_error)?;
     }
@@ -781,5 +962,170 @@ mod tests {
         let img = std::fs::read(&dest).unwrap();
         assert_eq!(img[20 * 512..21 * 512], data[20 * 512..21 * 512]);
         assert_eq!(&img[7 * 512..7 * 512 + 4], b"BAD!");
+    }
+
+    /// Clonado cancelado antes de copiar nada: destino a su tamaño final y registro sin terminar.
+    fn cancelled_clone(src: &Source, req: &CloneRequest) {
+        let ctx = TaskContext::detached();
+        ctx.cancel_for_tests();
+        let r = clone_source(src, req, &ctx).unwrap();
+        assert_eq!(r.summary.status, RunStatus::Cancelled);
+    }
+
+    fn resume_of(req: &CloneRequest) -> CloneRequest {
+        let mut r = req.clone();
+        r.resume = true;
+        r.bad_ranges = None;
+        r.mapfile = None;
+        r
+    }
+
+    #[test]
+    fn a_destination_that_became_a_hard_link_to_the_source_is_never_resumed() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = content(512 * 64);
+        let (p, src) = image(dir.path(), "origen.img", &data);
+        // También como una parte cualquiera de un destino dividido.
+        for (name, part_size, linked) in [
+            ("copia.img", 0, "copia.img"),
+            ("partes.img", 512 * 64, "partes.img.001"),
+        ] {
+            let mut req = CloneRequest::new(dir.path().join(name), 512);
+            req.part_size = part_size;
+            cancelled_clone(&src, &req);
+            let linked = dir.path().join(linked);
+            std::fs::remove_file(&linked).unwrap();
+            std::fs::hard_link(&p, &linked).unwrap();
+            let r = clone_source(&src, &resume_of(&req), &TaskContext::detached());
+            assert!(
+                matches!(&r, Err(ApiError::InvalidArgument(m)) if m.contains("origen")),
+                "{name}: {r:?}"
+            );
+            assert_eq!(std::fs::read(&p).unwrap(), data);
+        }
+    }
+
+    #[test]
+    fn a_truncated_destination_is_not_resumed_as_if_its_data_were_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = content(512 * 32);
+        let faulty = || {
+            let dev =
+                FaultyDevice::new(MemDevice::new(data.clone(), 512).unwrap()).with_flaky(20, 2);
+            crate::source_from_device(Arc::new(dev), "simulado")
+        };
+        for (i, (part_size, truncated, len)) in [
+            (0, "", 512 * 10),
+            (0, "", 0),
+            (0, "", 512 * 32 - 1),
+            (512 * 8, ".002", 0),
+            (512 * 8, ".004", 100),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            // Terminado con un ilegible que el reintento recuperaría.
+            let src = faulty();
+            let dest = dir.path().join(format!("copia{i}.img"));
+            let mut req = CloneRequest::new(&dest, 512);
+            req.part_size = part_size;
+            req.options.retry_passes = 0;
+            req.options.block_sectors = 8;
+            let r = clone_source(&src, &req, &TaskContext::detached()).unwrap();
+            assert_eq!(r.log.map.count(Status::Bad), 1);
+            let part = PathBuf::from(format!("{}{truncated}", dest.display()));
+            let f = std::fs::OpenOptions::new().write(true).open(&part).unwrap();
+            f.set_len(len).unwrap();
+            drop(f);
+            let mut retry = resume_of(&req);
+            retry.retry_passes = Some(1);
+            let r = clone_source(&src, &retry, &TaskContext::detached());
+            assert!(
+                matches!(&r, Err(ApiError::InvalidArgument(m)) if m.contains("no corresponde")),
+                "caso {i}: {r:?}"
+            );
+            assert_eq!(std::fs::metadata(&part).unwrap().len(), len, "caso {i}");
+        }
+        // Cancelado: el destino ya tenía su tamaño final.
+        let (_, src) = image(dir.path(), "origen.img", &data);
+        let req = CloneRequest::new(dir.path().join("cancelado.img"), 512);
+        cancelled_clone(&src, &req);
+        std::fs::write(&req.dest, b"").unwrap();
+        assert!(clone_source(&src, &resume_of(&req), &TaskContext::detached()).is_err());
+    }
+
+    /// Registro que quedaría tras un corte abrupto con `[0, copied)` y `[from, 32)` en el mapa.
+    fn crashed_log(src: &Source, req: &CloneRequest, done: &[(u64, u64)]) {
+        let mut log = read_clone_log(default_log_path(&req.dest)).unwrap();
+        for &(a, b) in done {
+            log.map.set(a, b, Status::Finished).unwrap();
+        }
+        let text = log
+            .render(now_secs(), true)
+            .replace("destino.finalizado=si", "destino.finalizado=no");
+        let mut f = create_output(src, &default_log_path(&req.dest), true).unwrap();
+        f.write_all(text.as_bytes()).unwrap();
+        f.commit().unwrap();
+    }
+
+    #[test]
+    fn after_a_crash_the_destination_must_reach_the_last_written_sector() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut data = content(512 * 32);
+        data[512 * 24..].fill(0);
+        let dev = FaultyDevice::new(MemDevice::new(data.clone(), 512).unwrap()).with_sparse(24, 8);
+        let src = crate::source_from_device(Arc::new(dev), "simulado");
+        // (nombre, tamaño del destino, se puede reanudar): copiados 0..10 y lo disperso, que no se
+        // escribe.
+        for (name, len, ok) in [
+            ("justo.img", 512 * 10, true),
+            ("corto.img", 512 * 10 - 1, false),
+            ("vacio.img", 0, false),
+        ] {
+            let req = CloneRequest::new(dir.path().join(name), 512);
+            cancelled_clone(&src, &req);
+            crashed_log(&src, &req, &[(0, 10), (24, 32)]);
+            std::fs::write(&req.dest, &data[..len]).unwrap();
+            let r = clone_source(&src, &resume_of(&req), &TaskContext::detached());
+            assert_eq!(r.is_ok(), ok, "{name}: {r:?}");
+            if ok {
+                assert_eq!(std::fs::read(&req.dest).unwrap(), data);
+            }
+        }
+    }
+
+    #[test]
+    fn a_log_that_changed_before_the_lock_is_not_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = content(512 * 64);
+        let (_, src) = image(dir.path(), "origen.img", &data);
+        let req = CloneRequest::new(dir.path().join("copia.img"), 512);
+        cancelled_clone(&src, &req);
+        let log_path = default_log_path(&req.dest);
+        let resume = resume_of(&req);
+        let stale = read_bounded(&log_path).unwrap();
+        // Otro proceso termina el clonado entre la lectura del registro y el bloqueo.
+        clone_source(&src, &resume, &TaskContext::detached()).unwrap();
+        let r = prepare_resume_from(&src, &resume, log_path, Vec::new(), &stale);
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn a_log_with_an_absurd_part_size_is_rejected_without_building_the_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, src) = image(dir.path(), "origen.img", &content(512 * 64));
+        let req = CloneRequest::new(dir.path().join("copia.img"), 512);
+        cancelled_clone(&src, &req);
+        let log_path = default_log_path(&req.dest);
+        let text = read_bounded(&log_path).unwrap();
+        for part in ["1", "513"] {
+            let t = text.replace("tamano_parte=0", &format!("tamano_parte={part}"));
+            std::fs::write(&log_path, t).unwrap();
+            let r = clone_source(&src, &resume_of(&req), &TaskContext::detached());
+            assert!(
+                matches!(&r, Err(ApiError::InvalidArgument(m)) if m.contains("tamaño de parte no válido")),
+                "{part}: {r:?}"
+            );
+        }
     }
 }
