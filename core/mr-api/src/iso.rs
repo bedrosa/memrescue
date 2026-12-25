@@ -178,7 +178,8 @@ pub struct IsoExtractSummary {
     pub directories: u64,
     /// Entradas que no se pudieron escribir: ruta en el volumen y motivo.
     pub failed: Vec<(String, String)>,
-    /// Entradas no escritas a propósito (enlaces simbólicos): ruta y motivo.
+    /// Entradas no escritas a propósito (enlaces simbólicos, directorios de otro volumen del
+    /// conjunto): ruta y motivo.
     pub skipped: Vec<(String, String)>,
     /// Problemas de los directorios recorridos: ruta y descripción.
     pub directory_problems: Vec<(String, String)>,
@@ -187,6 +188,12 @@ pub struct IsoExtractSummary {
 impl IsoExtractSummary {
     pub fn incomplete_files(&self) -> usize {
         self.files.iter().filter(|f| !f.is_complete()).count()
+    }
+
+    /// `true` si se escribió todo lo pedido, todo es íntegro y los directorios se leyeron sin
+    /// problemas (lo que falta por un directorio dañado no está en ninguna otra lista).
+    pub fn is_complete(&self) -> bool {
+        self.failed.is_empty() && self.incomplete_files() == 0 && self.directory_problems.is_empty()
     }
 }
 
@@ -210,11 +217,24 @@ impl<W: Write> Write for Counting<'_, W> {
     }
 }
 
-/// Elemento planificado: ruta relativa (componentes ya válidos en Windows) y entrada.
+/// Elemento planificado: directorio que lo contiene (índice en el plan; `None` = la carpeta de
+/// destino), nombre ya válido en Windows y entrada.
 struct Planned {
     source: String,
-    rel: Vec<String>,
+    parent: Option<usize>,
+    name: String,
     entry: DirEntry,
+}
+
+/// Nombre de destino de una entrada. Un fichero asociado tiene el mismo nombre que el principal: se
+/// distingue con un sufijo para que el principal conserve el suyo.
+fn entry_name(e: &DirEntry) -> String {
+    let name = dest_name(&e.units).name;
+    if e.is_associated() && !e.is_dir() {
+        with_suffix(&name, " (asociado)", false)
+    } else {
+        name
+    }
 }
 
 /// Extrae a la carpeta `dest` (que se crea si no existe) las entradas pedidas, conservando la
@@ -245,43 +265,35 @@ pub fn iso_extract(
     for p in &paths {
         let r = vol.resolve(p)?;
         let trimmed = p.trim_end_matches(['/', '\\']).to_string();
-        let (start, base_rel) = match &r.entry {
-            None => (vol.root(), Vec::new()),
-            Some(e) if e.is_dir() => {
-                let name = dest_name(&e.units).name;
-                plan.push(Planned {
-                    source: trimmed.clone(),
-                    rel: vec![name.clone()],
-                    entry: e.clone(),
-                });
-                let sub = vol
-                    .subdir(e)
-                    .ok_or_else(|| IsoError::NotADirectory { path: p.clone() })?;
-                (sub, vec![name])
-            }
-            Some(e) => {
-                plan.push(Planned {
-                    source: p.clone(),
-                    rel: vec![dest_name(&e.units).name],
-                    entry: e.clone(),
-                });
+        let mut parent = None;
+        let mut start = vol.root();
+        if let Some(e) = &r.entry {
+            plan.push(Planned {
+                source: if e.is_dir() {
+                    trimmed.clone()
+                } else {
+                    p.clone()
+                },
+                parent: None,
+                name: entry_name(e),
+                entry: e.clone(),
+            });
+            let Some(sub) = vol.subdir(e) else {
+                // Fichero, o directorio no legible (se informa al ejecutar el plan).
                 continue;
-            }
-        };
-        let mut rels: Vec<Option<Vec<String>>> = Vec::new();
+            };
+            parent = Some(plan.len() - 1);
+            start = sub;
+        }
+        let base = plan.len();
         let walked = vol.walk(start, &trimmed, &mut |it| {
             if ctx.is_cancelled() {
                 return false;
             }
-            let mut rel = match it.parent_index {
-                Some(i) => rels.get(i).cloned().flatten().unwrap_or_default(),
-                None => base_rel.clone(),
-            };
-            rel.push(dest_name(&it.entry.units).name);
-            rels.push(it.entry.is_dir().then(|| rel.clone()));
             plan.push(Planned {
                 source: it.path.clone(),
-                rel,
+                parent: it.parent_index.map(|i| base + i).or(parent),
+                name: entry_name(&it.entry),
                 entry: it.entry.clone(),
             });
             true
@@ -305,7 +317,8 @@ pub fn iso_extract(
         if w.depth_limited > 0 || w.truncated {
             summary.directory_problems.push((
                 trimmed.clone(),
-                "el recorrido se detuvo en un límite de profundidad o de entradas".into(),
+                "el recorrido se detuvo en un límite de profundidad, de entradas o de tamaño"
+                    .into(),
             ));
         }
     }
@@ -316,22 +329,44 @@ pub fn iso_extract(
         .sum();
     ctx.set_total(total);
     ctx.set_done(0);
-    let mut dir_map: HashMap<Vec<String>, PathBuf> = HashMap::new();
-    dir_map.insert(Vec::new(), root.canonical.clone());
-    for item in plan {
+    // Directorios creados, por índice en el plan.
+    let mut dir_map: HashMap<usize, PathBuf> = HashMap::new();
+    for (index, item) in plan.into_iter().enumerate() {
         if ctx.is_cancelled() {
             return Err(ApiError::Cancelled.into());
         }
-        let parent_rel = &item.rel[..item.rel.len() - 1];
-        let Some(parent) = dir_map.get(parent_rel).cloned() else {
-            continue;
+        let parent = match item.parent {
+            None => root.canonical.clone(),
+            Some(i) => match dir_map.get(&i) {
+                Some(p) => p.clone(),
+                // Su directorio no se pudo crear: ya está en `failed`.
+                None => continue,
+            },
         };
-        let name = item.rel.last().cloned().unwrap_or_default();
+        if item.entry.is_unavailable_dir() {
+            match item.entry.other_volume() {
+                Some(v) => {
+                    let why = format!("directorio grabado en el volumen {v} del conjunto");
+                    // Pedido por su ruta no pasa por el listado de su directorio, que ya lo dice.
+                    if item.parent.is_none() {
+                        summary
+                            .directory_problems
+                            .push((item.source.clone(), why.clone()));
+                    }
+                    summary.skipped.push((item.source, why));
+                }
+                None => summary.failed.push((
+                    item.source,
+                    "directorio reubicado cuyo destino no es legible".into(),
+                )),
+            }
+            continue;
+        }
         if item.entry.is_dir() {
-            match make_dir(&root, &parent, &name) {
+            match make_dir(&root, &parent, &item.name) {
                 Ok(p) => {
                     summary.directories += 1;
-                    dir_map.insert(item.rel.clone(), p);
+                    dir_map.insert(index, p);
                 }
                 Err(e) => summary.failed.push((item.source.clone(), e)),
             }
@@ -347,7 +382,7 @@ pub fn iso_extract(
             ));
             continue;
         }
-        match write_file(src, vol, &parent, &name, &item, req.policy, ctx) {
+        match write_file(src, vol, &parent, &item, req.policy, ctx) {
             Ok(f) => summary.files.push(f),
             Err(IsoApiError::Api(ApiError::Cancelled)) => return Err(ApiError::Cancelled.into()),
             Err(e) => summary.failed.push((item.source.clone(), e.to_string())),
@@ -380,11 +415,11 @@ fn write_file(
     src: &Source,
     vol: &IsoVolume,
     parent: &Path,
-    name: &str,
     item: &Planned,
     policy: CopyPolicy,
     ctx: &TaskContext,
 ) -> IsoResult<IsoExtractedFile> {
+    let name = item.name.as_str();
     let layout = vol.layout(&item.entry);
     let mut out = None;
     for n in 0..1000u32 {
@@ -567,5 +602,78 @@ mod tests {
         assert!(!tmp.path().join("cancelada").join("Léeme.txt").exists());
         let l = iso_list_dir(&vol, vol.root()).unwrap();
         assert_eq!(l.entries.len(), 3);
+    }
+
+    fn open_bytes(dir: &Path, name: &str, bytes: &[u8]) -> (Source, IsoVolume) {
+        let p = dir.join(name);
+        std::fs::write(&p, bytes).unwrap();
+        let src = crate::open_source(&p, 0).unwrap();
+        let vol = iso_open(&src, OpenOptions::default()).unwrap();
+        (src, vol)
+    }
+
+    fn extract_all(src: &Source, vol: &IsoVolume, to: &Path, paths: &[&str]) -> IsoExtractSummary {
+        let req = IsoExtractRequest {
+            paths: paths.iter().map(|p| p.to_string()).collect(),
+            ..IsoExtractRequest::default()
+        };
+        iso_extract(src, vol, to, &req, &TaskContext::detached()).unwrap()
+    }
+
+    #[test]
+    fn a_relocated_directory_with_a_lost_target_is_not_written_as_a_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut b = Builder::new(Options {
+            joliet: false,
+            ..Options::default()
+        });
+        let r = b.root();
+        b.file(r, "marcador", &content(1, 100));
+        b.file(r, "otro.txt", &content(2, 100));
+        let mut img = b.finish();
+        let node = &img.nodes["/marcador"];
+        let su = node.iso_record as usize + 33 + "MARCADOR.;1".len();
+        let px = usize::from(img.bytes[su + 2]);
+        let mut repl = mr_fs_iso::susp::entry(b"CL", &mr_fs_iso::susp::both(node.extents[0]));
+        repl.extend(mr_fs_iso::susp::entry(b"PD", &vec![0; px - repl.len() - 4]));
+        img.bytes[su..su + px].copy_from_slice(&repl);
+        let (src, vol) = open_bytes(tmp.path(), "cl.iso", &img.bytes);
+        for (k, paths) in [&[][..], &["/marcador"][..]].iter().enumerate() {
+            let to = tmp.path().join(format!("cl{k}"));
+            let s = extract_all(&src, &vol, &to, paths);
+            assert_eq!(s.failed.len(), 1, "{s:?}");
+            assert_eq!(s.failed[0].0, "/marcador");
+            assert!(!to.join("marcador").exists());
+            assert_eq!(s.files.len(), 1 - k);
+        }
+    }
+
+    #[test]
+    fn the_main_file_keeps_its_name_and_the_associated_one_gets_a_suffix() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut b = Builder::new(Options {
+            joliet: false,
+            rock_ridge: false,
+            ..Options::default()
+        });
+        let r = b.root();
+        b.file(r, "a1.txt", &content(1, 50));
+        b.file(r, "a2.txt", &content(2, 700));
+        let mut img = b.finish();
+        let at = img.nodes["/a1.txt"].iso_record as usize;
+        img.bytes[at + 34] = b'2';
+        img.bytes[at + 25] |= 0x04;
+        let (src, vol) = open_bytes(tmp.path(), "aso.iso", &img.bytes);
+        let to = tmp.path().join("aso");
+        let s = extract_all(&src, &vol, &to, &[]);
+        assert_eq!(s.files.len(), 2);
+        assert_eq!(std::fs::read(to.join("A2.TXT")).unwrap(), content(2, 700));
+        assert_eq!(
+            std::fs::read(to.join("A2 (asociado).TXT")).unwrap(),
+            content(1, 50)
+        );
+        let to = tmp.path().join("uno");
+        extract_all(&src, &vol, &to, &["/A2.TXT"]);
+        assert_eq!(std::fs::read(to.join("A2.TXT")).unwrap(), content(2, 700));
     }
 }

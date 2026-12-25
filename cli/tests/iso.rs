@@ -167,3 +167,79 @@ fn usage_errors_sessions_and_damage() {
     assert_eq!(code, 1);
     assert!(err.contains("not_iso"), "{err}");
 }
+
+fn write(dir: &Path, name: &str, bytes: &[u8]) -> String {
+    let p = dir.join(name);
+    std::fs::write(&p, bytes).unwrap();
+    p.to_str().unwrap().to_string()
+}
+
+#[test]
+fn damaged_directories_change_the_exit_code() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_, built) = image(tmp.path());
+    // El registro de «Fotos» queda mal formado: el resto del sector (con «enlace») se pierde.
+    let mut b = built.bytes.clone();
+    b[built.nodes["/Fotos"].iso_record as usize] = 5;
+    let img = write(tmp.path(), "registro.iso", &b);
+    let (code, out, err) = run(&["iso-ls", &img]);
+    assert_eq!(code, 3, "{out}{err}");
+    let (code, out, _) = run(&["iso-ls", &img, "-r", "--json"]);
+    assert_eq!(code, 3, "{out}");
+    let to = tmp.path().join("registro");
+    let (code, _, err) = run(&["iso-extract", &img, "--to", to.to_str().unwrap()]);
+    assert_eq!(code, 3, "{err}");
+    assert!(err.contains("PROBLEMA"), "{err}");
+}
+
+#[test]
+fn files_of_another_volume_are_not_extracted_as_good() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut b = Builder::new(Options {
+        joliet: false,
+        ..Options::default()
+    });
+    let r = b.root();
+    b.file(r, "otro.txt", &content(1, 3000));
+    let mut img = b.finish();
+    let set = img.pvd_sector as usize * BS + 120;
+    let rec = img.nodes["/otro.txt"].iso_record as usize + 28;
+    for at in [set, rec] {
+        img.bytes[at..at + 4].copy_from_slice(&[2, 0, 0, 2]);
+    }
+    let img = write(tmp.path(), "conjunto.iso", &img.bytes);
+    let (_, out, _) = run(&["iso-ls", &img, "--json"]);
+    assert!(out.contains("\"other_volume\":2"), "{out}");
+    let (code, out, _) = run(&["iso-ls", &img, "/otro.txt"]);
+    assert_eq!(code, 3, "{out}");
+    let to = tmp.path().join("conjunto");
+    let (code, out, err) = run(&["iso-extract", &img, "--to", to.to_str().unwrap()]);
+    assert_eq!(code, 3, "{out}{err}");
+    assert!(out.contains("other_volume"), "{out}");
+    assert!(std::fs::read(to.join("otro.txt"))
+        .unwrap()
+        .starts_with(b"BAD!"));
+}
+
+#[test]
+fn udf_bridges_are_announced_by_every_command() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut b = Builder::new(Options {
+        udf_bridge: true,
+        ..Options::default()
+    });
+    let r = b.root();
+    b.file(r, "README.TXT", b"UDF");
+    let img = write(tmp.path(), "puente.iso", &b.finish().bytes);
+    let to = tmp.path().join("puente");
+    for args in [
+        vec!["iso-ls", &img],
+        vec!["iso-extract", &img, "--to", to.to_str().unwrap()],
+    ] {
+        let (code, _, err) = run(&args);
+        assert_eq!(code, 0, "{err}");
+        assert!(err.contains("udf_bridge"), "{args:?}: {err}");
+    }
+    let (_, out, _) = run(&["iso-ls", &img, "--json"]);
+    assert!(out.contains("\"anomalies\":[\"udf_bridge\"]"), "{out}");
+}

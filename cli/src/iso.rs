@@ -33,17 +33,20 @@ VOLÚMENES ISO9660 (iso-info, iso-ls, iso-extract):
                      esta opción se rechazan
   iso-info: descriptores (primario, Joliet, El Torito, UDF, terminador), sesiones, Rock Ridge,
   catálogo de arranque, anomalías y contraste de cada tabla de rutas (copias L y M) con su
-  árbol. Código 3 si algún descriptor o tabla de rutas es ilegible o si una tabla no coincide
-  con el árbol.
+  árbol. Código 3 si algún descriptor o tabla de rutas es ilegible, si una tabla no coincide
+  con el árbol o si el árbol no se pudo leer entero.
   iso-ls: entradas con atributos (d directorio, l enlace, h oculto, a asociado, m
-  multiextensión), tamaño, fecha de modificación y extensión. Código 3 si algún sector de
-  directorio es ilegible.
+  multiextensión), tamaño, fecha de modificación y extensión, y entre corchetes lo que impide
+  dar la entrada por buena. Código 3 si hay algún problema en los directorios o en alguna
+  entrada. Las anomalías del volumen (p. ej. udf_bridge) van a la salida de error.
   iso-extract: copia los ficheros de las RUTAS («/» por defecto) con su estructura a DIR, que se
   crea si no existe y nunca puede ser el origen ni estar dentro de él. Cada fichero se escribe
   con un temporal que se publica completo; nunca se sustituye uno existente (se añade « (2)»).
   Los bytes no fiables (ilegibles, sin extensión, fuera del origen) llevan el patrón BAD!. Los
-  enlaces simbólicos se informan y no se crean. Código 0 si todo es íntegro, 3 si algún fichero
-  no lo es (o está comprimido con zisofs), 1 si alguno no se pudo escribir.
+  enlaces simbólicos se informan y no se crean. Un fichero asociado se escribe con el sufijo
+  « (asociado)». Código 0 si todo es íntegro, 3 si algún fichero no lo es (o está comprimido con
+  zisofs) o si algún directorio tiene problemas (pueden faltar ficheros), 1 si alguna entrada no
+  se pudo escribir.
 ";
 
 fn split_args(args: Vec<String>) -> Result<(OpenOptions, Vec<String>), String> {
@@ -195,7 +198,7 @@ fn table_text(c: &PathTableCheck) -> String {
         c.missing_in_table.len(),
         c.mismatched.len(),
         if c.tree_incomplete {
-            " (árbol incompleto: sectores ilegibles o límite)"
+            " (árbol incompleto: sectores ilegibles, registros dañados, otro volumen o límite)"
         } else {
             ""
         }
@@ -237,7 +240,9 @@ fn info(vol: &IsoVolume, json: bool) -> Result<(), (u8, String)> {
     let d = i.descriptor();
     let checks = mr_api::iso_check_path_tables(vol, &TaskContext::detached()).map_err(iso_err)?;
     let unreadable_vd = i.descriptors.iter().any(|s| s.state.code() == "unreadable");
-    let bad_tables = checks.iter().any(|c| c.unreadable() || !c.consistent());
+    let bad_tables = checks
+        .iter()
+        .any(|c| c.unreadable() || !c.consistent() || c.tree_incomplete);
     if json {
         let slots: Vec<String> = i
             .descriptors
@@ -256,14 +261,16 @@ fn info(vol: &IsoVolume, json: bool) -> Result<(), (u8, String)> {
             .iter()
             .map(|s| {
                 format!(
-                    "{{\"number\":{},\"start\":{},\"volume_space_size\":{},\"root_extent\":{},\"volume_id\":{},\"created\":{},\"at_sector_16\":{}}}",
+                    "{{\"number\":{},\"start\":{},\"volume_space_size\":{},\"root_extent\":{},\"volume_id\":{},\"created\":{},\"at_sector_16\":{},\"size_is_relative\":{}}}",
                     s.number,
                     s.start,
                     s.volume_space_size,
                     s.root_extent,
                     json_str(&s.volume_id),
                     time_json(s.created),
-                    s.at_sector_16
+                    s.at_sector_16,
+                    s.size_is_relative
+                        .map_or("null".into(), |r| r.to_string())
                 )
             })
             .collect();
@@ -429,10 +436,41 @@ fn info(vol: &IsoVolume, json: bool) -> Result<(), (u8, String)> {
     if unreadable_vd || bad_tables {
         return Err((
             3,
-            "algún descriptor o tabla de rutas es ilegible o no coincide con el árbol".into(),
+            "algún descriptor, tabla de rutas o directorio es ilegible o la tabla no coincide con \
+             el árbol"
+                .into(),
         ));
     }
     Ok(())
+}
+
+/// Lo que impide dar la entrada por buena (códigos de los problemas de disposición y listado).
+fn entry_issues(e: &DirEntry) -> Vec<&'static str> {
+    let mut v = Vec::new();
+    if !e.complete {
+        v.push("multi_extent_incomplete");
+    }
+    if !e.start_verified {
+        v.push("start_unverified");
+    }
+    if e.other_volume().is_some() {
+        v.push("other_volume");
+    } else if e.is_unavailable_dir() {
+        v.push("rr_relocation_target");
+    }
+    v
+}
+
+/// Anomalías del volumen a la salida de error, para que `iso-ls` e `iso-extract` no las callen.
+fn print_anomalies(vol: &IsoVolume) {
+    for a in &vol.info().anomalies {
+        eprintln!("ANOMALÍA [{}]: {a}", a.code());
+        if a.code() == "udf_bridge" {
+            eprintln!(
+                "  El contenido UDF no se lee: el árbol ISO9660 puede tener menos ficheros que el UDF."
+            );
+        }
+    }
 }
 
 fn entry_json(path: &str, e: &DirEntry) -> String {
@@ -447,13 +485,14 @@ fn entry_json(path: &str, e: &DirEntry) -> String {
             r.zisofs.is_some()
         )
     });
+    let issues = entry_issues(e);
     let ext: Vec<String> = e
         .extents
         .iter()
         .map(|x| format!("{{\"block\":{},\"size\":{}}}", x.block, x.size))
         .collect();
     format!(
-        "{{\"path\":{},\"name\":{},\"name_source\":\"{}\",\"version\":{},\"directory\":{},\"symlink\":{},\"hidden\":{},\"associated\":{},\"size\":{},\"complete\":{},\"relocated\":{},\"modified\":{},\"extents\":[{}],\"rock_ridge\":{}}}",
+        "{{\"path\":{},\"name\":{},\"name_source\":\"{}\",\"version\":{},\"directory\":{},\"symlink\":{},\"hidden\":{},\"associated\":{},\"size\":{},\"complete\":{},\"issues\":[{}],\"other_volume\":{},\"relocated\":{},\"modified\":{},\"extents\":[{}],\"rock_ridge\":{}}}",
         json_str(path),
         json_str(&e.name),
         e.name_source.code(),
@@ -463,7 +502,13 @@ fn entry_json(path: &str, e: &DirEntry) -> String {
         e.is_hidden(),
         e.is_associated(),
         e.size,
-        e.complete,
+        issues.is_empty(),
+        issues
+            .iter()
+            .map(|i| json_str(i))
+            .collect::<Vec<_>>()
+            .join(","),
+        e.other_volume().map_or("null".into(), |v| v.to_string()),
         e.relocated,
         time_json(e.modified()),
         ext.join(","),
@@ -480,8 +525,14 @@ fn entry_line(path: &str, e: &DirEntry) -> String {
     let target = e
         .symlink_target()
         .map_or(String::new(), |t| format!(" -> {t}"));
+    let issues = entry_issues(e);
+    let marks = if issues.is_empty() {
+        String::new()
+    } else {
+        format!(" [{}]", issues.join("; "))
+    };
     format!(
-        "{} {:>12} {:<26} {:>9} {path}{target}",
+        "{} {:>12} {:<26} {:>9} {path}{target}{marks}",
         e.attr_string(),
         size,
         time_text(e.modified()),
@@ -495,7 +546,11 @@ fn ls(vol: &IsoVolume, path: &str, recursive: bool, json: bool) -> Result<(), (u
     let mut lines = Vec::new();
     let mut unreadable = 0usize;
     let mut problems = Vec::new();
+    let bad_entries = std::cell::Cell::new(0usize);
     let line = |p: &str, e: &DirEntry| {
+        if !entry_issues(e).is_empty() {
+            bad_entries.set(bad_entries.get() + 1);
+        }
         if json {
             entry_json(p, e)
         } else {
@@ -503,7 +558,12 @@ fn ls(vol: &IsoVolume, path: &str, recursive: bool, json: bool) -> Result<(), (u
         }
     };
     match &r.entry {
-        Some(e) if !e.is_dir() => lines.push(line(&base, e)),
+        Some(e) if !e.is_dir() => {
+            lines.push(line(&base, e));
+            problems.extend(vol.layout(e).issues.iter().map(|i| format!("{base}: {i}")));
+        }
+        // Un directorio no legible se muestra como tal, no como vacío.
+        Some(e) if e.is_unavailable_dir() => lines.push(line(&base, e)),
         _ => {
             let dir = match &r.entry {
                 None => vol.root(),
@@ -549,9 +609,16 @@ fn ls(vol: &IsoVolume, path: &str, recursive: bool, json: bool) -> Result<(), (u
     }
     if json {
         let pj: Vec<String> = problems.iter().map(|p| json_str(p)).collect();
+        let anomalies: Vec<String> = vol
+            .info()
+            .anomalies
+            .iter()
+            .map(|a| json_str(a.code()))
+            .collect();
         println!(
-            "{{\"namespace\":\"{}\",\"entries\":[{}],\"problems\":[{}],\"unreadable_sectors\":{unreadable}}}",
+            "{{\"namespace\":\"{}\",\"anomalies\":[{}],\"entries\":[{}],\"problems\":[{}],\"unreadable_sectors\":{unreadable}}}",
             vol.info().namespace.code(),
+            anomalies.join(","),
             lines.join(","),
             pj.join(",")
         );
@@ -562,11 +629,22 @@ fn ls(vol: &IsoVolume, path: &str, recursive: bool, json: bool) -> Result<(), (u
         for p in &problems {
             eprintln!("PROBLEMA: {p}");
         }
+        print_anomalies(vol);
     }
     if unreadable > 0 {
         return Err((
             3,
             format!("{unreadable} sectores de directorio ilegibles (no interpretados)"),
+        ));
+    }
+    let bad = bad_entries.get();
+    if bad > 0 || !problems.is_empty() {
+        return Err((
+            3,
+            format!(
+                "{} problemas en los directorios y {bad} entradas no íntegras",
+                problems.len()
+            ),
         ));
     }
     Ok(())
@@ -578,6 +656,7 @@ fn extract(
     to: &Path,
     req: IsoExtractRequest,
 ) -> Result<(), (u8, String)> {
+    print_anomalies(&vol);
     let t = mr_api::start_iso_extract_task(src, vol, to.to_path_buf(), req)
         .map_err(|e| (1u8, e.to_string()))?;
     let s = t.wait().map_err(|e| (1u8, e.to_string()))?;
@@ -633,6 +712,15 @@ fn extract(
     let bad = s.incomplete_files();
     if bad > 0 {
         return Err((3, format!("{bad} ficheros no son íntegros")));
+    }
+    if !s.is_complete() {
+        return Err((
+            3,
+            format!(
+                "{} problemas en los directorios: pueden faltar ficheros",
+                s.directory_problems.len()
+            ),
+        ));
     }
     Ok(())
 }
