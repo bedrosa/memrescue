@@ -10,6 +10,11 @@
 //! fork de recursos se escribe como fichero hermano `nombre.rsrc`; los enlaces simbólicos no se
 //! crean: se informan con su destino.
 //!
+//! Una entrada cuyo contenido no se conoce (enlace duro sin su nodo indirecto, comprimido sin
+//! atributo decmpfs legible) **no** se escribe como fichero vacío: va a
+//! [`HfsExtractSummary::failed`]. De un comprimido que no se pudo descomprimir entero se escribe
+//! además el fork de recursos en crudo, que tiene los datos comprimidos.
+//!
 //! Los errores del lector se devuelven como [`HfsApiError`] sin añadir una variante a
 //! [`ApiError`] (la ABI no tiene aún funciones HFS+); en una tarea se convierten a [`ApiError`]
 //! conservando el código en el mensaje.
@@ -21,7 +26,7 @@ use std::sync::Arc;
 
 use mr_fs_hfsplus::{
     CatalogEntry, Content, CopyError, CopyPolicy, CopyReport, DeletedScan, DirListing, ForkKind,
-    HfsError, HfsVolume, OpenOptions, Recoverability, Resolved, ScanObserver, ROOT_ID,
+    HfsError, HfsVolume, LinkKind, OpenOptions, Recoverability, Resolved, ScanObserver, ROOT_ID,
 };
 use mr_io::{BlockDevice, IoError};
 use mr_recover::names::{conflict_suffix, dest_name, with_suffix};
@@ -171,9 +176,10 @@ pub struct ExtractedFile {
 }
 
 impl ExtractedFile {
-    /// `true` si todos sus bytes son datos fiables.
+    /// `true` si todos sus bytes son datos fiables y no hay ningún problema de disposición ni de
+    /// compresión.
     pub fn is_complete(&self) -> bool {
-        self.report.untrusted_bytes() == 0
+        self.report.untrusted_bytes() == 0 && self.issues.is_empty()
     }
 }
 
@@ -187,13 +193,21 @@ pub struct HfsExtractSummary {
     pub symlinks: Vec<(String, Option<String>)>,
     /// Entradas que no se pudieron escribir: ruta en el volumen y motivo.
     pub failed: Vec<(String, String)>,
-    /// Problemas de los directorios recorridos: ruta y descripción.
+    /// Problemas de los directorios recorridos (pueden faltar entradas): ruta y descripción.
     pub directory_problems: Vec<(String, String)>,
+    /// Enlaces duros a carpetas ya extraídas, creados como carpeta vacía: ruta y primera ruta de
+    /// esa carpeta, donde está su contenido.
+    pub not_followed: Vec<(String, String)>,
 }
 
 impl HfsExtractSummary {
     pub fn incomplete_files(&self) -> usize {
         self.files.iter().filter(|f| !f.is_complete()).count()
+    }
+
+    /// Enlaces simbólicos cuyo destino no se pudo leer.
+    pub fn unreadable_symlinks(&self) -> usize {
+        self.symlinks.iter().filter(|(_, t)| t.is_none()).count()
     }
 }
 
@@ -269,9 +283,10 @@ pub fn hfs_extract(
                     rel: vec![name.clone()],
                     entry: e.clone(),
                 });
-                let sub = vol
-                    .subdir(e)
-                    .ok_or_else(|| HfsError::NotADirectory { path: p.clone() })?;
+                let sub = vol.subdir(e).ok_or_else(|| match e.link {
+                    LinkKind::Directory { inode } => HfsError::HardLinkUnresolved { inode },
+                    _ => HfsError::NotADirectory { path: p.clone() },
+                })?;
                 (sub, vec![name])
             }
             Some(e) => {
@@ -284,46 +299,55 @@ pub fn hfs_extract(
             }
         };
         let mut rels: Vec<Option<Vec<String>>> = Vec::new();
-        let walked = vol.walk(start, &trimmed, req.include_deleted, &mut |it| {
-            if ctx.is_cancelled() {
-                return false;
-            }
-            let mut rel = match it.parent_index {
-                Some(i) => rels.get(i).cloned().flatten().unwrap_or_default(),
-                None => base_rel.clone(),
-            };
-            rel.push(dest_of(&it.entry));
-            rels.push(it.entry.is_dir().then(|| rel.clone()));
-            plan.push(Planned {
-                source: it.path.clone(),
-                rel,
-                entry: it.entry.clone(),
-            });
-            true
-        })?;
+        let walked = vol.walk_observed(
+            start,
+            &trimmed,
+            req.include_deleted,
+            &ScanCtx(ctx),
+            &mut |it| {
+                if ctx.is_cancelled() {
+                    return false;
+                }
+                let mut rel = match it.parent_index {
+                    Some(i) => rels.get(i).cloned().flatten().unwrap_or_default(),
+                    None => base_rel.clone(),
+                };
+                rel.push(dest_of(&it.entry));
+                rels.push(it.entry.is_dir().then(|| rel.clone()));
+                plan.push(Planned {
+                    source: it.path.clone(),
+                    rel,
+                    entry: it.entry.clone(),
+                });
+                true
+            },
+        )?;
         let Some(w) = walked else {
             return Err(ApiError::Cancelled.into());
         };
         for (path, i) in w.problems {
             summary.directory_problems.push((path, i.to_string()));
         }
+        summary.not_followed.extend(w.not_followed);
     }
+    let max_size = vol.header().volume_bytes();
     let mut total = 0u64;
     for p in plan
         .iter()
         .filter(|p| !p.entry.is_dir() && !p.entry.is_symlink())
     {
-        total += if p.entry.is_compressed() {
-            vol.content(&p.entry, ForkKind::Data)
-                .map_or(0, |c| c.size())
+        let rsrc = if req.resource_forks {
+            p.entry.resource_fork.logical_size.min(max_size)
         } else {
-            p.entry.data_size()
-                + if req.resource_forks {
-                    p.entry.resource_fork.logical_size
-                } else {
-                    0
-                }
+            0
         };
+        total = total.saturating_add(if p.entry.is_compressed() {
+            vol.content(&p.entry, ForkKind::Data).map_or(0, |c| {
+                c.size() + if c.issue_codes().is_empty() { 0 } else { rsrc }
+            })
+        } else {
+            p.entry.data_size().min(max_size) + rsrc
+        });
     }
     ctx.set_total(total);
     ctx.set_done(0);
@@ -339,6 +363,12 @@ pub fn hfs_extract(
         };
         let name = item.rel.last().cloned().unwrap_or_default();
         let deleted = item.entry.is_deleted();
+        if let (LinkKind::Directory { inode }, None) = (item.entry.link, item.entry.link_target) {
+            // Sin su carpeta, una vacía parecería un resultado bueno.
+            let e = HfsError::HardLinkUnresolved { inode };
+            summary.failed.push((item.source.clone(), e.to_string()));
+            continue;
+        }
         if item.entry.is_dir() {
             match make_dir(&root, &parent, &name, deleted) {
                 Ok(p) => {
@@ -361,18 +391,33 @@ pub fn hfs_extract(
                 continue;
             }
         };
-        let compressed = matches!(data, Content::Compressed(_));
-        match write_file(src, vol, &parent, &name, &item, &data, req.policy, ctx) {
-            Ok(f) => summary.files.push(f),
-            Err(HfsApiError::Api(ApiError::Cancelled)) => return Err(ApiError::Cancelled.into()),
-            Err(e) => summary.failed.push((item.source.clone(), e.to_string())),
+        // El fork de recursos de un comprimido guarda los datos comprimidos: solo se escribe si no
+        // se pudieron descomprimir enteros.
+        let mut want_rsrc = !matches!(data, Content::Compressed(_));
+        if let Some(why) = data.unavailable() {
+            summary.failed.push((item.source.clone(), why));
+            want_rsrc = true;
+        } else {
+            match write_file(src, vol, &parent, &name, &item, &data, req.policy, ctx) {
+                Ok(f) => {
+                    want_rsrc |= !f.is_complete();
+                    summary.files.push(f);
+                }
+                Err(HfsApiError::Api(ApiError::Cancelled)) => {
+                    return Err(ApiError::Cancelled.into())
+                }
+                Err(e) => summary.failed.push((item.source.clone(), e.to_string())),
+            }
         }
-        // El fork de recursos de un comprimido guarda los datos comprimidos: no se escribe.
-        if req.resource_forks && !compressed && item.entry.resource_fork.logical_size > 0 {
+        if req.resource_forks && want_rsrc && item.entry.resource_fork.logical_size > 0 {
             let rname = format!("{name}.rsrc");
             let res = vol
                 .content(&item.entry, ForkKind::Resource)
                 .map_err(HfsApiError::from)
+                .and_then(|c| match c.unavailable() {
+                    Some(why) => Err(ApiError::InvalidArgument(why).into()),
+                    None => Ok(c),
+                })
                 .and_then(|c| write_file(src, vol, &parent, &rname, &item, &c, req.policy, ctx));
             match res {
                 Ok(f) => summary.files.push(f),

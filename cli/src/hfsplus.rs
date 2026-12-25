@@ -38,15 +38,20 @@ VOLÚMENES HFS+ Y HFSX (hfsplus-info, hfsplus-ls, hfsplus-extract):
   hfsplus-ls: entradas vivas (y borradas con --deleted) con tipo, tamaño (descomprimido si es
   decmpfs), fecha de modificación, CNID, enlaces y, en los borrados, de dónde sale el registro
   (free_node, node_slack, damaged_node) y la recuperabilidad (full, likely, partial, none).
-  Código 3 si el árbol del catálogo tiene nodos que no se pudieron usar.
+  Una entrada RESCATADO es viva: su registro sale de una hoja dañada del catálogo y su hilo la
+  confirma. Código 3 si pueden faltar entradas (nodos o registros del catálogo que no se
+  pudieron usar) o si no se conoce el contenido de alguna viva.
   hfsplus-extract: copia los ficheros de las RUTAS («/» por defecto) con su estructura a DIR, que
   se crea si no existe y nunca puede ser el origen ni estar dentro de él. El fork de recursos va
-  a «nombre.rsrc» (salvo --no-rsrc) y los comprimidos con decmpfs se escriben descomprimidos;
+  a «nombre.rsrc» (salvo --no-rsrc) y los comprimidos con decmpfs se escriben descomprimidos (si
+  no se puede del todo, además va su fork de recursos en crudo a «nombre.rsrc»);
   los enlaces simbólicos no se crean (se listan con su destino). Nunca se sustituye un fichero
   existente (se añade « (2)» o « (borrado)»). Los bytes no fiables (ilegibles, sin tramo, fuera
   del origen, no descomprimibles y posiblemente sobrescritos) llevan el patrón BAD! salvo
   --include-reallocated-bytes para los posiblemente sobrescritos. Código 0 si todo es íntegro, 3
-  si algún fichero no lo es o es un borrado, 1 si alguno no se pudo escribir.
+  si algún fichero no lo es o es un borrado, si pueden faltar entradas (problemas del catálogo)
+  o si no se pudo leer el destino de un enlace simbólico, y 1 si alguna entrada no se pudo
+  escribir o no se conoce su contenido (enlace duro sin nodo, comprimido sin atributo legible).
 ";
 
 struct HfsArgs {
@@ -215,11 +220,14 @@ fn info(vol: &HfsVolume, deleted: bool, json: bool) -> Result<(), (u8, String)> 
             .collect();
         let sj = scan.as_ref().map_or("null".into(), |s| {
             format!(
-                "{{\"entries\":{},\"nodes_scanned\":{},\"free_nodes\":{},\"unreadable_nodes\":{:?},\"stale_live_copies\":{},\"duplicates\":{},\"truncated\":{}}}",
+                "{{\"entries\":{},\"nodes_scanned\":{},\"free_nodes\":{},\"unreadable_nodes\":{:?},\"unreadable_count\":{},\"unreachable_nodes\":{},\"incomplete\":{},\"stale_live_copies\":{},\"duplicates\":{},\"truncated\":{}}}",
                 s.entries.len(),
                 s.nodes_scanned,
                 s.free_nodes,
                 s.unreadable_nodes,
+                s.unreadable_count,
+                s.unreachable_nodes,
+                s.incomplete().map_or("null".into(), |e| json_str(&e)),
                 s.stale_live_copies,
                 s.duplicates,
                 s.truncated
@@ -311,7 +319,7 @@ fn info(vol: &HfsVolume, deleted: bool, json: bool) -> Result<(), (u8, String)> 
                 s.entries.len(),
                 s.nodes_scanned,
                 s.free_nodes,
-                s.unreadable_nodes.len(),
+                s.unreadable_count,
                 s.stale_live_copies,
                 s.duplicates,
                 if s.truncated { ", lista cortada" } else { "" }
@@ -322,8 +330,8 @@ fn info(vol: &HfsVolume, deleted: bool, json: bool) -> Result<(), (u8, String)> 
         }
         println!("Confianza: {:?}", i.confidence());
     }
-    if scan.is_some_and(|s| !s.unreadable_nodes.is_empty()) {
-        return Err((3, "el catálogo tiene nodos ilegibles".into()));
+    if let Some(e) = scan.and_then(|s| s.incomplete()) {
+        return Err((3, format!("búsqueda de borrados incompleta: {e}")));
     }
     Ok(())
 }
@@ -333,6 +341,8 @@ struct Row {
     rec: Option<&'static str>,
     method: Option<String>,
     issues: Vec<&'static str>,
+    /// El contenido de una entrada viva no se conoce (el tamaño 0 no es real).
+    unavailable: bool,
 }
 
 fn row(vol: &HfsVolume, e: &CatalogEntry) -> Row {
@@ -342,6 +352,7 @@ fn row(vol: &HfsVolume, e: &CatalogEntry) -> Row {
             rec: None,
             method: None,
             issues: Vec::new(),
+            unavailable: false,
         };
     }
     match vol.content(e, ForkKind::Data) {
@@ -350,12 +361,14 @@ fn row(vol: &HfsVolume, e: &CatalogEntry) -> Row {
             rec: c.recoverability().map(|r| r.code()),
             method: c.method().map(|m| m.code()),
             issues: c.issue_codes(),
+            unavailable: e.is_allocated() && c.unavailable().is_some(),
         },
-        Err(_) => Row {
+        Err(err) => Row {
             size: e.data_size(),
             rec: None,
             method: None,
-            issues: vec!["unreadable"],
+            issues: vec![err.code()],
+            unavailable: e.is_allocated(),
         },
     }
 }
@@ -370,11 +383,10 @@ fn kind_code(e: &CatalogEntry) -> &'static str {
     }
 }
 
-fn entry_json(vol: &HfsVolume, path: &str, e: &CatalogEntry) -> String {
-    let r = row(vol, e);
+fn entry_json(path: &str, e: &CatalogEntry, r: Row) -> String {
     let d = e.deleted;
     format!(
-        "{{\"path\":{},\"name\":{},\"name_utf16\":[{}],\"kind\":\"{}\",\"deleted\":{},\"cnid\":{},\"parent_id\":{},\"size\":{},\"rsrc_size\":{},\"compressed\":{},\"method\":{},\"modified\":{},\"created\":{},\"mode\":{},\"link_target\":{},\"origin\":{},\"parent_state\":{},\"recoverability\":{},\"issues\":[{}]}}",
+        "{{\"path\":{},\"name\":{},\"name_utf16\":[{}],\"kind\":\"{}\",\"deleted\":{},\"cnid\":{},\"parent_id\":{},\"size\":{},\"rsrc_size\":{},\"compressed\":{},\"method\":{},\"modified\":{},\"created\":{},\"mode\":{},\"link_target\":{},\"origin\":{},\"live_thread\":{},\"parent_state\":{},\"recoverability\":{},\"issues\":[{}]}}",
         json_str(path),
         json_str(&e.name),
         e.name_units.iter().map(u16::to_string).collect::<Vec<_>>().join(","),
@@ -391,15 +403,16 @@ fn entry_json(vol: &HfsVolume, path: &str, e: &CatalogEntry) -> String {
         e.bsd.file_mode,
         opt_json(e.link_target),
         d.map_or("null".into(), |d| format!("\"{}\"", d.origin.code())),
+        opt_json(d.map(|d| d.live_thread)),
         d.map_or("null".into(), |d| format!("\"{}\"", d.parent.code())),
         r.rec.map_or("null".into(), |x| format!("\"{x}\"")),
         r.issues.iter().map(|i| format!("\"{i}\"")).collect::<Vec<_>>().join(",")
     )
 }
 
-fn entry_line(vol: &HfsVolume, path: &str, e: &CatalogEntry) -> String {
-    let r = row(vol, e);
+fn entry_line(vol: &HfsVolume, path: &str, e: &CatalogEntry, r: Row) -> String {
     let state = match e.deleted {
+        Some(d) if d.live_thread => format!("RESCATADO:{}", d.origin.code()),
         Some(d) => format!("BORRADO:{}", d.origin.code()),
         None => "vivo".into(),
     };
@@ -450,11 +463,14 @@ fn ls(
     let mut lines = Vec::new();
     let mut problems: Vec<String> = Vec::new();
     let mut tree_damage = 0usize;
-    let line = |p: &str, e: &CatalogEntry| {
+    let mut unavailable = 0usize;
+    let mut line = |p: &str, e: &CatalogEntry| {
+        let r = row(vol, e);
+        unavailable += usize::from(r.unavailable);
         if json {
-            entry_json(vol, p, e)
+            entry_json(p, e, r)
         } else {
-            entry_line(vol, p, e)
+            entry_line(vol, p, e, r)
         }
     };
     match &r.entry {
@@ -479,8 +495,8 @@ fn ls(
                     tree_damage += 1;
                     problems.push(format!("{p}: {i}"));
                 }
-                if s.cycles > 0 {
-                    problems.push(format!("{} directorios repetidos no seguidos", s.cycles));
+                for (p, first) in s.not_followed {
+                    problems.push(format!("{p}: misma carpeta que {first} (no se repite)"));
                 }
             } else {
                 let l = mr_api::hfs_list_dir(vol, dir, deleted).map_err(hfs_err)?;
@@ -507,13 +523,19 @@ fn ls(
             eprintln!("PROBLEMA: {p}");
         }
     }
+    let mut why = Vec::new();
     if tree_damage > 0 {
-        return Err((
-            3,
-            format!(
-                "{tree_damage} problemas del árbol del catálogo (listado posiblemente incompleto)"
-            ),
+        why.push(format!(
+            "{tree_damage} problemas del árbol del catálogo (listado posiblemente incompleto)"
         ));
+    }
+    if unavailable > 0 {
+        why.push(format!(
+            "{unavailable} entradas vivas sin contenido conocido"
+        ));
+    }
+    if !why.is_empty() {
+        return Err((3, why.join("; ")));
     }
     Ok(())
 }
@@ -576,6 +598,9 @@ fn extract(
     for (p, e) in &s.directory_problems {
         eprintln!("PROBLEMA: {p}: {e}");
     }
+    for (p, first) in &s.not_followed {
+        eprintln!("AVISO: {p}: misma carpeta que {first}; su contenido está allí");
+    }
     for (p, e) in &s.failed {
         eprintln!("NO ESCRITO: {p}: {e}");
     }
@@ -598,13 +623,26 @@ fn extract(
         .iter()
         .filter(|f| f.deleted || !f.is_complete())
         .count();
+    let mut why = Vec::new();
     if unverified > 0 {
-        return Err((
-            3,
-            format!(
-                "{unverified} ficheros no son íntegros o son borrados sin verificación posible"
-            ),
+        why.push(format!(
+            "{unverified} ficheros no son íntegros o son borrados sin verificación posible"
         ));
+    }
+    if !s.directory_problems.is_empty() {
+        why.push(format!(
+            "{} problemas del catálogo: pueden faltar entradas",
+            s.directory_problems.len()
+        ));
+    }
+    if s.unreadable_symlinks() > 0 {
+        why.push(format!(
+            "{} enlaces simbólicos con el destino ilegible",
+            s.unreadable_symlinks()
+        ));
+    }
+    if !why.is_empty() {
+        return Err((3, why.join("; ")));
     }
     Ok(())
 }
