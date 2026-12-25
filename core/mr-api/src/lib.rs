@@ -57,6 +57,7 @@
 //! - [`start_hash_task`]: hashes del fichero completo en segundo plano.
 //! - [`start_verify_task`]: lectura completa tolerante a errores con mapa de validez por sector.
 
+mod changes;
 mod ntfs;
 mod raid;
 mod recover;
@@ -75,6 +76,11 @@ use std::sync::Arc;
 use task::{Task, TaskContext};
 use thiserror::Error;
 
+pub use changes::{
+    changes_export, changes_load, changes_new, changes_save, changes_source, read_only_mode,
+    set_read_only_mode, start_changes_export_task, ChangeSession,
+};
+pub use mr_changes;
 pub use mr_common::ENGINE_VERSION;
 pub use mr_fs_ntfs;
 pub use mr_image::vmdk::{ExtentAccess as VmdkExtentAccess, ExtentType as VmdkExtentType};

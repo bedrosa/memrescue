@@ -1199,3 +1199,55 @@ MFT fragmentada sin tamaño asignado utilizable, arranques FAT/exFAT, fusión co
 recálculo periódico durante el escaneo, continuar con otras opciones, medida de memoria máxima, ABI e
 interfaz, y la reconstrucción (SC-07 a SC-09). Numeración provisional: puede cambiar al integrar las
 ramas paralelas.
+
+---
+
+## ADR-045 · Cambios diferidos: versiones de sector con máscara, historial lineal y modo de solo lectura activado por defecto (Aceptada, 2026-12-23)
+
+**Contexto.** Issue #101 (M11; IM-07, IM-08; base de HX-05, PT-07 y M12). ADR-006 exige que toda
+escritura pase por una capa de cambios diferidos reversible y por un modo global de escritura. Hace
+falta una capa que nunca escriba en el origen, que conserve el mapa de validez (ADR-019), con memoria
+acotada, un fichero propio y una salida segura, sin adelantar la aplicación sobre dispositivos (M12).
+
+**Decisión** (detalle en `formatos/cambios.md`):
+1. **Versiones de sector con máscara de bytes**: cada escritura crea, por sector tocado, una versión
+   con el contenido completo y, si el sector no está escrito entero, la máscara de bytes escritos.
+   Los bytes no escritos se toman del origen al leer (nunca se copian al escribir), así que escribir
+   no lee el origen y la lectura combinada es exacta byte a byte.
+2. **Regla de validez**: un sector sin cambios conserva el estado del origen; un sector escrito por
+   completo es «datos modificados» (`Modified`, fiable) aunque el origen sea ilegible; uno escrito en
+   parte sobre un sector no fiable es `ModifiedOverFill` (no fiable: lleva relleno). Como
+   `BlockDevice`, leer bytes no escritos de un ilegible falla igual que en el origen.
+3. **Historial lineal** con `(sector, antes, después)` por cambio: deshacer y rehacer cambian solo el
+   mapa del estado actual; escribir tras deshacer descarta la rama y sus puntos de restauración. Los
+   puntos son posiciones con nombre. Consolidar y descartar liberan memoria.
+4. **Memoria acotada**: presupuesto de datos en memoria (64 MiB) con desbordamiento solo a una
+   carpeta indicada y validada (sin carpeta, error tipado y nada cambia); límites de versiones y
+   pasos con error tipado; tras guardar o cargar, los datos se leen del propio fichero de cambios.
+5. **Fichero de cambios propio** (`MRCHANGE` versión 1): binario, CRC-32 por registro, SHA-256 final,
+   instantánea completa (historial, posición y puntos) y validación entera antes de usarlo, incluida
+   la coherencia del historial; ligado al origen por tamaño, sector y huella de los 16 primeros
+   sectores (si no se puede comprobar, se rechaza).
+6. **Dos salidas, ambas con `create_output`**: el fichero de cambios (solo sustituye a otro fichero de
+   cambios y con petición explícita) y la exportación a una imagen RAW **nueva** (nunca sustituye).
+   No existe aplicar sobre el origen (M12).
+7. **Modo global de solo lectura**: un único interruptor por proceso, **activado por defecto**, que
+   bloquea antes de tocar nada toda operación de `mr-changes` que modifica un conjunto de cambios o
+   escribe un fichero (incluidos guardar, exportar y desbordar); leer, comparar y cargar siempre están
+   permitidos. La CLI lo desactiva solo con `--allow-changes` en cada orden. No afecta a las salidas
+   de recuperación y extracción, que nunca modifican el origen.
+
+**Alternativas.** Copiar el sector entero del origen al escribir en parte (lee el origen al editar y
+congelaría el relleno de un ilegible como si fueran datos); historial de deltas de bytes sin versiones
+(lecturas más caras y sin cota simple de memoria); fichero de cambios como diario de solo añadir
+escrito en cada edición (seguro ante cortes, pero obliga a elegir fichero antes de editar y crece sin
+límite con deshacer y rehacer; se puede añadir en M12); desbordar al directorio temporal del sistema
+(podría estar en el disco que se intenta recuperar); modo de solo lectura desactivado por defecto
+(contradice ADR-006); un interruptor por capa (no sería una autoridad única).
+
+**Consecuencias.** El editor hexadecimal (HX-05) y la edición de particiones (PT-07) pueden trabajar
+sobre `ChangeLayer` y `changes_source` sin escribir nada. La ABI y la interfaz aún no exponen la capa
+ni el modo: `mr-api` convierte `ChangeError` en `ApiError::InvalidArgument` (salvo E/S y cancelación)
+para no cambiar la ABI 3; cuando se añada a la FFI convendrá un código propio para «modo de solo
+lectura». El espacio del desbordamiento no se recupera hasta guardar o descartar. Numeración
+provisional: puede cambiar al integrar las ramas paralelas.
