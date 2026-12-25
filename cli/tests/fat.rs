@@ -71,7 +71,9 @@ fn info_ls_and_extract_end_to_end() {
         let (code, out, _) = run(&["fat-ls", img_s, "/fotos", "--deleted", "--json"]);
         assert_eq!(code, 0);
         assert!(out.contains("\"path\":\"/fotos/borrada.jpg\""), "{out}");
-        assert!(out.contains("\"recoverability\":\"likely\""));
+        // FAT32 con más de 65 535 clústeres: el inicio con la palabra alta a cero es dudoso.
+        let rec = if i == 2 { "unknown" } else { "likely" };
+        assert!(out.contains(&format!("\"recoverability\":\"{rec}\"")));
         assert!(out.contains("\"first_char_recovered\":true"));
         // Extracción: borrados incluidos, código 3 (un borrado no es verificable).
         let to = sub.join("salida");
@@ -86,7 +88,7 @@ fn info_ls_and_extract_end_to_end() {
             std::fs::read(to.join("Fotos").join("borrada.jpg")).unwrap(),
             content(3, cs * 3)
         );
-        assert!(out.contains("borrado, likely"), "{out}");
+        assert!(out.contains(&format!("borrado, {rec}")), "{out}");
         // Solo vivos: código 0; repetir no sustituye.
         let to2 = sub.join("vivos");
         let to2_s = to2.to_str().unwrap();
@@ -173,4 +175,51 @@ fn usage_errors_and_damaged_volumes() {
     let (code, out, _) = run(&["help", "fat"]);
     assert_eq!(code, 0);
     assert!(out.contains("--skip-allocated"));
+}
+
+/// Si un directorio vivo no se pudo leer entero faltan ficheros: `fat-extract` y `fat-ls -r` acaban
+/// con 3 aunque todo lo extraído sea íntegro.
+#[test]
+fn lost_directory_entries_change_the_exit_code() {
+    let tmp = tempfile::tempdir().unwrap();
+    let build = |damage: &str| {
+        let mut b = Builder::new(Geometry::fat16());
+        let cs = b.cluster_size();
+        let root = b.root();
+        b.file(root, None, "BIEN.TXT", &content(1, 100));
+        let (d, m) = b.mkdir(root, None, "MUCHOS");
+        for i in 0..cs / 32 + 5 {
+            b.file(d, None, &format!("F{i}.TXT"), &content(2, 10));
+        }
+        if damage == "start" {
+            b.entry_mut(root, m.slot)[26..28].fill(0);
+        }
+        if damage == "entry" {
+            b.entry_mut(d, 5)[11] = 0x40;
+        }
+        let mut img = b.finish();
+        if damage == "chain" {
+            for k in 0..2 {
+                img.set_fat(k, m.clusters[0], 0);
+            }
+        }
+        let p = tmp.path().join(format!("{damage}.img"));
+        std::fs::write(&p, &img.bytes).unwrap();
+        p
+    };
+    for (damage, want) in [("chain", 3), ("start", 3), ("entry", 3), ("none", 0)] {
+        let img = build(damage);
+        let img_s = img.to_str().unwrap();
+        let to = tmp.path().join(format!("{damage}-out"));
+        let (code, _, err) = run(&["fat-extract", img_s, "--to", to.to_str().unwrap()]);
+        assert_eq!(code, want, "fat-extract {damage}: {err}");
+        assert_eq!(err.contains("PROBLEMA"), want != 0, "{damage}: {err}");
+        let (code, out, err) = run(&["fat-ls", img_s, "-r", "--json"]);
+        assert_eq!(code, want, "fat-ls {damage}: {err}");
+        assert!(
+            out.contains(&format!("\"complete\":{}", want == 0)),
+            "{damage}: {}",
+            &out[out.len().saturating_sub(400)..]
+        );
+    }
 }

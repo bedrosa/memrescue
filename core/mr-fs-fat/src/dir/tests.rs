@@ -65,7 +65,7 @@ fn live_and_deleted_long_names() {
     v.extend(d);
     v.push([0u8; 32]);
     v.push(short(b"NOSEVE  TXT", 0x20, 9, 1));
-    let p = parse_slots(&slots(&v), OemCodePage::Cp850, false);
+    let p = parse_slots(&slots(&v), OemCodePage::Cp850, false, false);
     assert!(p.end_seen);
     assert!(p.issues.is_empty(), "{:?}", p.issues);
     assert_eq!(p.entries.len(), 2);
@@ -86,11 +86,12 @@ fn unreadable_slots_cut_long_names_and_are_reported() {
     let mut s = slots(&v);
     s[1].bytes = None;
     s[1].lba = Some(77);
-    let p = parse_slots(&s, OemCodePage::Cp850, false);
+    let p = parse_slots(&s, OemCodePage::Cp850, false, false);
     assert_eq!(p.entries.len(), 1);
     assert_eq!(p.entries[0].name, "LARGON~1.TXT");
     assert!(p.issues.contains(&SlotIssue::Unreadable {
         slot: 1,
+        count: 1,
         lba: Some(77)
     }));
     assert!(p.issues.iter().any(|i| i.code() == "lfn_interrupted"));
@@ -106,7 +107,7 @@ fn invalid_entries_labels_and_dots() {
         short(b"RESERV  BIN", 0xC0, 3, 1),
         short(b"DIR        ", 0x10, 3, 512),
     ];
-    let p = parse_slots(&slots(&v), OemCodePage::Cp850, true);
+    let p = parse_slots(&slots(&v), OemCodePage::Cp850, true, false);
     assert_eq!(p.dots.len(), 2);
     assert_eq!(p.label.as_deref(), Some("MI DISCO"));
     assert_eq!(p.entries.len(), 1);
@@ -121,8 +122,19 @@ fn invalid_entries_labels_and_dots() {
     let mut v = longs("foo largo.txt", &sn);
     v[0][12] = 1;
     v.push(short(&sn, 0x20, 2, 1));
-    let p = parse_slots(&slots(&v), OemCodePage::Cp850, false);
+    let p = parse_slots(&slots(&v), OemCodePage::Cp850, false, false);
     assert_eq!(p.entries[0].lfn_issue, Some(LfnIssue::Malformed));
     assert!(plausible_slot(&v[1]));
     assert!(!plausible_slot(&short(b"BAD*NAMETXT", 0x20, 3, 1)));
+}
+
+#[test]
+fn short_names_with_embedded_spaces_are_listed() {
+    let mut del = short(b"XP ROOT  SF", 0x20, 4, 1);
+    del[0] = 0xE5;
+    let v = [short(b"EA DATA  SF", 0x26, 3, 1), del];
+    let p = parse_slots(&slots(&v), OemCodePage::Cp850, true, false);
+    let names: Vec<&str> = p.entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["EA DATA. SF", "_P ROOT. SF"]);
+    assert!(p.issues.is_empty(), "{:?}", p.issues);
 }

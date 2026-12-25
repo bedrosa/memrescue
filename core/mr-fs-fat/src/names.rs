@@ -65,20 +65,26 @@ pub fn short_char_ok(b: u8) -> bool {
     b >= 0x20 && !INVALID_SHORT.contains(&b)
 }
 
-/// `true` si los 11 bytes son un nombre corto válido, sin mirar el primer byte si `skip_first`
-/// (entradas borradas). Nombre base no vacío, espacios solo como relleno final de cada parte.
+/// `true` si los 11 bytes pueden ser un nombre corto, sin mirar el primer byte si `skip_first`
+/// (entradas borradas). fatgen103 solo prohíbe el espacio en el primer byte: hay volúmenes reales
+/// con espacios internos (`EA DATA. SF`).
+pub fn short_name_listable(raw: &[u8; 11], skip_first: bool) -> bool {
+    (skip_first || raw[0] == 0x05 || (short_char_ok(raw[0]) && raw[0] != b' '))
+        && raw[1..].iter().all(|&b| short_char_ok(b))
+}
+
+/// Como [`short_name_listable`] y además con los espacios solo como relleno final de cada parte:
+/// regla estricta para decidir si unos bytes cualesquiera parecen un directorio.
 pub fn short_name_ok(raw: &[u8; 11], skip_first: bool) -> bool {
-    let first_ok = skip_first || raw[0] == 0x05 || (short_char_ok(raw[0]) && raw[0] != b' ');
-    if !first_ok {
+    if !short_name_listable(raw, skip_first) {
         return false;
     }
-    let body_ok = raw[1..].iter().all(|&b| short_char_ok(b));
     // Espacios solo al final de cada parte.
     let trailing = |part: &[u8]| {
         let used = part.iter().rposition(|&b| b != b' ').map_or(0, |p| p + 1);
         part[..used].iter().all(|&b| b != b' ')
     };
-    body_ok && trailing(&raw[1..8]) && trailing(&raw[8..11])
+    trailing(&raw[1..8]) && trailing(&raw[8..11])
 }
 
 /// Nombre corto legible: `NOMBRE.EXT` (sin espacios de relleno), con las marcas de minúsculas de
@@ -256,6 +262,8 @@ mod tests {
         );
         assert!(short_name_ok(&raw("README  TXT"), false));
         assert!(!short_name_ok(&raw("READ ME TXT"), false));
+        assert!(short_name_listable(&raw("READ ME TXT"), false));
+        assert!(!short_name_listable(&raw(" READMETXT "), false));
         assert!(!short_name_ok(&raw("        TXT"), false));
         assert!(!short_name_ok(&raw("RE*DME  TXT"), false));
         let mut d = raw("README  TXT");

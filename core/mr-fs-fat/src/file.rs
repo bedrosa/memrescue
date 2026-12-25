@@ -4,7 +4,7 @@
 //! | Estado | Bytes | Fiable |
 //! |---|---|---|
 //! | `data` | del disco, en un clúster cuya posición se conoce (cadena de la FAT o clúster inicial de la entrada) | sí |
-//! | `assumed` | del disco, en un clúster cuya posición es una **hipótesis** (contigüidad en borrados o sin FAT) | no, sin patrón |
+//! | `assumed` | del disco, en un clúster cuya posición es una **hipótesis** (contigüidad en borrados o sin FAT, o inicio dudoso) | no, sin patrón |
 //! | `possibly_overwritten` | del disco, de un clúster que la FAT da como asignado (o no se sabe) en un borrado | no, sin patrón |
 //! | `unreadable` | sector ilegible o saltado del origen | no: patrón |
 //! | `unmapped` | sin clúster conocido (cadena cortada, inicio no válido) | no: patrón |
@@ -159,7 +159,8 @@ pub enum Recoverability {
     Partial,
     /// Ninguno libre o inicio no válido.
     None,
-    /// Sin FAT seleccionada: no se puede saber si están libres.
+    /// Sin FAT seleccionada (no se puede saber si están libres) o con el clúster inicial dudoso
+    /// ([`ChainIssue::StartHighWordMissing`]).
     Unknown,
 }
 
@@ -180,6 +181,9 @@ impl Recoverability {
 pub enum ChainIssue {
     /// Clúster inicial 0 o fuera del volumen con tamaño > 0.
     StartInvalid { cluster: u32 },
+    /// Borrado en FAT32 con la palabra alta del clúster inicial a cero en un volumen con clústeres por
+    /// encima de 0xFFFF: algunos sistemas la borran, así que el inicio real puede ser otro.
+    StartHighWordMissing { cluster: u32 },
     /// La cadena termina antes de cubrir el tamaño.
     EndsEarly { clusters: u64, expected: u64 },
     /// Enlace a un clúster libre, defectuoso, reservado o fuera del volumen.
@@ -208,6 +212,7 @@ impl ChainIssue {
     pub fn code(&self) -> &'static str {
         match self {
             ChainIssue::StartInvalid { .. } => "start_invalid",
+            ChainIssue::StartHighWordMissing { .. } => "start_high_word_missing",
             ChainIssue::EndsEarly { .. } => "chain_ends_early",
             ChainIssue::BadLink { .. } => "chain_bad_link",
             ChainIssue::FatUnreadable { .. } => "fat_entry_unreadable",
@@ -229,6 +234,10 @@ impl fmt::Display for ChainIssue {
             ChainIssue::StartInvalid { cluster } => {
                 write!(f, "clúster inicial no válido ({cluster})")
             }
+            ChainIssue::StartHighWordMissing { cluster } => write!(
+                f,
+                "el clúster inicial ({cluster}) puede haber perdido su palabra alta al borrarse: la posición no es segura"
+            ),
             ChainIssue::EndsEarly { clusters, expected } => write!(
                 f,
                 "la cadena termina tras {clusters} clústeres y el tamaño pide {expected}"
@@ -497,7 +506,10 @@ pub(crate) fn chain_layout(
 }
 
 /// Disposición supuesta de un borrado (`live` = `false`) o de un fichero vivo sin FAT seleccionada
-/// (`live` = `true`: su primer clúster es suyo; la recuperabilidad no se calcula).
+/// (`live` = `true`: su primer clúster es suyo; la recuperabilidad no se calcula). Con
+/// `doubtful_start` ni siquiera el primer clúster es fiable: todo es supuesto y la recuperabilidad,
+/// desconocida.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn assumed_layout(
     boot: &BootSector,
     fat: &FatTable,
@@ -505,6 +517,7 @@ pub(crate) fn assumed_layout(
     size: u64,
     strategy: DeletedStrategy,
     live: bool,
+    doubtful_start: bool,
 ) -> Result<FileLayout, FatError> {
     let cs = boot.cluster_size;
     let n = clusters_for(size, cs);
@@ -517,6 +530,11 @@ pub(crate) fn assumed_layout(
     };
     if n == 0 {
         return Ok(layout);
+    }
+    if doubtful_start {
+        layout
+            .issues
+            .push(ChainIssue::StartHighWordMissing { cluster: first });
     }
     let max = boot.max_cluster();
     if first < 2 || first > max {
@@ -552,7 +570,7 @@ pub(crate) fn assumed_layout(
             match fat.lookup(cl)?.entry {
                 Some(FatEntry::Free) => {
                     free += 1;
-                    if taken == 0 {
+                    if taken == 0 && !doubtful_start {
                         ClusterState::Data
                     } else {
                         ClusterState::Assumed
@@ -596,7 +614,7 @@ pub(crate) fn assumed_layout(
             .issues
             .push(ChainIssue::Skipped { clusters: skipped });
     }
-    layout.recoverability = (!live).then_some(if no_fat {
+    layout.recoverability = (!live).then_some(if no_fat || doubtful_start {
         Recoverability::Unknown
     } else if free == n {
         if n == 1 {

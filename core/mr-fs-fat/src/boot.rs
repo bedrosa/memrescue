@@ -340,6 +340,13 @@ impl BootSector {
         Some(self.data_offset() + u64::from(c - 2) * u64::from(self.cluster_size))
     }
 
+    /// `true` si `first`, leído de una entrada borrada, puede haber perdido su palabra alta: solo
+    /// en FAT32 con clústeres por encima de 0xFFFF. Algunos sistemas la ponen a cero al borrar, así
+    /// que el clúster que queda es válido pero puede ser de otro fichero.
+    pub fn start_high_word_doubtful(&self, first: u32) -> bool {
+        self.fat_type == FatType::Fat32 && self.max_cluster() > 0xFFFF && first <= 0xFFFF
+    }
+
     /// FAT32 con el reflejo desactivado: la FAT activa.
     pub fn active_fat(&self) -> Option<u32> {
         (self.fat_type == FatType::Fat32 && self.ext_flags & 0x80 != 0)

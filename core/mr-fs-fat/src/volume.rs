@@ -24,7 +24,10 @@ use crate::boot::{
     parse_boot, parse_fsinfo, same_bpb, BootError, BootMode, BootNote, BootSector, FatType, FsInfo,
     FsInfoError, BOOT_SIZE,
 };
-use crate::dir::{parse_slots, plausible_slot, DirEntry, DotEntry, Parsed, Slot, SlotIssue};
+use crate::dir::{
+    first_cluster, parse_slots, plausible_slot, DirEntry, DotEntry, Parsed, Slot, SlotCounts,
+    SlotIssue,
+};
 use crate::dir::{ENTRY_SIZE, MAX_DIR_ENTRIES};
 use crate::file::{
     assumed_layout, chain_layout, copy_layout, read_layout, ChainIssue, Chunk, CopyError,
@@ -43,6 +46,16 @@ pub const MAX_DIR_BYTES: u64 = (MAX_DIR_ENTRIES * ENTRY_SIZE) as u64;
 pub const MAX_DEPTH: usize = 256;
 /// Entradas máximas de un recorrido del árbol.
 pub const MAX_TREE_ENTRIES: usize = 1 << 22;
+/// Bytes de rutas que entrega un recorrido del árbol como mucho (rutas largas repetidas en millones
+/// de entradas agotarían la memoria de quien las guarda).
+pub const MAX_TREE_PATH_BYTES: u64 = 512 << 20;
+/// Bytes de directorio que lee un recorrido como mucho (directorios que comparten una cadena larga
+/// se leerían una vez cada uno).
+pub const MAX_TREE_DIR_BYTES: u64 = 4 << 30;
+/// Problemas que guarda un recorrido como mucho (los recuentos son exactos).
+pub const MAX_WALK_PROBLEMS: usize = 10_000;
+/// Bytes de rutas de esos problemas como mucho (contando la ruta una vez por problema).
+pub const MAX_WALK_PROBLEM_BYTES: usize = 64 << 20;
 /// Sector estándar de la copia del arranque FAT32.
 pub const BACKUP_BOOT_SECTOR: u16 = 6;
 
@@ -375,9 +388,21 @@ pub enum ListingIssue {
     DotMismatch {
         found: u32,
     },
+    /// Sin cadena: no se encontró la entrada de fin antes de un clúster que ya no parece del
+    /// directorio. Puede tener más entradas.
+    EndNotFound,
+    /// Recorrido: ya se listó un directorio con el mismo clúster inicial (ciclo o entrada repetida).
+    AlreadyListed {
+        cluster: u32,
+    },
 }
 
 impl ListingIssue {
+    /// `true` si por este problema faltan entradas o no se sabe si son de este directorio.
+    pub fn loses_entries(&self) -> bool {
+        !matches!(self, ListingIssue::Chain(ChainIssue::FallbackCopy { .. }))
+    }
+
     pub fn code(&self) -> &'static str {
         match self {
             ListingIssue::Chain(c) => c.code(),
@@ -386,6 +411,8 @@ impl ListingIssue {
             ListingIssue::FirstClusterUnknown => "first_cluster_unknown",
             ListingIssue::TooLarge => "directory_too_large",
             ListingIssue::DotMismatch { .. } => "dot_mismatch",
+            ListingIssue::EndNotFound => "directory_end_not_found",
+            ListingIssue::AlreadyListed { .. } => "directory_already_listed",
         }
     }
 }
@@ -400,7 +427,7 @@ impl fmt::Display for ListingIssue {
             ),
             ListingIssue::FirstClusterAllocated => write!(
                 f,
-                "el primer clúster del directorio borrado está asignado a otro fichero: no se lista"
+                "el primer clúster del directorio borrado está asignado (a otro fichero o al mismo directorio renombrado o movido): no se lista"
             ),
             ListingIssue::FirstClusterUnknown => write!(
                 f,
@@ -410,6 +437,14 @@ impl fmt::Display for ListingIssue {
             ListingIssue::DotMismatch { found } => {
                 write!(f, "la entrada «.» apunta al clúster {found}")
             }
+            ListingIssue::EndNotFound => write!(
+                f,
+                "sin cadena y sin entrada de fin: el directorio puede tener más entradas"
+            ),
+            ListingIssue::AlreadyListed { cluster } => write!(
+                f,
+                "ya se recorrió un directorio que empieza en el clúster {cluster}: no se repite"
+            ),
         }
     }
 }
@@ -421,7 +456,9 @@ pub struct DirListing {
     pub entries: Vec<DirEntry>,
     pub dots: Vec<DotEntry>,
     pub label: Option<String>,
+    /// Como mucho [`crate::dir::MAX_SLOT_ISSUES`]; los recuentos exactos están en `slot_counts`.
     pub slot_issues: Vec<SlotIssue>,
+    pub slot_counts: SlotCounts,
     pub issues: Vec<ListingIssue>,
     /// Clústeres leídos (0 en la raíz fija).
     pub clusters: Vec<u32>,
@@ -432,11 +469,13 @@ pub struct DirListing {
 
 impl DirListing {
     /// Ranuras ilegibles (no interpretadas).
-    pub fn unreadable_slots(&self) -> usize {
-        self.slot_issues
-            .iter()
-            .filter(|i| matches!(i, SlotIssue::Unreadable { .. }))
-            .count()
+    pub fn unreadable_slots(&self) -> u64 {
+        self.slot_counts.unreadable
+    }
+
+    /// `false` si puede faltar alguna entrada o no se sabe si son de este directorio.
+    pub fn is_complete(&self) -> bool {
+        self.slot_counts.lost() == 0 && !self.issues.iter().any(ListingIssue::loses_entries)
     }
 
     /// Entradas vivas.
@@ -631,7 +670,7 @@ impl FatVolume {
                 Some(p)
             }
         };
-        table.set_preferred(preferred);
+        table.set_preferred(preferred, &heads);
         Ok(FatVolume {
             info: VolumeInfo {
                 boot,
@@ -769,7 +808,12 @@ impl FatVolume {
                 }
             }
         }
-        let parsed: Parsed = parse_slots(&slots, self.info.options.codepage, is_root);
+        let parsed: Parsed = parse_slots(
+            &slots,
+            self.info.options.codepage,
+            is_root,
+            b.fat_type == FatType::Fat32,
+        );
         if let (DirRef::Cluster { first, .. }, Some(d)) =
             (dir, parsed.dots.iter().find(|d| !d.dotdot))
         {
@@ -791,6 +835,7 @@ impl FatVolume {
             dots: parsed.dots,
             label: parsed.label,
             slot_issues: parsed.issues,
+            slot_counts: parsed.counts,
             issues,
             clusters,
             heuristic,
@@ -816,6 +861,11 @@ impl FatVolume {
             }));
             return Ok(());
         }
+        if deleted && b.start_high_word_doubtful(first) {
+            issues.push(ListingIssue::Chain(ChainIssue::StartHighWordMissing {
+                cluster: first,
+            }));
+        }
         let check_free = deleted && self.table.selection() != FatSelection::None;
         let limit = self.dir_limit();
         for i in 0..limit {
@@ -823,7 +873,8 @@ impl FatVolume {
                 .checked_add(i as u32)
                 .filter(|&c| c <= b.max_cluster())
             else {
-                break;
+                issues.push(ListingIssue::EndNotFound);
+                return Ok(());
             };
             if check_free {
                 match self.table.lookup(c)?.entry {
@@ -836,7 +887,10 @@ impl FatVolume {
                         issues.push(ListingIssue::FirstClusterUnknown);
                         return Ok(());
                     }
-                    _ => break,
+                    _ => {
+                        issues.push(ListingIssue::EndNotFound);
+                        return Ok(());
+                    }
                 }
             }
             let (span, off) = self.read_cluster(c)?;
@@ -850,11 +904,9 @@ impl FatVolume {
                 let ok = these.len() >= 2
                     && dot_ok(&these[0], b".          ")
                     && dot_ok(&these[1], b"..         ")
-                    && these[0].bytes.is_some_and(|x| {
-                        (u32::from(u16::from_le_bytes([x[20], x[21]])) << 16
-                            | u32::from(u16::from_le_bytes([x[26], x[27]])))
-                            == c
-                    });
+                    && these[0]
+                        .bytes
+                        .is_some_and(|x| first_cluster(&x, b.fat_type == FatType::Fat32) == c);
                 if !ok {
                     issues.push(ListingIssue::NoDotEntries);
                     return Ok(());
@@ -864,7 +916,8 @@ impl FatVolume {
                     .iter()
                     .all(|s| s.bytes.as_ref().is_none_or(plausible_slot))
             {
-                break;
+                issues.push(ListingIssue::EndNotFound);
+                return Ok(());
             }
             let ended = these.iter().any(|s| s.bytes.is_some_and(|x| x[0] == 0x00));
             slots.append(&mut these);
@@ -873,6 +926,7 @@ impl FatVolume {
                 return Ok(());
             }
         }
+        issues.push(ListingIssue::TooLarge);
         Ok(())
     }
 
@@ -904,6 +958,8 @@ impl FatVolume {
                 size,
                 self.info.options.deleted,
                 !e.is_deleted(),
+                // Una entrada sin 0xE5 (dentro de un directorio borrado) conserva su palabra alta.
+                e.deleted && b.start_high_word_doubtful(e.first_cluster),
             )
         } else {
             chain_layout(b, &self.table, e.first_cluster, Some(size), u64::MAX)
@@ -994,6 +1050,10 @@ impl FatVolume {
 
     /// Recorre el árbol desde `start` en profundidad. `visit` recibe cada entrada con su ruta y su
     /// profundidad; devolver `false` cancela (resultado `None`).
+    ///
+    /// Los directorios vivos se recorren antes que los borrados: una entrada borrada que comparte
+    /// clúster con un directorio vivo (renombrado, movido) nunca impide listar el vivo. Un
+    /// directorio que no se puede listar siempre queda en los problemas del resumen.
     pub fn walk(
         &self,
         start: DirRef,
@@ -1003,50 +1063,72 @@ impl FatVolume {
     ) -> Result<Option<WalkSummary>, FatError> {
         let mut summary = WalkSummary::default();
         let mut seen: HashSet<DirRef> = HashSet::new();
-        let mut stack: Vec<(DirRef, String, usize, Option<usize>)> = vec![(
+        let mut path_bytes = 0u64;
+        let mut dir_bytes = 0u64;
+        // Pendientes vivos y borrados; los borrados esperan a que no queden vivos.
+        type Pending = (DirRef, String, usize, Option<usize>);
+        let mut live: Vec<Pending> = Vec::new();
+        let mut deleted: Vec<Pending> = vec![(
             start,
             start_path.trim_end_matches('/').to_string(),
             0usize,
             None,
         )];
-        while let Some((dir, path, depth, parent_index)) = stack.pop() {
+        while let Some((dir, path, depth, parent_index)) = live.pop().or_else(|| deleted.pop()) {
+            let shown = if path.is_empty() { "/" } else { &path };
+            // La raíz FAT32 es también un clúster al que se puede volver a llegar.
             let key = match dir {
-                DirRef::Cluster { first, .. } => DirRef::Cluster {
-                    first,
+                DirRef::Root if self.info.boot.fat_type == FatType::Fat32 => DirRef::Cluster {
+                    first: self.info.boot.root_cluster,
                     deleted: false,
                 },
-                r => r,
+                d => d,
             };
-            if !seen.insert(key) {
-                summary.cycles += 1;
-                continue;
+            if let DirRef::Cluster { first, deleted } = key {
+                if deleted
+                    && seen.contains(&DirRef::Cluster {
+                        first,
+                        deleted: false,
+                    })
+                {
+                    summary.add_problem(shown, vec![ListingIssue::FirstClusterAllocated]);
+                    continue;
+                }
+                if !seen.insert(key) {
+                    summary.cycles += 1;
+                    summary
+                        .add_problem(shown, vec![ListingIssue::AlreadyListed { cluster: first }]);
+                    continue;
+                }
+            }
+            if dir_bytes >= MAX_TREE_DIR_BYTES {
+                summary.truncated = true;
+                return Ok(Some(summary));
             }
             let listing = self.list_dir(dir)?;
+            dir_bytes += listing.clusters.len() as u64 * u64::from(self.info.boot.cluster_size);
             summary.directories += 1;
-            if !listing.issues.is_empty() || !listing.slot_issues.is_empty() {
-                summary.problems.push(DirProblem {
-                    path: if path.is_empty() {
-                        "/".into()
-                    } else {
-                        path.clone()
-                    },
-                    issues: listing.issues.clone(),
-                    slot_issues: listing.slot_issues.clone(),
-                });
-            }
-            let mut subdirs = Vec::new();
+            summary.add_listing(
+                shown,
+                listing.issues,
+                listing.slot_issues,
+                listing.slot_counts,
+            );
+            let (mut live_subs, mut deleted_subs) = (Vec::new(), Vec::new());
             for e in &listing.entries {
                 if e.is_deleted() && !include_deleted {
                     continue;
                 }
-                if summary.entries >= MAX_TREE_ENTRIES {
+                let item_path = format!("{path}/{}", e.name);
+                path_bytes += item_path.len() as u64;
+                if summary.entries >= MAX_TREE_ENTRIES || path_bytes > MAX_TREE_PATH_BYTES {
                     summary.truncated = true;
                     return Ok(Some(summary));
                 }
                 let index = summary.entries;
                 summary.entries += 1;
                 let item = WalkItem {
-                    path: format!("{path}/{}", e.name),
+                    path: item_path,
                     depth,
                     index,
                     parent_index,
@@ -1055,17 +1137,32 @@ impl FatVolume {
                 if !visit(&item) {
                     return Ok(None);
                 }
-                if let Some(sub) = self.subdir(e) {
-                    if depth + 1 >= MAX_DEPTH {
-                        summary.truncated = true;
-                    } else {
-                        subdirs.push((sub, item.path.clone(), depth + 1, Some(index)));
-                    }
+                if !e.is_dir() {
+                    continue;
+                }
+                let Some(sub) = self.subdir(e) else {
+                    summary.add_problem(
+                        &item.path,
+                        vec![ListingIssue::Chain(ChainIssue::StartInvalid {
+                            cluster: e.first_cluster,
+                        })],
+                    );
+                    continue;
+                };
+                if depth + 1 >= MAX_DEPTH {
+                    summary.truncated = true;
+                    continue;
+                }
+                let next = (sub, item.path, depth + 1, Some(index));
+                if e.is_deleted() {
+                    deleted_subs.push(next);
+                } else {
+                    live_subs.push(next);
                 }
             }
             // Orden de recorrido: el del directorio.
-            subdirs.reverse();
-            stack.extend(subdirs);
+            live.extend(live_subs.into_iter().rev());
+            deleted.extend(deleted_subs.into_iter().rev());
         }
         Ok(Some(summary))
     }
@@ -1176,9 +1273,62 @@ pub struct DirProblem {
 pub struct WalkSummary {
     pub directories: u64,
     pub entries: usize,
+    /// Como mucho [`MAX_WALK_PROBLEMS`] problemas en total y [`MAX_WALK_PROBLEM_BYTES`] de rutas.
     pub problems: Vec<DirProblem>,
+    /// Problemas que no se guardaron por los límites.
+    pub problems_omitted: u64,
+    /// Problemas por los que faltan entradas (recuento exacto, también de los no guardados): los de
+    /// directorio y cada ranura ilegible o no válida.
+    pub lost: u64,
+    /// Ranuras ilegibles (recuento exacto).
+    pub unreadable_slots: u64,
     /// Directorios a los que se volvió a llegar (no se siguen).
     pub cycles: u64,
-    /// Límite de entradas o de profundidad alcanzado.
+    /// Límite de entradas, de profundidad, de bytes de rutas o de directorio alcanzado.
     pub truncated: bool,
+    stored: usize,
+    stored_bytes: usize,
+}
+
+impl WalkSummary {
+    /// `false` si puede faltar alguna entrada del árbol.
+    pub fn is_complete(&self) -> bool {
+        self.lost == 0 && self.cycles == 0 && !self.truncated
+    }
+
+    fn add_problem(&mut self, path: &str, issues: Vec<ListingIssue>) {
+        self.add_listing(path, issues, Vec::new(), SlotCounts::default());
+    }
+
+    fn add_listing(
+        &mut self,
+        path: &str,
+        mut issues: Vec<ListingIssue>,
+        mut slot_issues: Vec<SlotIssue>,
+        counts: SlotCounts,
+    ) {
+        self.lost += counts.lost() + issues.iter().filter(|i| i.loses_entries()).count() as u64;
+        self.unreadable_slots += counts.unreadable;
+        self.problems_omitted += counts.omitted;
+        let total = issues.len() + slot_issues.len();
+        if total == 0 {
+            return;
+        }
+        let by_bytes = (MAX_WALK_PROBLEM_BYTES - self.stored_bytes) / path.len().max(1);
+        let room = (MAX_WALK_PROBLEMS - self.stored).min(by_bytes);
+        issues.truncate(room);
+        slot_issues.truncate(room - issues.len());
+        let kept = issues.len() + slot_issues.len();
+        self.problems_omitted += (total - kept) as u64;
+        if kept == 0 {
+            return;
+        }
+        self.stored += kept;
+        self.stored_bytes += kept * path.len();
+        self.problems.push(DirProblem {
+            path: path.into(),
+            issues,
+            slot_issues,
+        });
+    }
 }

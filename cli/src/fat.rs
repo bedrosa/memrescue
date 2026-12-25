@@ -38,14 +38,19 @@ VOLÚMENES FAT12/16/32 (fat-info, fat-ls, fat-extract):
   fat-ls: entradas vivas (y borradas con --deleted) con atributos, tamaño, fecha de
   modificación, nombre largo o corto, clúster inicial y, en los borrados, recuperabilidad
   (full, likely: contigüidad supuesta, partial, none). Un borrado sin nombre largo muestra «_»
-  como primer carácter. Código 3 si alguna ranura de directorio es ilegible.
+  como primer carácter; recuperabilidad unknown si no se sabe dónde empieza (sin FAT, o FAT32
+  con la palabra alta del clúster a cero). Código 3 si puede faltar alguna entrada: ranuras
+  ilegibles o no válidas, directorios con la cadena rota, sin inicio válido, repetidos o
+  borrados que no se pueden verificar, o límite de recorrido alcanzado (con --json,
+  complete = false).
   fat-extract: copia los ficheros de las RUTAS («/» por defecto) con su estructura a DIR, que se
   crea si no existe y nunca puede ser el origen ni estar dentro de él. Cada fichero se escribe
   con un temporal que se publica completo; nunca se sustituye uno existente (se añade « (2)» o
   « (borrado)»). Los bytes no fiables (ilegibles, sin cadena, fuera del origen y posiblemente
   sobrescritos) llevan el patrón BAD! salvo --include-reallocated-bytes para los posiblemente
   sobrescritos; los de posición supuesta son los del disco. Código 0 si todo es íntegro, 3 si
-  algún fichero no lo es o es un borrado, 1 si alguno no se pudo escribir.
+  algún fichero no lo es o es un borrado, o si puede faltar alguna entrada (como en fat-ls), 1 si
+  alguno no se pudo escribir.
 ";
 
 /// Opciones propias de FAT separadas de los argumentos.
@@ -449,7 +454,10 @@ fn ls(
     let r = mr_api::fat_resolve(vol, path).map_err(fat_err)?;
     let base = path.trim_end_matches(['/', '\\']).replace('\\', "/");
     let mut lines = Vec::new();
-    let mut unreadable = 0usize;
+    let mut unreadable = 0u64;
+    let mut complete = true;
+    let mut truncated = false;
+    let mut omitted = 0u64;
     let mut problems = Vec::new();
     match &r.entry {
         Some(e) if !e.is_dir() => {
@@ -479,12 +487,11 @@ fn ls(
                     .walk(dir, &base, deleted, &mut visit)
                     .map_err(|e| (1u8, e.to_string()))?
                     .ok_or((1u8, "cancelado".to_string()))?;
+                unreadable = s.unreadable_slots;
+                complete = s.is_complete();
+                truncated = s.truncated;
+                omitted = s.problems_omitted;
                 for p in s.problems {
-                    unreadable += p
-                        .slot_issues
-                        .iter()
-                        .filter(|i| i.code() == "slot_unreadable")
-                        .count();
                     for i in &p.issues {
                         problems.push(format!("{}: {i}", p.path));
                     }
@@ -501,6 +508,8 @@ fn ls(
             } else {
                 let l = mr_api::fat_list_dir(vol, dir).map_err(fat_err)?;
                 unreadable = l.unreadable_slots();
+                complete = l.is_complete();
+                omitted = l.slot_counts.omitted;
                 for e in l.entries.iter().filter(|e| deleted || !e.is_deleted()) {
                     let p = format!("{base}/{}", e.name);
                     lines.push(if json {
@@ -518,10 +527,16 @@ fn ls(
             }
         }
     }
+    if omitted > 0 {
+        problems.push(format!("{omitted} problemas más sin detallar"));
+    }
+    if truncated {
+        problems.push("recorrido incompleto: se alcanzó un límite del árbol".into());
+    }
     if json {
         let pj: Vec<String> = problems.iter().map(|p| json_str(p)).collect();
         println!(
-            "{{\"entries\":[{}],\"problems\":[{}],\"unreadable_slots\":{unreadable}}}",
+            "{{\"entries\":[{}],\"problems\":[{}],\"problems_omitted\":{omitted},\"unreadable_slots\":{unreadable},\"truncated\":{truncated},\"complete\":{complete}}}",
             lines.join(","),
             pj.join(",")
         );
@@ -538,6 +553,9 @@ fn ls(
             3,
             format!("{unreadable} ranuras de directorio ilegibles (no interpretadas)"),
         ));
+    }
+    if !complete {
+        return Err((3, "listado incompleto: pueden faltar entradas".into()));
     }
     Ok(())
 }
@@ -580,12 +598,24 @@ fn extract(
                 format!(" [{}]", flags.join("; "))
             }
         );
+        if !f.issues.is_empty() {
+            eprintln!("  {}: {}", f.source, f.issues.join(", "));
+        }
         for r in f.report.untrusted.iter().take(20) {
             eprintln!("  {}: {r}", f.source);
         }
     }
     for (p, e) in &s.directory_problems {
         eprintln!("PROBLEMA: {p}: {e}");
+    }
+    if s.directory_problems_omitted > 0 {
+        eprintln!(
+            "PROBLEMA: {} problemas más de directorios sin detallar",
+            s.directory_problems_omitted
+        );
+    }
+    if s.truncated {
+        eprintln!("PROBLEMA: recorrido incompleto: se alcanzó un límite del árbol");
     }
     for (p, e) in &s.failed {
         eprintln!("NO ESCRITO: {p}: {e}");
@@ -613,6 +643,12 @@ fn extract(
         return Err((
             3,
             format!("{unverified} ficheros no son íntegros o son borrados sin cadena verificable"),
+        ));
+    }
+    if !s.tree_is_complete() {
+        return Err((
+            3,
+            "algún directorio no se pudo leer entero: pueden faltar ficheros".into(),
         ));
     }
     Ok(())

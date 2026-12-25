@@ -12,6 +12,7 @@
 //! [`ApiError`] (la ABI no tiene aún funciones FAT); en una tarea se convierten a [`ApiError`]
 //! conservando el código en el mensaje.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -174,13 +175,25 @@ pub struct FatExtractSummary {
     pub directories: u64,
     /// Entradas que no se pudieron escribir: ruta en el volumen y motivo.
     pub failed: Vec<(String, String)>,
-    /// Problemas de los directorios recorridos: ruta y descripción.
+    /// Problemas de los directorios recorridos: ruta y descripción (número acotado por recorrido).
     pub directory_problems: Vec<(String, String)>,
+    /// Problemas que no se guardaron por el límite.
+    pub directory_problems_omitted: u64,
+    /// Problemas por los que pueden faltar entradas (recuento exacto): directorios ilegibles, con la
+    /// cadena rota, sin inicio válido o repetidos, y ranuras ilegibles o no válidas.
+    pub lost_entries: u64,
+    /// Un recorrido llegó a un límite: falta parte del árbol.
+    pub truncated: bool,
 }
 
 impl FatExtractSummary {
     pub fn incomplete_files(&self) -> usize {
         self.files.iter().filter(|f| !f.is_complete()).count()
+    }
+
+    /// `true` si se recorrió todo lo pedido: ningún directorio perdió entradas.
+    pub fn tree_is_complete(&self) -> bool {
+        self.lost_entries == 0 && !self.truncated
     }
 }
 
@@ -204,10 +217,14 @@ impl<W: Write> Write for Counting<'_, W> {
     }
 }
 
-/// Elemento planificado: ruta relativa (componentes ya válidos en Windows) y entrada.
+/// Elemento planificado.
 struct Planned {
     source: String,
-    rel: Vec<String>,
+    /// Nombre de destino (ya válido en Windows).
+    name: String,
+    /// Posición en el plan del directorio que lo contiene (`None` = la carpeta de salida). Nunca se
+    /// busca por nombre: un directorio vivo y uno borrado pueden llamarse igual.
+    parent: Option<usize>,
     entry: DirEntry,
 }
 
@@ -246,44 +263,41 @@ pub fn fat_extract(
     let mut plan: Vec<Planned> = Vec::new();
     for p in &paths {
         let r = vol.resolve(p)?;
-        let (start, base_rel, base_src) = match &r.entry {
-            None => (DirRef::Root, Vec::new(), String::new()),
+        let (start, top, base_src) = match &r.entry {
+            None => (DirRef::Root, None, String::new()),
             Some(e) if e.is_dir() => {
-                let name = dest_name(&units_of(e)).name;
+                let top = plan.len();
                 plan.push(Planned {
                     source: p.trim_end_matches(['/', '\\']).to_string(),
-                    rel: vec![name.clone()],
+                    name: dest_name(&units_of(e)).name,
+                    parent: None,
                     entry: e.clone(),
                 });
                 let sub = vol
                     .subdir(e)
                     .ok_or_else(|| FatError::NotADirectory { path: p.clone() })?;
-                (sub, vec![name], p.trim_end_matches(['/', '\\']).to_string())
+                (sub, Some(top), p.trim_end_matches(['/', '\\']).to_string())
             }
             Some(e) => {
                 plan.push(Planned {
                     source: p.clone(),
-                    rel: vec![dest_name(&units_of(e)).name],
+                    name: dest_name(&units_of(e)).name,
+                    parent: None,
                     entry: e.clone(),
                 });
                 continue;
             }
         };
-        // Ruta relativa de cada directorio visitado, por su orden de visita.
-        let mut rels: Vec<Option<Vec<String>>> = Vec::new();
+        // Cada entrada visitada ocupa una posición: `base` + su orden de visita.
+        let base = plan.len();
         let walked = vol.walk(start, &base_src, req.include_deleted, &mut |it| {
             if ctx.is_cancelled() {
                 return false;
             }
-            let mut rel = match it.parent_index {
-                Some(i) => rels.get(i).cloned().flatten().unwrap_or_default(),
-                None => base_rel.clone(),
-            };
-            rel.push(dest_name(&units_of(&it.entry)).name);
-            rels.push(it.entry.is_dir().then(|| rel.clone()));
             plan.push(Planned {
                 source: it.path.clone(),
-                rel,
+                name: dest_name(&units_of(&it.entry)).name,
+                parent: it.parent_index.map(|i| base + i).or(top),
                 entry: it.entry.clone(),
             });
             true
@@ -291,6 +305,9 @@ pub fn fat_extract(
         let Some(w) = walked else {
             return Err(ApiError::Cancelled.into());
         };
+        summary.directory_problems_omitted += w.problems_omitted;
+        summary.lost_entries += w.lost;
+        summary.truncated |= w.truncated;
         for d in w.problems {
             for i in &d.issues {
                 summary
@@ -311,31 +328,37 @@ pub fn fat_extract(
         .sum();
     ctx.set_total(total);
     ctx.set_done(0);
-    // Directorios: rutas relativas originales → rutas reales (tras resolver conflictos).
-    let mut dir_map: std::collections::HashMap<Vec<String>, PathBuf> = Default::default();
-    dir_map.insert(Vec::new(), root.canonical.clone());
-    for item in plan {
+    // Carpeta creada para cada directorio del plan. Primero todo lo vivo y después lo borrado, para
+    // que en un conflicto de nombre el sufijo lo lleve el borrado (el padre de un vivo es vivo).
+    let mut dirs: Vec<Option<PathBuf>> = vec![None; plan.len()];
+    let mut used: HashSet<PathBuf> = HashSet::new();
+    let (live, gone): (Vec<usize>, Vec<usize>) =
+        (0..plan.len()).partition(|&i| !plan[i].entry.is_deleted());
+    for i in live.into_iter().chain(gone) {
         if ctx.is_cancelled() {
             return Err(ApiError::Cancelled.into());
         }
-        let parent_rel = &item.rel[..item.rel.len() - 1];
-        let Some(parent) = dir_map.get(parent_rel).cloned() else {
-            // Su directorio no se pudo crear (ya informado).
-            continue;
+        let item = &plan[i];
+        let parent = match item.parent {
+            None => root.canonical.clone(),
+            Some(d) => match &dirs[d] {
+                Some(p) => p.clone(),
+                // Su directorio no se pudo crear (ya informado).
+                None => continue,
+            },
         };
-        let name = item.rel.last().cloned().unwrap_or_default();
-        let deleted = item.entry.is_deleted();
         if item.entry.is_dir() {
-            match make_dir(&root, &parent, &name, deleted) {
+            let deleted = item.entry.is_deleted();
+            match make_dir(&root, &mut used, &parent, &item.name, deleted) {
                 Ok(p) => {
                     summary.directories += 1;
-                    dir_map.insert(item.rel.clone(), p);
+                    dirs[i] = Some(p);
                 }
                 Err(e) => summary.failed.push((item.source.clone(), e)),
             }
             continue;
         }
-        match write_file(src, vol, &parent, &name, &item, req.policy, ctx) {
+        match write_file(src, vol, &parent, &item.name, item, req.policy, ctx) {
             Ok(f) => summary.files.push(f),
             Err(FatApiError::Api(ApiError::Cancelled)) => return Err(ApiError::Cancelled.into()),
             Err(e) => summary.failed.push((item.source.clone(), e.to_string())),
@@ -344,10 +367,14 @@ pub fn fat_extract(
     Ok(summary)
 }
 
-/// Crea (o reutiliza si ya es un directorio creado por esta extracción) `parent/name`; si existe
+/// Crea `parent/name` (o lo reutiliza si ya existía antes de esta extracción); si existe
 /// un fichero con ese nombre, usa un sufijo de conflicto.
+///
+/// Un directorio que ya existía se reutiliza solo si no es de otra entrada de esta extracción
+/// (`used`): dos directorios distintos nunca se mezclan.
 fn make_dir(
     root: &mr_recover::dest::Root,
+    used: &mut HashSet<PathBuf>,
     parent: &Path,
     name: &str,
     deleted: bool,
@@ -368,6 +395,11 @@ fn make_dir(
         }
         std::fs::create_dir_all(&p).map_err(|e| format!("{}: {e}", p.display()))?;
         mr_recover::dest::check_contained(root, &p)?;
+        // Ruta canónica: el destino puede no distinguir mayúsculas.
+        let real = std::fs::canonicalize(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        if !used.insert(real) {
+            continue;
+        }
         return Ok(p);
     }
     Err(format!("demasiados conflictos de nombre para {name}"))
@@ -586,5 +618,73 @@ mod tests {
         assert!(!tmp.path().join("cancelada").join("Léeme.txt").exists());
         let l = fat_list_dir(&vol, DirRef::Root).unwrap();
         assert_eq!(l.live().count(), 2);
+    }
+
+    fn extract_deleted(b: Builder, tmp: &Path) -> (FatExtractSummary, PathBuf) {
+        let p = tmp.join("v.img");
+        std::fs::write(&p, b.finish().bytes).unwrap();
+        let src = crate::open_source(&p, 0).unwrap();
+        let vol = fat_open(&src, OpenOptions::default()).unwrap();
+        let out = tmp.join("out");
+        let s = fat_extract(
+            &src,
+            &vol,
+            &out,
+            &FatExtractRequest {
+                include_deleted: true,
+                ..FatExtractRequest::default()
+            },
+            &TaskContext::detached(),
+        )
+        .unwrap();
+        (s, out)
+    }
+
+    #[test]
+    fn same_named_live_and_deleted_directories_keep_their_own_files() {
+        for live_first in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut b = Builder::new(Geometry::fat16());
+            let root = b.root();
+            let mut gone = None;
+            for live in [live_first, !live_first] {
+                let (d, m) = b.mkdir(root, Some("Docs"), "DOCS");
+                if live {
+                    b.file(d, None, "VIVO.TXT", &content(1, 100));
+                } else {
+                    b.file(d, None, "ANTIGUO.TXT", &content(2, 100));
+                    gone = Some(m);
+                }
+            }
+            b.delete(&gone.unwrap());
+            let (s, out) = extract_deleted(b, tmp.path());
+            assert!(s.failed.is_empty(), "{:?}", s.failed);
+            let names = |d: &str| -> Vec<String> {
+                std::fs::read_dir(out.join(d))
+                    .unwrap()
+                    .map(|e| e.unwrap().file_name().into_string().unwrap())
+                    .collect()
+            };
+            assert_eq!(names("Docs"), ["VIVO.TXT"], "vivo primero: {live_first}");
+            assert_eq!(names("Docs (borrado)"), ["ANTIGUO.TXT"]);
+        }
+    }
+
+    #[test]
+    fn a_renamed_directory_is_extracted_with_its_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut b = Builder::new(Geometry::fat16());
+        let root = b.root();
+        let slot = b.raw_entry(root, [0u8; 32]);
+        let (d, m) = b.mkdir(root, None, "NUEVO");
+        b.file(d, None, "VIVO.TXT", &content(1, 100));
+        let mut old = *b.entry_mut(root, m.slot);
+        old[..5].copy_from_slice(b"\xE5IEJO");
+        *b.entry_mut(root, slot) = old;
+        let (_, out) = extract_deleted(b, tmp.path());
+        assert_eq!(
+            std::fs::read(out.join("NUEVO").join("VIVO.TXT")).unwrap(),
+            content(1, 100)
+        );
     }
 }

@@ -207,22 +207,34 @@ fn deleted_files_are_rebuilt_contiguously_with_their_long_name() {
         let d = find(&root.entries, "borrado largo.dat");
         assert!(d.deleted && d.first_char_recovered && !d.first_char_unknown);
         assert_eq!(d.short_name, "BORRAD~1.DAT");
+        // En FAT32 con clústeres por encima de 0xFFFF, la palabra alta a cero no es fiable.
+        let doubtful = v.boot().fat_type == FatType::Fat32;
         let l = v.layout(d).unwrap();
-        assert_eq!(l.recoverability, Some(Recoverability::Likely));
         let c = read_all(&v, d);
         assert_eq!(c.data, content(11, cs * 3 + 1));
-        assert_eq!(c.ranges[0].state, RangeState::Data);
-        assert_eq!(c.ranges[0].length, cs as u64);
-        assert_eq!(c.ranges[1].state, RangeState::Assumed);
+        if doubtful {
+            assert_eq!(l.recoverability, Some(Recoverability::Unknown));
+            assert_eq!(c.ranges.len(), 1);
+            assert_eq!(c.ranges[0].state, RangeState::Assumed);
+        } else {
+            assert_eq!(l.recoverability, Some(Recoverability::Likely));
+            assert_eq!(c.ranges[0].state, RangeState::Data);
+            assert_eq!(c.ranges[0].length, cs as u64);
+            assert_eq!(c.ranges[1].state, RangeState::Assumed);
+        }
         // Sin nombre largo: primer carácter desconocido.
         let o = find(&root.entries, "_NE.TXT");
         assert!(o.first_char_unknown && o.name_source == NameSource::Short);
         assert_eq!(
             v.layout(o).unwrap().recoverability,
-            Some(Recoverability::Full)
+            Some(if doubtful {
+                Recoverability::Unknown
+            } else {
+                Recoverability::Full
+            })
         );
         let c = read_all(&v, o);
-        assert!(c.all_trustworthy());
+        assert_eq!(c.all_trustworthy(), !doubtful);
         assert_eq!(c.data, content(12, 10));
         assert_eq!(root.live().count(), 1);
         assert!(v.resolve("/borrado largo.dat").is_err());
@@ -327,7 +339,14 @@ fn deleted_directories_are_listed_and_their_files_rebuilt() {
             }
         );
         let l = v.list_dir(sub).unwrap();
-        assert!(l.heuristic && l.issues.is_empty(), "{:?}", l.issues);
+        let codes: Vec<&str> = l.issues.iter().map(|i| i.code()).collect();
+        let want: &[&str] = if v.boot().fat_type == FatType::Fat32 {
+            &["start_high_word_missing"]
+        } else {
+            &[]
+        };
+        assert!(l.heuristic);
+        assert_eq!(codes, want);
         let p = find(&l.entries, "playa.jpg");
         assert!(p.in_deleted_dir && p.is_deleted());
         assert_eq!(read_all(&v, p).data, content(40, cs * 2));
@@ -779,4 +798,278 @@ fn fuzzed_volumes_never_panic() {
             }
         }
     }
+}
+
+/// Entrada de directorio borrada (0xE5) sin nombre largo que apunta a `cluster`.
+fn deleted_dir_entry(name: &[u8; 11], cluster: u32) -> [u8; 32] {
+    let mut e = [0u8; 32];
+    e[..11].copy_from_slice(name);
+    e[0] = 0xE5;
+    e[11] = 0x10;
+    e[20..22].copy_from_slice(&((cluster >> 16) as u16).to_le_bytes());
+    e[26..28].copy_from_slice(&(cluster as u16).to_le_bytes());
+    e
+}
+
+fn walk_paths(v: &FatVolume, deleted: bool) -> (Vec<(String, bool)>, crate::WalkSummary) {
+    let mut paths = Vec::new();
+    let sum = v
+        .walk(DirRef::Root, "", deleted, &mut |it| {
+            paths.push((it.path.clone(), it.entry.is_deleted()));
+            true
+        })
+        .unwrap()
+        .unwrap();
+    (paths, sum)
+}
+
+/// Un directorio renombrado deja una entrada borrada con su mismo clúster antes de la viva: el
+/// contenido vivo se recorre siempre, con y sin FAT.
+#[test]
+fn a_deleted_entry_never_hides_the_live_directory_with_the_same_cluster() {
+    for geo in geos() {
+        let mut b = Builder::new(geo);
+        let root = b.root();
+        let slot = b.raw_entry(root, [0u8; 32]);
+        let (d, dm) = b.mkdir(root, Some("Nombre nuevo"), "NOMBRE~1");
+        b.file(d, None, "DENTRO.TXT", &content(60, 100));
+        *b.entry_mut(root, slot) = deleted_dir_entry(b"VIEJO      ", dm.clusters[0]);
+        let img = b.finish();
+        for fat in [FatSelection::Auto, FatSelection::None] {
+            let v = open_img(
+                &img,
+                OpenOptions {
+                    fat,
+                    ..OpenOptions::default()
+                },
+            )
+            .unwrap();
+            let (paths, _) = walk_paths(&v, true);
+            assert!(
+                paths.contains(&("/Nombre nuevo/DENTRO.TXT".into(), false)),
+                "{fat:?}: {paths:?}"
+            );
+            assert_eq!(paths.len(), 3, "{fat:?}: {paths:?}");
+        }
+    }
+}
+
+/// Algunos sistemas ponen a cero la palabra alta del clúster al borrar: el clúster que queda es
+/// válido pero puede ser de otro fichero.
+#[test]
+fn fat32_deleted_start_without_its_high_word_is_never_trusted() {
+    let mut b = Builder::new(Geometry::fat32());
+    let cs = b.cluster_size();
+    let root = b.root();
+    let real = 0x1_0200u32;
+    let one = b.file_at(root, None, "UNO.BIN", &content(61, cs), vec![real]);
+    let three = b.file_at(
+        root,
+        None,
+        "TRES.BIN",
+        &content(62, cs * 3),
+        vec![real + 1, real + 2, real + 3],
+    );
+    // Con la palabra alta intacta el inicio es fiable.
+    let keep = b.file_at(root, None, "ALTA.BIN", &content(63, cs), vec![real + 9]);
+    for m in [&one, &three, &keep] {
+        b.delete(m);
+    }
+    for m in [&one, &three] {
+        b.entry_mut(root, m.slot)[20..22].fill(0);
+    }
+    let img = b.finish();
+    let v = open_img(&img, OpenOptions::default()).unwrap();
+    for name in ["_NO.BIN", "_RES.BIN"] {
+        let e = root_entry(&v, name);
+        let l = v.layout(&e).unwrap();
+        assert_eq!(l.recoverability, Some(Recoverability::Unknown), "{name}");
+        assert!(l
+            .issues
+            .iter()
+            .any(|i| i.code() == "start_high_word_missing"));
+        let c = read_all(&v, &e);
+        assert!(
+            c.ranges.iter().all(|r| !r.state.is_trustworthy()),
+            "{name}: {:?}",
+            c.ranges
+        );
+    }
+    let e = root_entry(&v, "_LTA.BIN");
+    assert_eq!(
+        v.layout(&e).unwrap().recoverability,
+        Some(Recoverability::Full)
+    );
+    assert_eq!(read_all(&v, &e).data, content(63, cs));
+}
+
+/// En FAT12/16 los bytes 20-21 no son parte del clúster (OS/2 y NT guardan ahí el identificador de
+/// atributos extendidos).
+#[test]
+fn fat12_16_ignore_the_high_cluster_word() {
+    for geo in [Geometry::fat12(), Geometry::fat16()] {
+        let mut b = Builder::new(geo);
+        let cs = b.cluster_size();
+        let root = b.root();
+        let f = b.file(root, None, "EA.BIN", &content(64, cs * 2));
+        let (d, dm) = b.mkdir(root, None, "SUB");
+        b.file(d, None, "HIJO.TXT", &content(65, 10));
+        let (g, gm) = b.mkdir(root, None, "GONE");
+        b.file(g, None, "NIETO.TXT", &content(66, 10));
+        b.delete(&gm);
+        for (dir, slot) in [
+            (root, f.slot),
+            (root, dm.slot),
+            (d, 0),
+            (root, gm.slot),
+            (g, 0),
+        ] {
+            b.entry_mut(dir, slot)[20] = 3;
+        }
+        let img = b.finish();
+        let v = open_img(&img, OpenOptions::default()).unwrap();
+        let c = read_all(&v, &root_entry(&v, "EA.BIN"));
+        assert!(c.all_trustworthy());
+        assert_eq!(c.data, content(64, cs * 2));
+        let (paths, sum) = walk_paths(&v, true);
+        assert!(
+            paths.contains(&("/SUB/HIJO.TXT".into(), false)),
+            "{paths:?}"
+        );
+        assert!(
+            paths.contains(&("/_ONE/NIETO.TXT".into(), true)),
+            "{paths:?}"
+        );
+        assert!(sum.problems.is_empty(), "{:?}", sum.problems);
+    }
+}
+
+/// Un directorio borrado de varios clústeres cuyo segundo clúster se reutilizó: se lista lo que
+/// queda y se informa de que puede faltar el resto.
+#[test]
+fn a_deleted_directory_cut_short_is_reported() {
+    let mut b = Builder::new(Geometry::fat16());
+    let cs = b.cluster_size();
+    let root = b.root();
+    let (d, dm) = b.mkdir(root, None, "OLD");
+    for i in 0..cs / 32 - 2 {
+        b.file(d, None, &format!("F{i}"), &[]);
+    }
+    b.delete(&dm);
+    let next = dm.clusters[0] + 1;
+    b.file_at(root, None, "NUEVO.BIN", &content(69, 10), vec![next]);
+    let img = b.finish();
+    let v = open_img(&img, OpenOptions::default()).unwrap();
+    let l = v
+        .list_dir(v.subdir(&root_entry(&v, "_LD")).unwrap())
+        .unwrap();
+    assert_eq!(l.entries.len(), cs / 32 - 2);
+    assert_eq!(l.issues, vec![ListingIssue::EndNotFound]);
+    let (_, sum) = walk_paths(&v, true);
+    assert!(!sum.is_complete());
+}
+
+#[test]
+fn directories_with_an_invalid_start_are_reported() {
+    for bad in [0u16, 0xFF00] {
+        let mut b = Builder::new(Geometry::fat16());
+        let root = b.root();
+        let (_, dm) = b.mkdir(root, None, "PERDIDO");
+        b.entry_mut(root, dm.slot)[26..28].copy_from_slice(&bad.to_le_bytes());
+        let img = b.finish();
+        let v = open_img(&img, OpenOptions::default()).unwrap();
+        let (_, sum) = walk_paths(&v, false);
+        assert_eq!(sum.problems.len(), 1, "{bad:#x}");
+        assert_eq!(sum.problems[0].path, "/PERDIDO");
+        assert_eq!(sum.problems[0].issues[0].code(), "start_invalid");
+    }
+}
+
+/// Imagen con `n` directorios de un clúster cuyas cadenas siguen en una cadena común llena de
+/// entradas no válidas de motivos alternos (no se pueden agrupar).
+pub(crate) fn shared_garbage(n: usize) -> Image {
+    let mut b = Builder::new(Geometry::fat16());
+    let cs = b.cluster_size();
+    let root = b.root();
+    let mut reserved = [b'A'; 32];
+    reserved[11] = 0x40;
+    let mut bad_name = [b'*'; 32];
+    bad_name[11] = 0x20;
+    let mut data = Vec::new();
+    while data.len() < cs * 2040 {
+        data.extend_from_slice(&reserved);
+        data.extend_from_slice(&bad_name);
+    }
+    let shared = b.file(root, None, "COMUN.BIN", &data);
+    let mut firsts = Vec::new();
+    for i in 0..n {
+        let (d, dm) = b.mkdir(root, None, &format!("D{i}"));
+        for _ in 0..cs / 32 - 2 {
+            b.raw_entry(d, reserved);
+        }
+        firsts.push(dm.clusters[0]);
+    }
+    let mut img = b.finish();
+    for c in firsts {
+        for k in 0..2 {
+            img.set_fat(k, c, shared.clusters[0]);
+        }
+    }
+    img
+}
+
+#[test]
+fn stored_directory_problems_are_bounded() {
+    let img = shared_garbage(20);
+    let v = open_img(&img, OpenOptions::default()).unwrap();
+    let l = v
+        .list_dir(v.subdir(&root_entry(&v, "D0")).unwrap())
+        .unwrap();
+    assert!(l.slot_issues.len() <= 1000, "{}", l.slot_issues.len());
+    let (_, sum) = walk_paths(&v, false);
+    let stored: usize = sum
+        .problems
+        .iter()
+        .map(|p| p.issues.len() + p.slot_issues.len())
+        .sum();
+    assert!(stored <= 10_000, "{stored}");
+    // Los recuentos son exactos aunque no se guarde todo.
+    let per_dir = 2039 * 32 + 30;
+    assert!(l.slot_counts.lost() >= per_dir, "{:?}", l.slot_counts);
+    assert_eq!(sum.lost, 20 * l.slot_counts.lost());
+    assert!(sum.problems_omitted > 0 && !sum.is_complete());
+}
+
+/// Con el reflejo desactivado las demás copias están anticuadas, y una copia con la cabecera dañada
+/// no es de fiar: ninguna sustituye a la elegida.
+#[test]
+fn stale_or_damaged_fat_copies_are_never_a_fallback() {
+    // FAT32 con FAT2 activa: el sector ilegible de FAT2 no se toma de FAT1.
+    let mut b = Builder::new(Geometry::fat32());
+    let cs = b.cluster_size();
+    let root = b.root();
+    b.skip(700);
+    let f = b.file(root, None, "F.BIN", &content(67, cs * 4));
+    let mut img = b.finish();
+    for s in [0, 6] {
+        img.bytes[s * 512 + 0x28] = 0x81;
+    }
+    let lba = img.lba_of(img.fat_offset(1) + f.clusters[0] as usize * 4);
+    let v = open_faulty(&img, &[lba], OpenOptions::default()).unwrap();
+    assert_eq!(v.table().preferred(), Some(1));
+    let l = v.layout(&root_entry(&v, "F.BIN")).unwrap();
+    assert_eq!(l.issues[0].code(), "fat_entry_unreadable", "{:?}", l.issues);
+    assert!(!l.is_complete());
+    // FAT16: la cabecera de FAT2 es incoherente.
+    let mut b = Builder::new(Geometry::fat16());
+    let cs = b.cluster_size();
+    let root = b.root();
+    b.skip(700);
+    let f = b.file(root, None, "F.BIN", &content(68, cs * 4));
+    let mut img = b.finish();
+    img.set_fat(1, 0, 0x1234);
+    let lba = img.lba_of(img.fat_offset(0) + f.clusters[0] as usize * 2);
+    let v = open_faulty(&img, &[lba], OpenOptions::default()).unwrap();
+    let l = v.layout(&root_entry(&v, "F.BIN")).unwrap();
+    assert_eq!(l.issues[0].code(), "fat_entry_unreadable", "{:?}", l.issues);
 }

@@ -18,8 +18,8 @@
 use std::fmt;
 
 use crate::names::{
-    lfn_checksum, recover_first_byte, short_char_ok, short_display, short_name_ok, OemCodePage,
-    TimeField,
+    lfn_checksum, recover_first_byte, short_char_ok, short_display, short_name_listable,
+    short_name_ok, OemCodePage, TimeField,
 };
 
 /// Bytes de una entrada.
@@ -28,6 +28,8 @@ pub const ENTRY_SIZE: usize = 32;
 pub const MAX_DIR_ENTRIES: usize = 65536;
 /// Máximo de entradas de un nombre largo (255 caracteres).
 pub const MAX_LFN_ENTRIES: usize = 20;
+/// Máximo de problemas de ranura que guarda un listado (los recuentos de [`SlotCounts`] son exactos).
+pub const MAX_SLOT_ISSUES: usize = 1000;
 /// Carácter con que se presenta el primer carácter desconocido de un nombre corto borrado.
 pub const UNKNOWN_FIRST_CHAR: char = '_';
 
@@ -170,10 +172,19 @@ pub struct DotEntry {
 /// Problema de una ranura concreta.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlotIssue {
-    /// Ranura no fiable (no se interpreta).
-    Unreadable { slot: u32, lba: Option<u64> },
-    /// Entrada viva no válida (nombre o atributos imposibles): no se lista.
-    InvalidEntry { slot: u32, reason: &'static str },
+    /// `count` ranuras seguidas no fiables del mismo sector (no se interpretan).
+    Unreadable {
+        slot: u32,
+        count: u32,
+        lba: Option<u64>,
+    },
+    /// `count` entradas vivas seguidas no válidas por lo mismo (nombre o atributos imposibles): no se
+    /// listan.
+    InvalidEntry {
+        slot: u32,
+        count: u32,
+        reason: &'static str,
+    },
     /// Problema con un nombre largo.
     Lfn { slot: u32, issue: LfnIssue },
     /// Directorio con tamaño distinto de cero (fatgen103 exige 0): se lista igualmente.
@@ -183,6 +194,14 @@ pub enum SlotIssue {
 }
 
 impl SlotIssue {
+    /// `true` si por este problema faltan entradas en el listado.
+    pub fn loses_entries(&self) -> bool {
+        matches!(
+            self,
+            SlotIssue::Unreadable { .. } | SlotIssue::InvalidEntry { .. }
+        )
+    }
+
     pub fn code(&self) -> &'static str {
         match self {
             SlotIssue::Unreadable { .. } => "slot_unreadable",
@@ -197,15 +216,20 @@ impl SlotIssue {
 impl fmt::Display for SlotIssue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            SlotIssue::Unreadable { slot, lba } => match lba {
-                Some(l) => write!(f, "ranura {slot}: ilegible (LBA {l}): no se interpreta"),
-                None => write!(f, "ranura {slot}: fuera del origen: no se interpreta"),
-            },
-            SlotIssue::InvalidEntry { slot, reason } => {
-                write!(
-                    f,
-                    "ranura {slot}: entrada no válida ({reason}): no se lista"
-                )
+            SlotIssue::Unreadable { slot, count, lba } => {
+                write_slots(f, *slot, *count)?;
+                match lba {
+                    Some(l) => write!(f, ": ilegible (LBA {l}): no se interpreta"),
+                    None => write!(f, ": fuera del origen: no se interpreta"),
+                }
+            }
+            SlotIssue::InvalidEntry {
+                slot,
+                count,
+                reason,
+            } => {
+                write_slots(f, *slot, *count)?;
+                write!(f, ": entrada no válida ({reason}): no se lista")
             }
             SlotIssue::Lfn { slot, issue } => write!(f, "ranura {slot}: {issue}"),
             SlotIssue::DirectoryWithSize { slot, size } => {
@@ -218,6 +242,32 @@ impl fmt::Display for SlotIssue {
     }
 }
 
+fn write_slots(f: &mut fmt::Formatter<'_>, slot: u32, count: u32) -> fmt::Result {
+    if count > 1 {
+        write!(f, "ranuras {slot} a {}", slot + count - 1)
+    } else {
+        write!(f, "ranura {slot}")
+    }
+}
+
+/// Recuentos exactos de los problemas de ranura de un listado.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SlotCounts {
+    /// Ranuras no fiables.
+    pub unreadable: u64,
+    /// Entradas vivas no válidas (no listadas).
+    pub invalid: u64,
+    /// Problemas que no se guardaron por el límite [`MAX_SLOT_ISSUES`].
+    pub omitted: u64,
+}
+
+impl SlotCounts {
+    /// Ranuras cuyo contenido no se listó.
+    pub fn lost(&self) -> u64 {
+        self.unreadable + self.invalid
+    }
+}
+
 /// Resultado de interpretar las ranuras de un directorio.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Parsed {
@@ -225,11 +275,54 @@ pub struct Parsed {
     /// Etiqueta de volumen (entrada con el atributo 0x08 en la raíz).
     pub label: Option<String>,
     pub dots: Vec<DotEntry>,
+    /// Como mucho [`MAX_SLOT_ISSUES`]; los iguales y seguidos van agrupados.
     pub issues: Vec<SlotIssue>,
+    pub counts: SlotCounts,
     /// Se encontró la entrada 0x00 de fin de directorio.
     pub end_seen: bool,
     /// Ranuras interpretadas (hasta el fin o el final de los datos).
     pub slots_used: u32,
+}
+
+impl Parsed {
+    /// Guarda un problema agrupándolo con el anterior si es el mismo en la ranura siguiente.
+    fn issue(&mut self, new: SlotIssue) {
+        match new {
+            SlotIssue::Unreadable { .. } => self.counts.unreadable += 1,
+            SlotIssue::InvalidEntry { .. } => self.counts.invalid += 1,
+            _ => {}
+        }
+        match (self.issues.last_mut(), &new) {
+            (
+                Some(SlotIssue::Unreadable { slot, count, lba }),
+                SlotIssue::Unreadable {
+                    slot: s, lba: l, ..
+                },
+            ) if *slot + *count == *s && lba == l => {
+                *count += 1;
+                return;
+            }
+            (
+                Some(SlotIssue::InvalidEntry {
+                    slot,
+                    count,
+                    reason,
+                }),
+                SlotIssue::InvalidEntry {
+                    slot: s, reason: r, ..
+                },
+            ) if *slot + *count == *s && reason == r => {
+                *count += 1;
+                return;
+            }
+            _ => {}
+        }
+        if self.issues.len() < MAX_SLOT_ISSUES {
+            self.issues.push(new);
+        } else {
+            self.counts.omitted += 1;
+        }
+    }
 }
 
 /// Entrada larga pendiente.
@@ -301,8 +394,9 @@ impl Pending {
     }
 }
 
-/// Interpreta las ranuras de un directorio.
-pub fn parse_slots(slots: &[Slot], cp: OemCodePage, is_root: bool) -> Parsed {
+/// Interpreta las ranuras de un directorio. `fat32` dice si las entradas tienen palabra alta del
+/// clúster (ver [`first_cluster`]).
+pub fn parse_slots(slots: &[Slot], cp: OemCodePage, is_root: bool, fat32: bool) -> Parsed {
     let mut out = Parsed::default();
     let mut pending = Pending::default();
     for (i, slot) in slots.iter().enumerate().take(MAX_DIR_ENTRIES) {
@@ -310,14 +404,15 @@ pub fn parse_slots(slots: &[Slot], cp: OemCodePage, is_root: bool) -> Parsed {
         out.slots_used = idx + 1;
         let Some(b) = slot.bytes else {
             if !pending.parts.is_empty() && !pending.deleted {
-                out.issues.push(SlotIssue::Lfn {
+                out.issue(SlotIssue::Lfn {
                     slot: pending.parts[0].slot,
                     issue: LfnIssue::Interrupted,
                 });
             }
             pending.clear();
-            out.issues.push(SlotIssue::Unreadable {
+            out.issue(SlotIssue::Unreadable {
                 slot: idx,
+                count: 1,
                 lba: slot.lba,
             });
             continue;
@@ -368,7 +463,7 @@ pub fn parse_slots(slots: &[Slot], cp: OemCodePage, is_root: bool) -> Parsed {
                 _ => {
                     report_orphan(&mut out, &pending);
                     pending.clear();
-                    out.issues.push(SlotIssue::Lfn {
+                    out.issue(SlotIssue::Lfn {
                         slot: idx,
                         issue: LfnIssue::Order,
                     });
@@ -384,7 +479,7 @@ pub fn parse_slots(slots: &[Slot], cp: OemCodePage, is_root: bool) -> Parsed {
             out.dots.push(DotEntry {
                 slot: idx,
                 dotdot: raw[1] == b'.',
-                first_cluster: first_cluster(&b),
+                first_cluster: first_cluster(&b, fat32),
                 is_dir: attr & ATTR_DIRECTORY != 0,
             });
             report_orphan(&mut out, &pending);
@@ -400,10 +495,11 @@ pub fn parse_slots(slots: &[Slot], cp: OemCodePage, is_root: bool) -> Parsed {
             pending.clear();
             continue;
         }
-        if attr & 0xC0 != 0 || !short_name_ok(&raw, deleted) {
+        if attr & 0xC0 != 0 || !short_name_listable(&raw, deleted) {
             if !deleted {
-                out.issues.push(SlotIssue::InvalidEntry {
+                out.issue(SlotIssue::InvalidEntry {
                     slot: idx,
+                    count: 1,
                     reason: if attr & 0xC0 != 0 {
                         "atributos reservados"
                     } else {
@@ -415,7 +511,17 @@ pub fn parse_slots(slots: &[Slot], cp: OemCodePage, is_root: bool) -> Parsed {
             pending.clear();
             continue;
         }
-        let entry = build_entry(idx, slot.offset, &b, raw, deleted, &pending, cp, &mut out);
+        let entry = build_entry(
+            idx,
+            slot.offset,
+            &b,
+            raw,
+            deleted,
+            &pending,
+            cp,
+            fat32,
+            &mut out,
+        );
         pending.clear();
         out.entries.push(entry);
     }
@@ -426,15 +532,19 @@ pub fn parse_slots(slots: &[Slot], cp: OemCodePage, is_root: bool) -> Parsed {
 fn report_orphan(out: &mut Parsed, pending: &Pending) {
     // Los restos de nombres largos borrados son habituales: no se informan.
     if let (Some(first), false) = (pending.parts.first(), pending.deleted) {
-        out.issues.push(SlotIssue::Lfn {
+        out.issue(SlotIssue::Lfn {
             slot: first.slot,
             issue: pending.broken.unwrap_or(LfnIssue::Orphan),
         });
     }
 }
 
-fn first_cluster(b: &[u8; ENTRY_SIZE]) -> u32 {
-    (u32::from(le16(b, 20)) << 16) | u32::from(le16(b, 26))
+/// Clúster inicial de una entrada corta. La palabra alta (byte 20) solo existe en FAT32: en FAT12/16
+/// esos bytes tienen otros usos (OS/2 y Windows NT guardan ahí el identificador de los atributos
+/// extendidos) y no se miran.
+pub(crate) fn first_cluster(b: &[u8; ENTRY_SIZE], fat32: bool) -> u32 {
+    let high = if fat32 { u32::from(le16(b, 20)) } else { 0 };
+    (high << 16) | u32::from(le16(b, 26))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -446,6 +556,7 @@ fn build_entry(
     deleted: bool,
     pending: &Pending,
     cp: OemCodePage,
+    fat32: bool,
     out: &mut Parsed,
 ) -> DirEntry {
     let mut long = None;
@@ -496,7 +607,7 @@ fn build_entry(
                 Some(i) => lfn_issue = Some(i),
             }
             if let Some(i) = lfn_issue {
-                out.issues.push(SlotIssue::Lfn {
+                out.issue(SlotIssue::Lfn {
                     slot: pending.parts[0].slot,
                     issue: i,
                 });
@@ -504,7 +615,7 @@ fn build_entry(
         }
     } else if !pending.parts.is_empty() && !pending.deleted {
         // Conjunto vivo seguido de una entrada borrada: huérfano.
-        out.issues.push(SlotIssue::Lfn {
+        out.issue(SlotIssue::Lfn {
             slot: pending.parts[0].slot,
             issue: LfnIssue::Orphan,
         });
@@ -518,8 +629,7 @@ fn build_entry(
     let attributes = b[11];
     let size = u32::from_le_bytes([b[28], b[29], b[30], b[31]]);
     if attributes & ATTR_DIRECTORY != 0 && size != 0 && !deleted {
-        out.issues
-            .push(SlotIssue::DirectoryWithSize { slot: idx, size });
+        out.issue(SlotIssue::DirectoryWithSize { slot: idx, size });
     }
     let created = TimeField::decode(le16(b, 16), le16(b, 14), b[13]);
     let modified = TimeField::decode(le16(b, 24), le16(b, 22), 0);
@@ -529,7 +639,7 @@ fn build_entry(
             .iter()
             .any(|t| matches!(t, TimeField::Invalid { .. }))
     {
-        out.issues.push(SlotIssue::InvalidTime { slot: idx });
+        out.issue(SlotIssue::InvalidTime { slot: idx });
     }
     let (name, name_source) = match &long {
         Some(u) => (String::from_utf16_lossy(u), NameSource::Long),
@@ -545,7 +655,7 @@ fn build_entry(
         first_char_unknown,
         attributes,
         nt_flags,
-        first_cluster: first_cluster(b),
+        first_cluster: first_cluster(b, fat32),
         size,
         created,
         modified,

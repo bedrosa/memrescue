@@ -32,7 +32,7 @@ pub mod testvol;
 mod volume_tests;
 
 pub use boot::{BootMode, BootNote, BootSector, FatType};
-pub use dir::{DirEntry, LfnIssue, NameSource, SlotIssue};
+pub use dir::{DirEntry, LfnIssue, NameSource, SlotCounts, SlotIssue};
 pub use file::{
     ChainIssue, Chunk, CopyError, CopyPolicy, CopyReport, DeletedStrategy, Extent, FileLayout,
     FileRange, RangeState, Recoverability,
@@ -42,8 +42,8 @@ pub use mr_part::Severity;
 pub use names::{FatTime, OemCodePage, TimeField};
 pub use table::{FatComparison, FatEntry, FatSelection, HeadState};
 pub use volume::{
-    BackupState, BootProbe, BootSource, DirListing, DirRef, FatAnomaly, FatVolume, FsInfoState,
-    ListingIssue, OpenOptions, Resolved, VolumeInfo, WalkItem, WalkSummary,
+    BackupState, BootProbe, BootSource, DirListing, DirProblem, DirRef, FatAnomaly, FatVolume,
+    FsInfoState, ListingIssue, OpenOptions, Resolved, VolumeInfo, WalkItem, WalkSummary,
 };
 
 use thiserror::Error;

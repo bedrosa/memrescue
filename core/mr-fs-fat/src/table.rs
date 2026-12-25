@@ -4,7 +4,8 @@
 //!   ([`MAX_CACHED_PAGES`]). Un byte de un sector no fiable (o fuera del origen) deja la entrada
 //!   **ilegible**: nunca se interpreta su valor.
 //! - Selección ([`FatSelection`]): `auto` (copia preferida y, por entrada, otra copia legible si el
-//!   sector de la preferida no es fiable), una copia concreta, o ninguna.
+//!   sector de la preferida no es fiable; nunca una copia anticuada, con el reflejo desactivado, ni
+//!   una con la cabecera dañada), una copia concreta, o ninguna.
 //! - Comparación ([`FatTable::compare`]): todas las copias página a página, con progreso y
 //!   cancelación; por copia, sectores ilegibles, entradas reservadas o fuera de rango y cabecera;
 //!   entre copias, entradas distintas y las primeras diferencias; libres según la copia preferida.
@@ -92,7 +93,8 @@ impl fmt::Display for FatEntry {
 /// Qué tablas FAT se usan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FatSelection {
-    /// La preferida (ver el módulo) y, por entrada, otra legible si su sector no es fiable.
+    /// La preferida (ver el módulo) y, por entrada, otra legible si su sector no es fiable (solo
+    /// copias con la cabecera correcta y con el reflejo activado).
     #[default]
     Auto,
     /// Solo la copia `n` (desde 0: FAT1 = 0).
@@ -158,6 +160,8 @@ pub struct FatTable {
     selection: FatSelection,
     /// Copia preferida (en `auto` y en `copy`).
     preferred: Option<u32>,
+    /// Copias que pueden sustituir a la preferida en `auto`, entrada a entrada.
+    substitutes: Vec<u32>,
     cache: Mutex<HashMap<(u32, u64), Arc<Page>>>,
     fallbacks: std::sync::atomic::AtomicU64,
 }
@@ -209,13 +213,24 @@ impl FatTable {
             retries,
             selection,
             preferred: None,
+            substitutes: Vec::new(),
             cache: Mutex::new(HashMap::new()),
             fallbacks: Default::default(),
         }
     }
 
-    pub(crate) fn set_preferred(&mut self, p: Option<u32>) {
+    /// Fija la copia preferida y, según las cabeceras, las que pueden sustituirla. Con el reflejo
+    /// desactivado (`ExtFlags` bit 7) las demás copias no se mantienen al día, y una copia con la
+    /// cabecera dañada no es de fiar: sus entradas nunca se toman por las de la preferida.
+    pub(crate) fn set_preferred(&mut self, p: Option<u32>, heads: &[HeadState]) {
         self.preferred = p;
+        self.substitutes = if self.boot.active_fat().is_some() {
+            Vec::new()
+        } else {
+            (0..self.boot.num_fats)
+                .filter(|&k| Some(k) != p && heads.get(k as usize) == Some(&HeadState::Ok))
+                .collect()
+        };
     }
 
     pub fn selection(&self) -> FatSelection {
@@ -310,7 +325,7 @@ impl FatTable {
             });
         }
         if self.selection == FatSelection::Auto {
-            for k in (0..self.boot.num_fats).filter(|&k| k != p) {
+            for &k in &self.substitutes {
                 if let Some(e) = self.entry_in(k, c)? {
                     self.fallbacks
                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);

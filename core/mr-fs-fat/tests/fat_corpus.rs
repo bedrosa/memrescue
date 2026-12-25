@@ -8,7 +8,8 @@
 //! existe vivo en la misma ruta con el mismo tamaño y el mismo SHA-256 (cadena completa, sin
 //! anomalías); no hay vivos de más; cada borrado de TSK aparece borrado en la misma ruta (con el
 //! primer carácter desconocido si no tiene nombre largo); y cada borrado «limpio» del generador se
-//! recupera con su SHA-256 original y recuperabilidad `full` o `likely`.
+//! recupera con su SHA-256 original y recuperabilidad `full` o `likely` (`unknown` si es FAT32 y su
+//! clúster inicial pudo perder la palabra alta).
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -182,7 +183,14 @@ fn corpus_matches_the_sleuth_kit() {
                     if s != orig {
                         err(format!("{path}: borrado limpio con otro contenido"));
                     }
-                    if !matches!(rec, Some(Recoverability::Full | Recoverability::Likely)) {
+                    let doubtful =
+                        e.size > 0 && vol.boot().start_high_word_doubtful(e.first_cluster);
+                    let ok = if doubtful {
+                        rec == Some(Recoverability::Unknown)
+                    } else {
+                        matches!(rec, Some(Recoverability::Full | Recoverability::Likely))
+                    };
+                    if !ok {
                         err(format!("{path}: recuperabilidad {rec:?}"));
                     }
                     checked += 1;
