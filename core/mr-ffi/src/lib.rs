@@ -469,6 +469,7 @@ fn api_error_code(e: &ApiError) -> i32 {
             }
             mr_api::mr_vfs::VfsError::Ntfs(_) => MR_ERR_CORRUPT,
         },
+        ApiError::Report(r) => report::report_error_code(r),
         ApiError::Cancelled => MR_ERR_CANCELLED,
         // Salida que no se puede comprobar frente al origen (#76): mismo código que «la salida es
         // el origen», sin cambiar la ABI; el mensaje da el motivo.
@@ -536,6 +537,8 @@ enum Entry {
     VfsQuery(Vec<mr_api::mr_vfs::NodeId>),
     /// Recuperación en segundo plano (#26).
     Recover(Box<recover::RecoverEntry>),
+    /// Resultado de una consulta por LBA sobre un diario (#27).
+    ReportHits(Vec<mr_api::mr_report::LbaHit>),
 }
 
 /// Tarea de búsqueda de particiones con su resultado y el origen en que se hizo.
@@ -2761,7 +2764,8 @@ pub unsafe extern "C" fn mr_task_status_get(task: u64, out: *mut MrTaskStatus) -
                 | Entry::NtfsListing(_)
                 | Entry::VmdkExtents(_)
                 | Entry::Vfs(_)
-                | Entry::VfsQuery(_) => return None,
+                | Entry::VfsQuery(_)
+                | Entry::ReportHits(_) => return None,
             };
             Some(MrTaskStatus {
                 state: state as u32,
@@ -2824,7 +2828,8 @@ pub extern "C" fn mr_task_cancel(task: u64) -> i32 {
             | Entry::NtfsListing(_)
             | Entry::VmdkExtents(_)
             | Entry::Vfs(_)
-            | Entry::VfsQuery(_) => false,
+            | Entry::VfsQuery(_)
+            | Entry::ReportHits(_) => false,
         });
         if cancelled == Some(true) {
             MR_OK
@@ -2875,6 +2880,8 @@ mod vfs;
 pub use vfs::*;
 mod recover;
 pub use recover::*;
+mod report;
+pub use report::*;
 
 #[cfg(test)]
 mod ntfs_tests;
@@ -2883,6 +2890,8 @@ pub use vmdk_extents::*;
 
 #[cfg(test)]
 mod recover_tests;
+#[cfg(test)]
+mod report_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

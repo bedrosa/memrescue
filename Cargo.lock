@@ -225,8 +225,11 @@ dependencies = [
  "mr-image",
  "mr-io",
  "mr-part",
+ "mr-raid",
  "mr-raw",
  "mr-recover",
+ "mr-report",
+ "mr-scan",
  "mr-store",
  "mr-vfs",
  "tempfile",
@@ -299,6 +302,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mr-raid"
+version = "0.2.0"
+dependencies = [
+ "mr-io",
+ "sha2",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "mr-raw"
 version = "0.2.0"
 dependencies = [
@@ -319,6 +332,31 @@ dependencies = [
  "mr-fs-ntfs",
  "mr-io",
  "mr-vfs",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "mr-report"
+version = "0.2.0"
+dependencies = [
+ "mr-api",
+ "mr-common",
+ "mr-fs-ntfs",
+ "mr-io",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "mr-scan"
+version = "0.2.0"
+dependencies = [
+ "mr-common",
+ "mr-fs-ntfs",
+ "mr-io",
+ "mr-part",
+ "mr-store",
  "tempfile",
  "thiserror",
 ]
