@@ -37,10 +37,11 @@ e2fsprogs; investigación y decisiones en `investigacion/dmde-fase2/INV-04-ext.m
    desplazamiento según el tamaño de bloque) y solo se acepta si `s_block_group_nr` = 1. Con principal
    válido la copia se compara (`BackupState`: `absent`, `matches`, `differs` con los campos,
    `invalid`, `unreadable`, `outside_source`, `in_use`).
-5. Descriptores de grupo (32 o 64 bytes, `meta_bg` incluido): suma `metadata_csum` (crc32c) o
+5. Descriptores de grupo (32 o 64 bytes, `meta_bg` incluido), desde el bloque siguiente al del
+   superbloque (el 2 con bloques de 1 KiB, también con `bigalloc`, cuyo primer bloque de datos es 0): suma `metadata_csum` (crc32c) o
    `gdt_csum` (crc16). Ilegible o con suma incorrecta, se toma el de la copia del primer grupo con
-   superbloque de reserva (`sparse_super`, `sparse_super2`) que sea válido; sin ninguno, el grupo es
-   inutilizable. Las marcas `INODE_UNINIT`, `BLOCK_UNINIT` e `itable_unused` solo se creen con suma
+   superbloque de reserva (`sparse_super`; con `sparse_super2`, el menor de `s_backup_bgs`, o ninguno)
+   que sea válido; sin ninguno, el grupo es inutilizable. Las marcas `INODE_UNINIT`, `BLOCK_UNINIT` e `itable_unused` solo se creen con suma
    correcta y desde el principal.
 6. Diario: se lee el superbloque jbd2 del inodo de diario (firma big-endian `0xC03B3998`); con
    `s_start` distinto de 0 hay transacciones pendientes (`journal_pending`). No se reproduce.
@@ -57,7 +58,9 @@ e2fsprogs; investigación y decisiones en `investigacion/dmde-fase2/INV-04-ext.m
 | Bloque de directorio | entrada ficticia de cola (`0xDE`) |
 
 Una suma incorrecta en un inodo o en un bloque se informa (`inode_checksum`, `extent_checksum`,
-`dir_block_checksum`) y se sigue leyendo: el contenido se presenta, pero el fichero no es íntegro.
+`dir_block_checksum`) y se sigue leyendo: el contenido se presenta, pero el fichero no es íntegro
+(`FileLayout::is_complete` es falso, cuenta como no íntegro y la CLI termina con código 3), sus huecos
+son `unmapped` y un borrado no pasa de recuperabilidad `partial`.
 
 ## Inodos y mapas de bloques
 
@@ -69,6 +72,17 @@ Una suma incorrecta en un inodo o en un bloque se informa (`inode_checksum`, `ex
 - Enlaces simbólicos rápidos (destino en `i_block`) y con bloque.
 - Un bloque del mapa ilegible, fuera del origen o (en un borrado) reutilizado corta esa rama
   (`map_block_unreadable`, `map_block_outside_source`, `map_block_reused`).
+- Los huecos de un fichero vivo solo son `sparse` si el mapa es coherente. Con un nodo no válido o con
+  la suma incorrecta, extents desordenados (los descartados no se sabe dónde iban) o fuera del volumen,
+  o un límite alcanzado, todo lo que el mapa no cubre es `unmapped`.
+- Cada bloque de mapa se lee una sola vez por fichero: uno repetido (ciclo) corta su rama
+  (`map_block_repeated`). Al superar el límite de bloques o de tramos, el resto queda sin mapa
+  (`too_many_map_blocks`, `too_many_runs`, `too_many_extents`). El recorrido se puede cancelar.
+- `i_size` por encima del máximo del formato (2^32 - 1 bloques con extents; 12 + n + n² + n³ con
+  punteros, n = tamaño de bloque / 4; un bloque con datos en línea) es `size_impossible`: se presenta
+  solo hasta el último bloque con mapa.
+- Un fichero es íntegro (`FileLayout::is_complete`) si todos sus tramos son fiables y no tiene
+  **ningún** problema.
 
 ## Estados de los tramos (`RangeState`)
 
@@ -92,6 +106,11 @@ Una suma incorrecta en un inodo o en un bloque se informa (`inode_checksum`, `ex
   `reused` (inodo asignado o de otro tipo), `no_inode`, `erased` (inodo a cero) y `unavailable`.
 - Nombres: bytes. Si no son UTF-8, el nombre visible usa `U+FFFD` y `name_units` conserva cada byte
   no válido como `0xDC00 + byte` sin pérdida.
+- Listado incompleto (`is_incomplete`): bloques ilegibles, sin mapa o dañados, sumas incorrectas, inodo
+  no disponible, entradas vivas de un inodo libre o límites alcanzados. No cuentan un `htree` no válido
+  (se lee de forma lineal) ni el mapa borrado o los bloques reutilizados de un directorio borrado.
+- El recorrido se marca truncado (`truncated`) al llegar al límite de entradas y también al de
+  profundidad.
 
 ## Borrados
 
@@ -110,9 +129,21 @@ Una suma incorrecta en un inodo o en un bloque se informa (`inode_checksum`, `ex
 - Extracción en una carpeta validada (`prepare_root`, `ApiSink`, `create_output`); no se copian enlaces
   simbólicos ni ficheros especiales; los borrados sin nada recuperable se omiten; con `orphans`, los
   inodos borrados que ninguna entrada borrada nombra van a `[Inodos borrados sin nombre]/inodo_N`.
+- Una entrada cuyo inodo no se pudo leer, o viva con un inodo sin tipo válido, nunca se escribe (ni como
+  fichero vacío): va a `unreadable`. El resumen recoge además los directorios incompletos, los ciclos,
+  los recorridos truncados y lo que el examen de inodos no pudo leer (`is_incomplete`).
+- Cada fichero va al directorio de su entrada: uno vivo y otro borrado con el mismo nombre no se
+  mezclan (el vivo conserva el nombre).
+- El tamaño se reserva antes de escribir: en NTFS, un fichero que no cabe en el destino falla sin
+  escribir nada y la extracción sigue. En sistemas que no reservan al fijar el tamaño, falla al
+  llenarse.
 - CLI: `ext-info`, `ext-ls` (`-r`, `--deleted`, `--orphans`, `--json`) y `ext-extract` (`--to`,
   `--deleted`, `--orphans`, `--include-reallocated-bytes`), con `--super-tolerant`. Detalle con
-  `memrescue-cli help ext`. Códigos: 0 íntegro, 3 no íntegro o borrado, 1 error, 2 uso.
+  `memrescue-cli help ext`. Códigos: 0 íntegro, 3 no íntegro, borrado o con algo que no se pudo
+  leer (también en `ext-ls`: inodos ilegibles o con la suma incorrecta, listados incompletos o
+  truncados), 1 error o fichero no escrito, 2 uso. En el JSON de `ext-ls`: `status`,
+  `inode_checksum_ok` y `size` nulo sin inodo por entrada; `incomplete`, `unreliable_entries` y
+  `unreadable_blocks` en el total.
 
 ## Límites
 
@@ -120,8 +151,12 @@ Una suma incorrecta en un inodo o en un bloque se informa (`inode_checksum`, `ex
 |---|---|
 | Grupos | 2^20 |
 | Tramos por fichero | 2^20 |
+| Bloques de mapa por fichero | 2^22 |
+| Problemas de mapa detallados por fichero | 1000 (el resto se cuenta) |
 | Profundidad de extents | 5 |
 | Entradas por directorio | 2^21 |
+| Bloques por directorio | 2^20 |
+| Problemas detallados por directorio | 10 000 (el resto se cuenta) |
 | Entradas por recorrido | 2^22 |
 | Profundidad de recorrido | 256 |
 | Inodos borrados por examen | 2^20 |

@@ -1089,6 +1089,15 @@ fuentes públicas en `investigacion/dmde-fase2/INV-04-ext.md`; detalle en `forma
 10. **Corpus** generado con `mke2fs -d`, `e2fsck -fD` y `debugfs` (sin montar ni privilegios) en un
     ejecutor Ubuntu desechable (workflow `ext-corpus.yml`), con The Sleuth Kit y `debugfs lsdel` como
     lectores independientes y el lector y la CLI comparados en el mismo job.
+11. **Lo que falta nunca parece íntegro**: un fichero es íntegro solo sin ningún problema en su inodo ni
+    en su mapa; los huecos de un mapa incoherente (extents descartados, nodo o inodo con la suma
+    incorrecta, límite alcanzado) son `unmapped` y no `sparse`; una entrada con el inodo ilegible no se
+    escribe (lista `unreadable`), y los directorios incompletos, ciclos, recorridos truncados y exámenes
+    de inodos parciales están en el resumen y dan código 3, igual que en `ext-ls`.
+12. **Trabajo acotado por fichero**: cada bloque de mapa se lee una vez (uno repetido corta su rama), con
+    un máximo de 2^22 bloques y 1000 problemas detallados, y cancelación. Un `i_size` imposible para el
+    formato se limita a la parte con mapa y se informa; uno posible que no cabe en el destino falla al
+    reservar el espacio (NTFS), antes de escribir.
 
 **Alternativas.** Aceptar siempre superbloques no conformes (un bloque cualquiera con la firma 0xEF53
 se tomaría por Ext); suponer la tabla de inodos de un grupo con descriptor dañado a partir de la
