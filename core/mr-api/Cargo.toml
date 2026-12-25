@@ -17,6 +17,9 @@ mr-fs-ntfs.workspace = true
 mr-vfs.workspace = true
 mr-recover.workspace = true
 mr-changes.workspace = true
+mr-scan.workspace = true
+mr-raid.workspace = true
+mr-report.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

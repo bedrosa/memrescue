@@ -1035,6 +1035,173 @@ salida de la CLI: 0 solo si todo es `integro`, 3 si algo no lo es, 1 con errores
 
 ---
 
+## ADR-030 · Informes de la recuperación: derivados del diario, hashes por ámbito y extensiones en disco (Aceptada, 2026-12-03)
+
+**Contexto.** Issue #27 (M4; paridad RC-10 a RC-13): informes con CRC-32, MD5, SHA-1 y SHA-256,
+listas TXT/CSV/HTML y lista de sectores. INV-01 §7.10 propuso derivarlos del diario de #26 y dejó
+abiertas la pregunta 9 (hashes de ficheros no íntegros, resuelta en la adenda de ADR-029: ámbito
+`escrito_con_relleno`) y la 10 (mapa de dominio de ddrescue). El diario de #26 solo daba la LBA de los
+tramos no fiables, no la de todos los sectores de cada fichero, que es lo que pide la lista de
+sectores para el clonado parcial (RC-13, D32, D33), y no tenía forma de detectar una línea editada.
+
+**Decisión** (formatos en `formatos/informes.md`):
+1. **El diario es la única fuente.** Un crate nuevo, `mr-report`, que solo depende de `mr-common`, lee
+   el diario como entrada no confiable (analizador JSON propio y estricto, longitud máxima de línea,
+   campos, códigos y coherencia de hashes con su ámbito) y no vuelve a leer el origen. Cada informe
+   valida el diario entero antes de escribir y comprueba en cada pasada que no cambió; un diario
+   truncado, retocado o de otra versión es un error y no deja salida. Un diario sin `fin` solo se
+   acepta a petición y sus informes salen marcados como incompletos; uno cancelado o fallido, como tal.
+2. **Ampliación compatible del diario (versión 1, campos al final del objeto).** `fin.resumen_sha256`
+   (SHA-256 de las líneas anteriores: detecta líneas editadas, quitadas o añadidas; es integridad, no
+   autenticidad) y, en cada flujo, `extensiones` (desplazamiento, longitud, LBA del volumen y del
+   origen y sectores de cada tramo en disco de lo leído, hasta 10 000) con `extensiones_truncadas`. Los
+   diarios de #26 sin estos campos se siguen leyendo, con integridad «solo_lineas» y sin lista de
+   sectores, y los informes lo dicen.
+3. **Hashes con ámbito, siempre visibles juntos.** Columnas separadas por ámbito
+   (`*_contenido`, `*_escrito_con_relleno`) en CSV y HTML; la lista de texto solo muestra el SHA-256 de
+   ámbito `contenido`. Ningún hash calculado sobre relleno se presenta como el del fichero.
+4. **Ocho formatos**: informe TXT, lista TXT de ancho fijo, lista CSV (RFC 4180, UTF-8 con BOM,
+   protección contra fórmulas), informe HTML autónomo (sin scripts ni recursos externos, CSP
+   `default-src 'none'`, todo el texto escapado y los caracteres de control y bidireccionales
+   visibles), lista de sectores CSV (extensiones en disco con los bytes no fiables de cada una), tramos
+   no fiables CSV, índice inverso por LBA CSV (ordenación externa con memoria acotada) y mapa de
+   dominio de ddrescue con los sectores de los ficheros recuperados (pregunta 10: sí, para clonar solo
+   lo seleccionado). Consulta inversa «qué fichero ocupa estos sectores» (D33).
+5. **Salida**: la política común de `create_output` (temporal y publicación atómica, sin sustituir
+   salvo petición), protegiendo además el diario y el origen que cita. Nombres por defecto derivados
+   del diario (`recuperacion-...-informe.html`); `recover --report-dir` los genera al terminar.
+
+**Consecuencias.** Los informes son deterministas (solo cambia la fecha de generación, que se puede
+fijar). En el corpus NTFS, el SHA-256 de cada fichero íntegro coincide con el manifiesto en la columna
+de contenido, los parciales y sobrescritos solo tienen hash en la de lo escrito y la lista de sectores
+reproduce los runs del manifiesto. La interfaz gráfica aún no genera informes (ABI disponible).
+
+---
+
+## ADR-031 · RAID virtual: tabla de rotación compilada, borrados que nunca son ceros y md como oráculo (Aceptada, 2026-12-03)
+
+**Contexto.** Issue #82 (M5): RAID virtual de solo lectura (RD-01 a RD-08 y RD-10 de
+`PARIDAD_DMDE_PRO.md`) con el diseño de INV-03b §6 y §7. INV-03b §11 dejó preguntas abiertas al
+propietario que afectan al comportamiento; para no bloquear M5 se adoptan estos valores **por
+defecto, mientras el propietario no indique otra cosa** (cambiarlos solo afecta a constantes y
+opciones documentadas en `formatos/raid.md`).
+
+**Decisión** (detalle en `formatos/raid.md`):
+1. **Sin estado `Reconstruido`** en el mapa de validez (pregunta 1): un sector reconstruido se
+   entrega como `Read`; `RaidDevice::stats()` (reconstruidos, irrecuperables, lecturas de miembros
+   fallidas) y la descripción del origen lo dicen. No cambia ADR-019 ni la ABI.
+2. **Delay** (pregunta 2): única variante integrada la interpretación I2 (la fila `i` usa la
+   rotación `⌊i/D⌋`, `R = n·D`); las demás se expresan como tabla personalizada.
+3. **RAID-6 con dos borrados** (pregunta 3): implementado (P y Q, Anvin §2), con las convenciones de
+   coeficientes de md (por defecto) y posicional de DDF (`q_order`).
+4. **Oráculo md** (pregunta 4): workflow propio `raid-md-oracle.yml` en un ejecutor Ubuntu desechable
+   (mdadm de Ubuntu, ficheros con dispositivos de bucle, verdad leída de `/dev/mdX` y parámetros de
+   sysfs). Las imágenes no se publican: se recrean y se comprueban en la misma ejecución, y solo se
+   guardan los parámetros y la procedencia. La VM Windows para el RAID-5 de discos dinámicos queda
+   pendiente.
+5. **Filas parciales** (pregunta 6): solo filas completas y, en el último periodo, sus filas
+   completas (INV-03b §6.2).
+6. Fuera de alcance de #82 (preguntas 5 y 7, y RD-09): detección automática, su presupuesto y la
+   lectura de metadatos de md, DDF o controladoras. **JBOD de solo lectura** (pregunta 8): la
+   escritura queda para M12.
+
+Decisiones de diseño de #82:
+- Toda disposición con bloques se compila a una tabla de rotación (≤ 2^20 celdas) con su inverso;
+  la tabla personalizada exige numeración creciente por filas para que un periodo incompleto sea un
+  prefijo contiguo del espacio lógico.
+- Un miembro ausente o la parte que falta de un miembro truncado (`size_sectors` mayor que la
+  imagen) son **borrados**: se reconstruyen si la fila tiene redundancia para todos sus borrados y,
+  si no, la lectura falla y el lector tolerante los marca `Unreadable`. Nunca se modelan con
+  `NullDevice` (sus ceros son `Sparse`) ni entra un relleno en una ecuación de paridad.
+- Errores de lectura de un miembro (`IoError::Read`/`Io`) se tratan como borrados con relectura
+  sector a sector del miembro; sin reintentos propios (los decide la política de la lectura lógica).
+- Memoria de trabajo por lectura ≤ 16 MiB (segmentos de `min(1 MiB, 16 MiB / n)`).
+- Configuración TOML versionada (`format = "memrescue-raid"`, `version = 1`) leída por un subconjunto
+  estricto de TOML 1.0 implementado en el crate (sin dependencias, como el JSON del diario de
+  `mr-recover`); todo fichero aceptado es TOML válido con el mismo significado. En el fichero la
+  disposición es obligatoria; la CLI propone `left-symmetric` (RAID-5/6), `parity-last` (RAID-4) y
+  bloques de 64 KiB.
+- `mr-raid` depende solo de `mr-io`; `mr-api` abre los miembros con la detección de formato y la
+  política de rutas del motor y protege la configuración y todos los ficheros de los miembros frente
+  a cualquier salida (`check_output_path`).
+
+**Alternativas.** Un estado de sector nuevo (cambio de ABI sin necesidad inmediata); solo P en RAID-6
+(como DMDE; se perdería lo recuperable con dos borrados); el crate `toml` con `serde` (dependencias
+nuevas para un fichero pequeño); generar los fixtures solo con un generador propio (no sería
+independiente del implementador); publicar las imágenes de md como artefacto (contienen
+identificadores y fechas y se pueden recrear en segundos).
+
+**Consecuencias.** Los 50 arrays de md (RAID-0, 1, 4, las 6 disposiciones de RAID-5 y RAID-6, linear,
+metadatos 1.2 y 1.0) se leen con el SHA-256 de md, también sin cada miembro y, en RAID-6, sin cada
+par; la paridad de md es coherente en todas las filas y el generador de las pruebas reproduce los
+miembros de md byte a byte. md no crea arrays con delay ni con Q posicional: esos casos solo los
+cubre el generador independiente. La FFI, la interfaz y la apertura de un RAID como `ORIGEN` en las
+demás órdenes de la CLI quedan para una incidencia posterior.
+
+---
+
+## ADR-032 · Escaneo completo: base de escaneo en `mr-store` v2, corridas por anclaje y candidatos por reglas (Aceptada, 2026-12-03)
+
+**Contexto.** Issue #83 (M6; SC-02 a SC-05). INV-03 §8 diseña el escaneo completo y su §11 deja
+preguntas abiertas al propietario que no tienen respuesta en este documento. Para no bloquear M6 se
+adoptan estos valores **por defecto, mientras el propietario no indique otra cosa** (cambiarlos solo
+afecta a constantes y opciones documentadas en `formatos/escaneo.md`).
+
+**Decisiones por defecto sobre INV-03 §11.**
+1. **Alcance** (pregunta 1): solo NTFS (arranques, `FILE`/`BAAD` e `INDX`); los arranques de FAT y
+   exFAT y los escáneres de otros sistemas quedan para issues posteriores (SC-06).
+2. **Modo por defecto** (pregunta 2): a saltos, con `--mode linear` visible. La elección automática
+   según el tipo de dispositivo espera al acceso a discos físicos.
+3. **Tramo** (pregunta 3): 1 MiB, lote de 32 tramos por transacción; la lectura es un tramo más 64 KiB
+   de solape (no bloques de 4 MiB), hasta medir en hardware real (INV-06).
+4. **Umbrales de confianza** (pregunta 4): los propuestos (`Valid` con ≥ 64 enlaces y coherencia
+   ≥ 95 %; no se presenta por debajo del 50 %), provisionales hasta calibrarlos con el corpus.
+5. **Guardar y cargar** (pregunta 5): la base de trabajo es el registro del escaneo; sin formato de
+   intercambio aparte (la CLI da JSON de los resultados).
+6. **Árbol en la base** (pregunta 6) y **`$LogFile`** (pregunta 8): fuera de esta issue (reconstrucción,
+   INV-03 §8.9).
+7. **Tamaño sin arranque** (pregunta 7): solo `$Bitmap` (cota superior, marcada como estimada) o lo
+   atribuido; `$BadClus:$Bad` no se usa.
+8. **Nombres** (pregunta 9): columnas e indicadores propuestos (`P C M m R G`), con códigos estables
+   en inglés en JSON y la base.
+9. **ReFS** (pregunta 11): excluido. Pregunta 12: este ADR registra el diseño.
+
+**Decisión de diseño** (`formatos/escaneo.md`):
+- Crate nuevo `mr-scan` sobre `mr-io`, `mr-store`, `mr-part` (indicadores) y `mr-fs-ntfs` (reglas sin
+  relajar: `parse_boot`, `FileRecord::parse`, `parse_block`, `decode_runs`). El clasificador NTFS vive en
+  `mr-scan` (no en `mr-fs-ntfs` con un rasgo, como sugería INV-03 §8.2) para no crear una dependencia
+  de `mr-fs-ntfs` hacia `mr-scan`; no hizo falta cambiar `mr-fs-ntfs`.
+- **Esquema v2 de `mr-store`** con tablas `scan_*` tipadas (arranques, registros 0 a 15 e `INDX` en
+  tablas propias en lugar de una tabla de singulares con JSON), `Store::connection`, `Store::immediate`
+  y `checkpoint_in` para confirmar hallazgos, cobertura, cola, contadores y punto de control en una
+  transacción. La cobertura se guarda como posición de la secuencia más los tramos de expansión (no
+  un rango por tramo), lo que mantiene pocas filas también a saltos.
+- **Orden a saltos** por inversión de bits con expansión local acotada; **corridas** por
+  `(clase, tamaño, anclaje)` con huecos de hasta 16 registros, fusión asociativa y conmutativa (el
+  resultado no depende del orden ni de las interrupciones).
+- **Candidatos** por geometría exacta `(inicio, c, rs)` desde arranques (principal, copia y variante
+  `+1`) y desde el registro 0 (`c = asignado / clústeres`); enlaces de posición, padre e índice con
+  lecturas tolerantes acotadas; confianza por reglas, puntuación que solo ordena, versiones por número
+  de serie y supresión de hipótesis de una sola referencia ya explicadas por otro candidato.
+- `mr-api` convierte `ScanError` a variantes existentes de `ApiError` (`Store`, `Io`,
+  `InvalidArgument`) para no cambiar la ABI ni `mr-ffi`; la ABI y la interfaz del escaneo quedan para
+  otra issue.
+
+**Alternativas.** Clasificador en `mr-fs-ntfs::scan` tras un rasgo de `mr-scan` (ciclo de
+dependencias o un crate de rasgos más); cobertura por rangos de tramos (en modo a saltos hasta `n/2`
+filas); una fila por registro (millones de filas por MFT); confianza por puntuación (no explicable).
+
+**Consecuencias.** Las imágenes sintéticas con volúmenes desplazados fuera de rejilla, tabla borrada,
+arranques destruidos, registro 0 perdido en las dos copias, MFT parcialmente sobrescrita y sectores
+ilegibles dan el volumen con su geometría exacta; interrumpir y continuar, o escanear en lineal o a
+saltos, da las mismas filas y los mismos candidatos. Pendiente: geometría sin registro 0 ni arranque,
+MFT fragmentada sin tamaño asignado utilizable, arranques FAT/exFAT, fusión con la búsqueda exprés,
+recálculo periódico durante el escaneo, continuar con otras opciones, medida de memoria máxima, ABI e
+interfaz, y la reconstrucción (SC-07 a SC-09). Numeración provisional: puede cambiar al integrar las
+ramas paralelas.
+
+---
+
 ## ADR-045 · Cambios diferidos: versiones de sector con máscara, historial lineal y modo de solo lectura activado por defecto (Aceptada, 2026-12-23)
 
 **Contexto.** Issue #101 (M11; IM-07, IM-08; base de HX-05, PT-07 y M12). ADR-006 exige que toda

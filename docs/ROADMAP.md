@@ -179,7 +179,12 @@ Validación de cierre en `PROGRESO.md`, etapa 9: primera recuperación real veri
     (`formatos/diario-recuperacion.md`); tarea en `mr-api`, ABI (`mr_recover_*`), C# (`RecoverTask`),
     CLI `recover` y pestaña «Recuperación» de la interfaz. Pendiente: exportación EFS en bruto (FS-05)
     y el mismo disco físico (M9).
-- `mr-report` (#27): listas TXT/CSV/HTML, informe con hashes, lista de sectores, derivados del diario.
+- `mr-report` (#27, ADR-030, `formatos/informes.md`): **hecho**. Informes derivados del diario (leído como
+  entrada no confiable): informe TXT, lista de texto, CSV, HTML autónomo, lista de sectores por extensiones
+  en disco, tramos no fiables, índice por LBA, mapa de ddrescue y búsqueda inversa por LBA; hashes
+  CRC-32/MD5/SHA-1/SHA-256 siempre separados por ámbito (el hash sobre relleno nunca figura como de
+  contenido); `mr-api`, ABI (`mr_report_*`) y CLI (`report`, `recover --report-dir`). Pendiente: envoltorio
+  C# y pestaña de la interfaz, filtro de la lista de sectores por rango de LBA.
 - CLI: `recover` de extremo a extremo sobre imágenes NTFS (**hecho**, #26).
 - **Paridad objetivo**: RC-01…RC-13, FS-05 (lectura raw EFS).
 
@@ -188,6 +193,13 @@ Validación de cierre en `PROGRESO.md`, etapa 9: primera recuperación real veri
 - INV-03b → RAID 0/1/4/5 (4 rotaciones + delay)/6, rotación personalizada, JBOD, NULL, offsets.
 - Reconstrucción de paridad XOR (RAID 4/5) y P+Q (RAID 6) en lectura.
 - Cálculo automático de parámetros (diseño propio, estadístico).
+- `mr-raid` (#82, ADR-031, `formatos/raid.md`): **hecho** en lectura. RAID 0/1/4/5/6, JBOD, rotación
+  personalizada y delay (interpretación I2) por tabla de rotación compilada, offset y tamaño por miembro,
+  miembros NULL y truncados como borrados (nunca ceros), reconstrucción en lectura (P y P+Q, hasta dos
+  borrados por fila en RAID 6), verificación de paridad como diagnóstico, configuración TOML validada,
+  tareas en `mr-api` y orden `raid` de la CLI; oráculo md con 50 arrays de mdadm en un workflow propio.
+  Pendiente: cálculo automático (RD-09), metadatos md/DDF, read-ahead, FFI e interfaz, y `--raid` como
+  origen de las demás órdenes.
 - **Paridad objetivo**: RD-01…RD-10.
 
 ## M6 · Escaneo completo y reconstrucción
@@ -195,6 +207,13 @@ Validación de cierre en `PROGRESO.md`, etapa 9: primera recuperación real veri
 - INV-03 → `mr-scan` (a saltos, persistencia SQLite, pausa/reanudación), escáner NTFS
   (FILE/INDX), candidatos de volumen con calidad, versiones, grupos de fragmentos.
 - Modos de reconstrucción y Más/Menos; opciones NTFS avanzadas.
+- `mr-scan` (#83, ADR-032, `formatos/escaneo.md`): **hecho** para NTFS. Planificador lineal o a saltos con
+  expansión local, clasificador de arranques, registros FILE e INDX que nunca interpreta sectores no
+  fiables, corridas por anclaje, base de escaneo persistente en `mr-store` v2 con pausa, cancelación y
+  continuación tras cierre abrupto, candidatos de volumen con enlaces, indicadores `P C M m R G`, confianza
+  por reglas y versiones; tarea en `mr-api` y CLI `scan`/`scan-results`. Pendiente: reconstrucción desde lo
+  encontrado (SC-07 a SC-09), clasificadores de otros FS (SC-06), geometría sin arranque ni registro 0,
+  fusión con la búsqueda exprés, ABI e interfaz.
 - **Paridad objetivo**: SC-01…SC-11.
 
 ## M7 · RAW por firmas  *(prioridad 2)*

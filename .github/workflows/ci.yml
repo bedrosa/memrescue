@@ -119,6 +119,8 @@ jobs:
         run: |
           cargo test -p mr-recover --test corpus --locked -- --ignored
           cargo test -p memrescue-cli --test recover --locked -- --ignored
+      - name: Recovery reports (#27) against the corpus manifests
+        run: cargo test -p memrescue-cli --test report --locked -- --ignored
 
   dotnet:
     name: .NET build and interop tests
