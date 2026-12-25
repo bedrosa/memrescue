@@ -86,12 +86,12 @@ public static class PartitionSearchLabels
 
     public static string Label(this EvidenceCheck c) => c switch
     {
-        EvidenceCheck.Yes => "sí",
-        EvidenceCheck.No => "no o dañada",
-        EvidenceCheck.Unverifiable => "NO VERIFICABLE (sector ilegible)",
-        EvidenceCheck.Outside => "fuera de la imagen",
-        EvidenceCheck.NotApplicable => "no aplica",
-        _ => "desconocido",
+        EvidenceCheck.Yes => InteropText.Get("Evidence_Yes"),
+        EvidenceCheck.No => InteropText.Get("Evidence_No"),
+        EvidenceCheck.Unverifiable => InteropText.Get("Evidence_Unverifiable"),
+        EvidenceCheck.Outside => InteropText.Get("Evidence_Outside"),
+        EvidenceCheck.NotApplicable => InteropText.Get("Evidence_NotApplicable"),
+        _ => InteropText.Get("Common_Unknown"),
     };
 
     public static string Label(this FoundFileSystem f) => f switch
@@ -101,15 +101,15 @@ public static class PartitionSearchLabels
         FoundFileSystem.Fat16 => "FAT16",
         FoundFileSystem.Fat32 => "FAT32",
         FoundFileSystem.ExFat => "exFAT",
-        _ => "desconocido",
+        _ => InteropText.Get("Common_Unknown"),
     };
 
     public static string Label(this PartitionSearchStatus s) => s switch
     {
-        PartitionSearchStatus.Complete => "completa",
-        PartitionSearchStatus.BudgetExhausted => "presupuesto agotado (resultado parcial)",
-        PartitionSearchStatus.Cancelled => "cancelada (resultado parcial)",
-        _ => "desconocido",
+        PartitionSearchStatus.Complete => InteropText.Get("Search_Status_Complete"),
+        PartitionSearchStatus.BudgetExhausted => InteropText.Get("Search_Status_BudgetExhausted"),
+        PartitionSearchStatus.Cancelled => InteropText.Get("Search_Status_Cancelled"),
+        _ => InteropText.Get("Common_Unknown"),
     };
 }
 
@@ -152,7 +152,7 @@ public sealed record FoundVolume(
         $"E{Entry.Symbol()} P{Primary.Symbol()} C{Backup.Symbol()} S{Structures.Symbol()} U{SelfLocation.Symbol()} A{Aligned.Symbol()}";
 
     /// <summary>«tabla #N», «parcial» o «encontrada».</summary>
-    public string StateLabel => TableIndex is { } t ? $"tabla #{t + 1}" : Partial ? "parcial" : "encontrada";
+    public string StateLabel => TableIndex is { } t ? InteropText.Format("Search_State_Table", t + 1) : Partial ? InteropText.Get("Search_State_Partial") : InteropText.Get("Search_State_Found");
 
     public string TierLabel => $"P{Tier}";
 }

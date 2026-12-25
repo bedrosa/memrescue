@@ -10,6 +10,7 @@ members = [
     "core/mr-vfs",
     "core/mr-recover",
     "core/mr-raw",
+    "core/mr-changes",
     "core/mr-scan",
     "core/mr-raid",
     "core/mr-report",
@@ -36,6 +37,7 @@ mr-fs-ntfs = { path = "core/mr-fs-ntfs" }
 mr-vfs = { path = "core/mr-vfs" }
 mr-recover = { path = "core/mr-recover" }
 mr-raw = { path = "core/mr-raw" }
+mr-changes = { path = "core/mr-changes" }
 mr-scan = { path = "core/mr-scan" }
 mr-raid = { path = "core/mr-raid" }
 mr-report = { path = "core/mr-report" }

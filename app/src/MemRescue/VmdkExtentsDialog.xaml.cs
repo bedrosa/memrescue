@@ -30,10 +30,10 @@ public partial class VmdkExtentsDialog : Window
     {
         InitializeComponent();
         _descriptorPath = descriptorPath;
-        SummaryText.Text = $"{Path.GetFileName(descriptorPath)}: {list.Summary}, {list.VirtualSize:N0} bytes";
+        SummaryText.Text = Loc.F("Dlg_Vmdk_Summary", Path.GetFileName(descriptorPath), list.Summary, list.VirtualSize);
         if (!list.Openable)
         {
-            IssueText.Text = "No se puede abrir: " + list.Issue;
+            IssueText.Text = Loc.F("Dlg_Vmdk_Issue", list.Issue);
             IssueText.Visibility = Visibility.Visible;
         }
         BuildRows(list);
@@ -48,7 +48,8 @@ public partial class VmdkExtentsDialog : Window
 
     private void BuildRows(VmdkExtentList list)
     {
-        string[] headers = ["#", "Acceso", "Tipo", "Sectores", "Nombre en el descriptor", "Fichero elegido", "", "Confirmado"];
+        string[] headers = ["#", Loc.T("Dlg_Vmdk_Col_Access"), Loc.T("Dlg_Vmdk_Col_Type"), Loc.T("Dlg_Vmdk_Col_Sectors"), Loc.T("Dlg_Vmdk_Col_Name"),
+            Loc.T("Dlg_Vmdk_Col_File"), "", Loc.T("Dlg_Vmdk_Col_Confirmed")];
         foreach (var _ in headers)
         {
             RowsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -75,10 +76,10 @@ public partial class VmdkExtentsDialog : Window
             if (!e.NeedsFile || e.IssueKind != VmdkIssueKind.None)
             {
                 var note = e.IssueKind != VmdkIssueKind.None
-                    ? "PROBLEMA: " + e.Issue
+                    ? Loc.F("Dlg_Vmdk_Problem", e.Issue)
                     : e.Access == VmdkExtentAccess.NoAccess
-                        ? "No se abre: NOACCESS, se leerá como ILEGIBLE"
-                        : "Sin fichero: se lee como ceros (disperso)";
+                        ? Loc.T("Dlg_Vmdk_NoAccess")
+                        : Loc.T("Dlg_Vmdk_NoFile");
                 var t = Cell(note);
                 t.TextWrapping = TextWrapping.Wrap;
                 AutomationProperties.SetAutomationId(t, "ExtentNote" + id);
@@ -96,12 +97,12 @@ public partial class VmdkExtentsDialog : Window
                 FontFamily = new System.Windows.Media.FontFamily("Consolas"),
             };
             AutomationProperties.SetAutomationId(pathBox, "ExtentPath" + id);
-            AutomationProperties.SetName(pathBox, "Fichero de la extensión " + (e.Index + 1).ToString(CultureInfo.InvariantCulture));
-            var choose = new Button { Content = "Elegir…", Padding = new Thickness(6, 0, 6, 0), Margin = new Thickness(0, 2, 6, 2) };
+            AutomationProperties.SetName(pathBox, Loc.F("Dlg_Vmdk_ExtentFileName", (e.Index + 1).ToString(CultureInfo.InvariantCulture)));
+            var choose = new Button { Content = Loc.T("Dlg_Vmdk_Choose"), Padding = new Thickness(6, 0, 6, 0), Margin = new Thickness(0, 2, 6, 2) };
             AutomationProperties.SetAutomationId(choose, "ExtentChoose" + id);
             var confirm = new CheckBox
             {
-                Content = "Usar este fichero",
+                Content = Loc.T("Dlg_Vmdk_UseFile"),
                 VerticalAlignment = VerticalAlignment.Center,
                 IsEnabled = pathBox.Text.Length > 0,
             };
@@ -132,11 +133,11 @@ public partial class VmdkExtentsDialog : Window
     {
         var dlg = new OpenFileDialog
         {
-            Title = $"Fichero de la extensión «{row.Extent.FileName}» (solo lectura)",
+            Title = Loc.F("Dlg_Vmdk_PickTitle", row.Extent.FileName),
             InitialDirectory = dir,
             FileName = row.Extent.FileName,
             CheckFileExists = true,
-            Filter = "Todos los ficheros (*.*)|*.*",
+            Filter = Loc.T("Common_AllFilesFilter"),
         };
         if (dlg.ShowDialog(this) == true)
         {

@@ -20,26 +20,26 @@ public sealed class RecoverConflictDialog : Window
 
     public RecoverConflictDialog(RecoverQuestion q)
     {
-        Title = "Conflicto de nombre en el destino";
+        Title = Loc.T("Dlg_Conflict_Title");
+        SetResourceReference(BackgroundProperty, "WindowBackgroundBrush");
+        SetResourceReference(ForegroundProperty, "WindowTextBrush");
         SizeToContent = SizeToContent.WidthAndHeight;
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         AutomationProperties.SetAutomationId(this, "RecoverConflictDialog");
-        var what = q.Directory ? "La carpeta" : "El fichero";
-        var size = q.ExistingSize is { } s ? $" ({s.ToString("N0", CultureInfo.CurrentCulture)} bytes)" : "";
+        var size = q.ExistingSize is { } s ? Loc.F("Dlg_Conflict_Size", s) : "";
         var text = new TextBlock
         {
-            Text = $"{what} «{q.Requested}» ya existe en el destino{size}:\n{q.Existing}\n\n" +
+            Text = Loc.F(q.Directory ? "Dlg_Conflict_ExistsDir" : "Dlg_Conflict_ExistsFile", q.Requested, size, q.Existing) +
                    (q.Directory
-                       ? "Puede renombrar la carpeta recuperada, omitirla con su contenido o reutilizar la existente."
-                       : $"El fichero recuperado tiene {q.NewSize.ToString("N0", CultureInfo.CurrentCulture)} bytes" +
-                         (q.Deleted ? " (versión BORRADA)" : "") + "."),
+                       ? Loc.T("Dlg_Conflict_DirChoices")
+                       : Loc.F("Dlg_Conflict_NewSize", q.NewSize) + (q.Deleted ? Loc.T("Dlg_Conflict_DeletedVersion") : "") + "."),
             TextWrapping = TextWrapping.Wrap,
             MaxWidth = 520,
             Margin = new Thickness(0, 0, 0, 10),
         };
         AutomationProperties.SetAutomationId(text, "ConflictText");
-        _all = new CheckBox { Content = "Aplicar a todos los conflictos siguientes de este tipo", Margin = new Thickness(0, 0, 0, 10) };
+        _all = new CheckBox { Content = Loc.T("Dlg_Conflict_ApplyAll"), Margin = new Thickness(0, 0, 0, 10) };
         AutomationProperties.SetAutomationId(_all, "ConflictApplyAllBox");
         var buttons = new WrapPanel();
         void Add(string label, string id, RecoverDecision d)
@@ -53,14 +53,14 @@ public sealed class RecoverConflictDialog : Window
             };
             buttons.Children.Add(b);
         }
-        Add("Renombrar", "ConflictRenameButton", RecoverDecision.Rename);
-        Add("Omitir", "ConflictSkipButton", RecoverDecision.Skip);
-        Add(q.Directory ? "Reutilizar la carpeta" : "Omitir si es idéntico", "ConflictSkipIdenticalButton", RecoverDecision.SkipIfIdentical);
+        Add(Loc.T("Dlg_Conflict_Rename"), "ConflictRenameButton", RecoverDecision.Rename);
+        Add(Loc.T("Dlg_Conflict_Skip"), "ConflictSkipButton", RecoverDecision.Skip);
+        Add(q.Directory ? Loc.T("Dlg_Conflict_Reuse") : Loc.T("Dlg_Conflict_SkipIdentical"), "ConflictSkipIdenticalButton", RecoverDecision.SkipIfIdentical);
         if (!q.Directory)
         {
-            Add("Sustituir", "ConflictOverwriteButton", RecoverDecision.Overwrite);
+            Add(Loc.T("Dlg_Conflict_Overwrite"), "ConflictOverwriteButton", RecoverDecision.Overwrite);
         }
-        Add("Cancelar la recuperación", "ConflictCancelButton", RecoverDecision.Cancel);
+        Add(Loc.T("Dlg_Conflict_Cancel"), "ConflictCancelButton", RecoverDecision.Cancel);
         Content = new StackPanel { Margin = new Thickness(12), Children = { text, _all, buttons } };
     }
 }

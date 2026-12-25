@@ -1286,3 +1286,103 @@ presentarse como mejor de lo que es o perderse; detalle en `formatos/raw.md`:
 - **Imágenes hostiles**: sumas comprobadas, cola con máximo (`max_pending`) y presupuesto de pasos.
 - **Exportación y CLI**: el `.mrbad` se publica antes que los datos y un lateral ajeno es un error;
   código 3 también si la exportación escribió relleno o el barrido se detuvo en el máximo.
+
+---
+
+## ADR-043 · Interfaz en español e inglés, temas claro y oscuro propios y textos solo en recursos (Aceptada, 2026-12-23)
+
+**Contexto.** Issue #99 (M10; PARIDAD UX-06, UX-07 y UX-08). La interfaz WPF tenía todos los textos
+escritos en el XAML y en el código, en español, y un único aspecto claro con colores fijos. Hace falta
+inglés además de español, un tema oscuro, seguir la configuración de Windows sin obligar a nada y
+que ningún texto nuevo se escape de los recursos. Las pruebas de UI Automation existentes comprueban
+textos en español.
+
+**Decisión** (detalle en `formatos/interfaz-idiomas-temas.md`):
+1. **Recursos .resx con el español como idioma neutro** (`NeutralLanguage = es`) y un satélite `en`,
+   en dos juegos: el de la aplicación (`Strings`) y el de la capa de interop (`InteropStrings`, para
+   las etiquetas de estados y enumeraciones del motor). El texto español se conserva tal cual estaba,
+   así que nada cambia para quien ya usaba la aplicación.
+2. **Cambio de idioma en caliente** con un objeto `Loc` (indexador con notificación de cambio) y la
+   extensión `{l:Tr Clave}` en XAML; el código usa `Loc.T`/`Loc.F` y rehace sus textos al recibir
+   `LanguageChanged`. La capa de interop recibe la misma cultura (`InteropText.Culture`); fuera de la
+   aplicación sigue en español (CLI y pruebas de interop no cambian).
+3. **Preferencias** `language` y `theme` con valor `system` por defecto (idioma de Windows si es
+   español o inglés, si no español; *Modo de aplicación* de Windows) y `show_hints`, en el mismo
+   `settings.json` sin subir su versión. `--lang` y `--theme` fuerzan una sesión sin guardar nada; las
+   pruebas de UI Automation lanzan la aplicación con `--lang es`.
+4. **Temas propios** en diccionarios de recursos (paleta intercambiable más estilos y plantillas de
+   controles con `DynamicResource`), sin paquetes de terceros. El contraste alto de Windows manda
+   sobre la preferencia y usa los colores del sistema.
+5. **Colores de estado con contraste medido**: seis pinceles de estado comprobados en los dos temas
+   (≥ 4,5:1 sobre sus fondos y separados entre sí por ΔE ≥ 20), siempre acompañados del texto del
+   estado; el visor de sectores tiene variante oscura con ≥ 7:1.
+6. **Ningún texto visible fuera de los recursos**, vigilado por una prueba que recorre el XAML y los
+   literales C# de la aplicación y de la capa de interop, con una lista corta de excepciones
+   justificadas. Las pruebas de idiomas y temas cargan las ventanas reales en proceso y viven en el
+   proyecto de pruebas que ejecuta la CI.
+
+**Alternativas.** Reiniciar la aplicación para cambiar de idioma (más simple, pero pierde el trabajo
+abierto); claves con el propio texto español (más legibles, pero cualquier corrección rompería la
+traducción); temas de terceros como ModernWpf o los Fluent de .NET 9+ (dependencias o cambios de
+aspecto que no controlamos y sin garantía de contraste para los colores de estado); inglés como idioma
+neutro (habría cambiado los textos de todos los usuarios actuales y las pruebas existentes); mover
+también al inglés las descripciones que da el motor (exige textos por idioma en el núcleo y la ABI,
+fuera de este issue).
+
+**Consecuencias.** Las descripciones y errores que devuelve el motor siguen en español hasta que el
+núcleo tenga textos por idioma; el registro de actividad no se traduce hacia atrás. Añadir un texto a
+la interfaz obliga a crear la clave en los dos .resx (la prueba falla si no). Añadir otro idioma es
+añadir un .resx satélite y su código en `Loc.SupportedCultures`. Las pruebas de UI Automation dependen
+de `--lang es`. Numeración provisional: puede cambiar al integrar las ramas paralelas.
+
+---
+
+## ADR-045 · Cambios diferidos: versiones de sector con máscara, historial lineal y modo de solo lectura activado por defecto (Aceptada, 2026-12-23)
+
+**Contexto.** Issue #101 (M11; IM-07, IM-08; base de HX-05, PT-07 y M12). ADR-006 exige que toda
+escritura pase por una capa de cambios diferidos reversible y por un modo global de escritura. Hace
+falta una capa que nunca escriba en el origen, que conserve el mapa de validez (ADR-019), con memoria
+acotada, un fichero propio y una salida segura, sin adelantar la aplicación sobre dispositivos (M12).
+
+**Decisión** (detalle en `formatos/cambios.md`):
+1. **Versiones de sector con máscara de bytes**: cada escritura crea, por sector tocado, una versión
+   con el contenido completo y, si el sector no está escrito entero, la máscara de bytes escritos.
+   Los bytes no escritos se toman del origen al leer (nunca se copian al escribir), así que escribir
+   no lee el origen y la lectura combinada es exacta byte a byte.
+2. **Regla de validez**: un sector sin cambios conserva el estado del origen; un sector escrito por
+   completo es «datos modificados» (`Modified`, fiable) aunque el origen sea ilegible; uno escrito en
+   parte sobre un sector no fiable es `ModifiedOverFill` (no fiable: lleva relleno). Como
+   `BlockDevice`, leer bytes no escritos de un ilegible falla igual que en el origen.
+3. **Historial lineal** con `(sector, antes, después)` por cambio: deshacer y rehacer cambian solo el
+   mapa del estado actual; escribir tras deshacer descarta la rama y sus puntos de restauración. Los
+   puntos son posiciones con nombre. Consolidar y descartar liberan memoria.
+4. **Memoria acotada**: presupuesto de datos en memoria (64 MiB) con desbordamiento solo a una
+   carpeta indicada y validada (sin carpeta, error tipado y nada cambia); límites de versiones y
+   pasos con error tipado; tras guardar o cargar, los datos se leen del propio fichero de cambios.
+5. **Fichero de cambios propio** (`MRCHANGE` versión 1): binario, CRC-32 por registro, SHA-256 final,
+   instantánea completa (historial, posición y puntos) y validación entera antes de usarlo, incluida
+   la coherencia del historial; ligado al origen por tamaño, sector y huella de los 16 primeros
+   sectores (si no se puede comprobar, se rechaza).
+6. **Dos salidas, ambas con `create_output`**: el fichero de cambios (solo sustituye a otro fichero de
+   cambios y con petición explícita) y la exportación a una imagen RAW **nueva** (nunca sustituye).
+   No existe aplicar sobre el origen (M12).
+7. **Modo global de solo lectura**: un único interruptor por proceso, **activado por defecto**, que
+   bloquea antes de tocar nada toda operación de `mr-changes` que modifica un conjunto de cambios o
+   escribe un fichero (incluidos guardar, exportar y desbordar); leer, comparar y cargar siempre están
+   permitidos. La CLI lo desactiva solo con `--allow-changes` en cada orden. No afecta a las salidas
+   de recuperación y extracción, que nunca modifican el origen.
+
+**Alternativas.** Copiar el sector entero del origen al escribir en parte (lee el origen al editar y
+congelaría el relleno de un ilegible como si fueran datos); historial de deltas de bytes sin versiones
+(lecturas más caras y sin cota simple de memoria); fichero de cambios como diario de solo añadir
+escrito en cada edición (seguro ante cortes, pero obliga a elegir fichero antes de editar y crece sin
+límite con deshacer y rehacer; se puede añadir en M12); desbordar al directorio temporal del sistema
+(podría estar en el disco que se intenta recuperar); modo de solo lectura desactivado por defecto
+(contradice ADR-006); un interruptor por capa (no sería una autoridad única).
+
+**Consecuencias.** El editor hexadecimal (HX-05) y la edición de particiones (PT-07) pueden trabajar
+sobre `ChangeLayer` y `changes_source` sin escribir nada. La ABI y la interfaz aún no exponen la capa
+ni el modo: `mr-api` convierte `ChangeError` en `ApiError::InvalidArgument` (salvo E/S y cancelación)
+para no cambiar la ABI 3; cuando se añada a la FFI convendrá un código propio para «modo de solo
+lectura». El espacio del desbordamiento no se recupera hasta guardar o descartar. Numeración
+provisional: puede cambiar al integrar las ramas paralelas.

@@ -1,0 +1,20 @@
+[package]
+name = "mr-changes"
+description = "Capa de cambios diferidos de MemRescue: superposición, historial, fichero de cambios y modo de solo lectura"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+crc32fast.workspace = true
+sha2.workspace = true
+hex.workspace = true
+mr-io.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -2,6 +2,7 @@
 //!
 //! Todas las operaciones son de solo lectura y solo aceptan ficheros de imagen.
 
+mod changes;
 mod ntfs_deleted;
 mod ntfs_files;
 mod partition_backup;
@@ -62,6 +63,7 @@ USO:
   memrescue-cli raw-scan <imagen> [--mode sector|byte|cluster:TAMAÑO[:ORIGEN]] [--types LISTA]
                          [--categories LISTA] [--signatures F]... [--embedded] [--keep-invalid]
                          [--max-results N] [--retries N] [--export DIR] [--json] [ORIGEN]
+  memrescue-cli changes ORDEN <imagen> --changes F [--allow-changes] [ORIGEN] (ver CAMBIOS)
   memrescue-cli scan <imagen> --db F [--resume N] [--mode jump|linear] [--chunk-kib N]
                      [--pause-after N] [--max-links N] [ORIGEN] [--json]
   memrescue-cli scan-results <trabajo.mrdb> [--job N] [--json]
@@ -292,6 +294,18 @@ BÚSQUEDA RAW POR FIRMAS (raw-scan):
                      existente); los bytes no fiables se escriben con el relleno BAD! y se listan
                      en «nombre.mrbad»
   Código de salida 3 si hay sectores no fiables o algún resultado no es íntegro.
+
+CAMBIOS DIFERIDOS (changes; docs/formatos/cambios.md):
+  La imagen nunca se escribe: los cambios viven en el fichero F (se crea con el primer write).
+  Órdenes que solo leen: show [--json], read --lba N [--count M], diff [--json]
+  [--from-step A --to-step B]. Órdenes que modifican F o escriben un fichero (necesitan
+  --allow-changes, que desactiva el modo de solo lectura solo para esa orden; sin ella, código
+  2): write (--offset N | --lba N) (--hex BYTES | --data FICHERO) [--label T], undo y redo
+  [--steps N], point --name P, restore --name P, flatten [--label T], discard y
+  export -o SALIDA (imagen nueva: nunca sustituye un fichero ni escribe en el origen).
+  --spill-dir DIR    carpeta de trabajo si los cambios superan la memoria (64 MiB)
+  read y export: código 3 si algún sector no es fiable (relleno, también en sectores escritos
+  en parte sobre un sector ilegible).
 ESCANEO COMPLETO (scan, scan-results):
   Recorre el origen entero (o --range/--partition) en tramos y busca sectores de arranque NTFS,
   registros FILE e índices INDX en cualquier posición; agrupa lo encontrado en candidatos de
@@ -1192,6 +1206,9 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
     let cmd = it.next().ok_or_else(|| usage("falta el comando"))?;
     if cmd == "raw-scan" {
         return raw::run(it.collect());
+    }
+    if cmd == "changes" {
+        return changes::run(it.collect());
     }
     if cmd == "raid" {
         return raid::run(it.collect());

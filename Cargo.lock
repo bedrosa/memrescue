@@ -220,6 +220,7 @@ dependencies = [
 name = "mr-api"
 version = "0.2.0"
 dependencies = [
+ "mr-changes",
  "mr-common",
  "mr-fs-ntfs",
  "mr-image",
@@ -232,6 +233,18 @@ dependencies = [
  "mr-scan",
  "mr-store",
  "mr-vfs",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "mr-changes"
+version = "0.2.0"
+dependencies = [
+ "crc32fast",
+ "hex",
+ "mr-io",
+ "sha2",
  "tempfile",
  "thiserror",
 ]

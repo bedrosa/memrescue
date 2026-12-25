@@ -16,7 +16,7 @@ public partial class InputNumberDialog : Window
         PromptText.Text = prompt;
         _min = min;
         _max = max;
-        HintText.Text = $"Rango válido: {min:N0} – {max:N0} (0x{min:X} – 0x{max:X}). Admite decimal, 0x… o …h.";
+        HintText.Text = Loc.F("Dlg_Input_Hint", min, max);
         ValueBox.Text = initial.ToString(System.Globalization.CultureInfo.InvariantCulture);
         ValueBox.SelectAll();
     }
@@ -27,12 +27,12 @@ public partial class InputNumberDialog : Window
     {
         if (!HexDump.TryParseNumber(ValueBox.Text, out var v))
         {
-            ErrorText.Text = "Número no válido.";
+            ErrorText.Text = Loc.T("Dlg_Input_Invalid");
             return;
         }
         if (v < _min || v > _max)
         {
-            ErrorText.Text = "Fuera del rango válido.";
+            ErrorText.Text = Loc.T("Dlg_Input_OutOfRange");
             return;
         }
         Value = v;

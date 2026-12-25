@@ -90,12 +90,12 @@ public static class SectorStateExtensions
 
     public static string Label(this SectorState s) => s switch
     {
-        SectorState.Read => "leído",
-        SectorState.Recovered => "recuperado tras reintentos",
-        SectorState.Unreadable => "ILEGIBLE: bytes de relleno, no datos",
-        SectorState.Skipped => "SALTADO (no leído): bytes de relleno, no datos",
-        SectorState.Sparse => "disperso (ceros del formato)",
-        _ => "desconocido",
+        SectorState.Read => InteropText.Get("SectorState_Read"),
+        SectorState.Recovered => InteropText.Get("SectorState_Recovered"),
+        SectorState.Unreadable => InteropText.Get("SectorState_Unreadable"),
+        SectorState.Skipped => InteropText.Get("SectorState_Skipped"),
+        SectorState.Sparse => InteropText.Get("SectorState_Sparse"),
+        _ => InteropText.Get("Common_Unknown"),
     };
 }
 
@@ -165,7 +165,7 @@ public static partial class Engine
         if (abi != NativeMethods.ExpectedAbiVersion)
         {
             throw new EngineException(EngineStatus.InvalidArgument,
-                $"memrescue_core.dll expone la ABI {abi}; se esperaba la {NativeMethods.ExpectedAbiVersion}.");
+                InteropText.Format("Engine_AbiMismatch", abi, NativeMethods.ExpectedAbiVersion));
         }
     }
 
@@ -313,7 +313,7 @@ public static partial class Engine
         }
         catch (Exception e)
         {
-            return $"(no se pudo leer el error del motor: {e.Message})";
+            return InteropText.Format("Engine_LastErrorUnreadable", e.Message);
         }
     }
 
@@ -339,7 +339,7 @@ public static partial class Engine
             }
             return string.Empty;
         }
-        throw new EngineException(EngineStatus.BufferTooSmall, "La longitud de la cadena del motor cambió entre llamadas.");
+        throw new EngineException(EngineStatus.BufferTooSmall, InteropText.Get("Engine_StringLengthChanged"));
     }
 }
 
@@ -447,7 +447,7 @@ public sealed class Source : EngineHandle
         }
         if ((int)n != len)
         {
-            throw new EngineException(EngineStatus.Io, $"Lectura incompleta: {n} de {len} bytes.");
+            throw new EngineException(EngineStatus.Io, InteropText.Format("Engine_ShortRead", n, len));
         }
         return new MappedSectors(buf, states.Select(s => (SectorState)s).ToArray());
     }
@@ -464,7 +464,7 @@ public sealed class Source : EngineHandle
         Engine.Check(NativeMethods.mr_source_read(Handle, lba, count, buf, (nuint)buf.Length, out var n));
         if ((int)n != len)
         {
-            throw new EngineException(EngineStatus.Io, $"Lectura incompleta: {n} de {len} bytes.");
+            throw new EngineException(EngineStatus.Io, InteropText.Format("Engine_ShortRead", n, len));
         }
         return buf;
     }

@@ -20,9 +20,7 @@ public partial class ParentChainDialog : Window
     public ParentChainDialog(string childPath, IReadOnlyList<ExternalHint> hints)
     {
         InitializeComponent();
-        IntroText.Text = $"«{Path.GetFileName(childPath)}» es un disco diferencial: los sectores que no ha escrito están en su " +
-            "disco padre. Por seguridad MemRescue nunca abre el padre por su cuenta: elija usted el fichero padre (y, si " +
-            "ese también es diferencial, el suyo, hasta el disco base). MemRescue comprobará que cada uno corresponde.";
+        IntroText.Text = Loc.F("Dlg_Parent_Intro", Path.GetFileName(childPath));
         HintsBox.Text = FormatHints(hints);
         UpdateState();
     }
@@ -40,8 +38,8 @@ public partial class ParentChainDialog : Window
     {
         var dlg = new OpenFileDialog
         {
-            Title = "Elegir el disco padre (se abrirá en solo lectura)",
-            Filter = "Discos virtuales (*.vhd;*.vhdx;*.avhd;*.avhdx)|*.vhd;*.vhdx;*.avhd;*.avhdx|Todos los ficheros (*.*)|*.*",
+            Title = Loc.T("Dlg_Parent_PickTitle"),
+            Filter = Loc.T("Dlg_Parent_Filter"),
             CheckFileExists = true,
         };
         if (dlg.ShowDialog(this) == true)
@@ -61,7 +59,7 @@ public partial class ParentChainDialog : Window
     {
         if (path.Length == 0)
         {
-            StatusText.Text = "Escriba o elija la ruta del fichero padre.";
+            StatusText.Text = Loc.T("Dlg_Parent_NoPath");
             return;
         }
         string full;
@@ -71,17 +69,17 @@ public partial class ParentChainDialog : Window
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
-            StatusText.Text = $"Ruta no válida: {ex.Message}";
+            StatusText.Text = Loc.F("Fs_PathInvalid", ex.Message);
             return;
         }
         if (_parents.Contains(full, StringComparer.OrdinalIgnoreCase))
         {
-            StatusText.Text = "Ese fichero ya está en la cadena.";
+            StatusText.Text = Loc.T("Dlg_Parent_Duplicate");
             return;
         }
         if (!_lastIsDifferencing && _parents.Count > 0)
         {
-            StatusText.Text = "El último padre ya es un disco base: la cadena está completa.";
+            StatusText.Text = Loc.T("Dlg_Parent_AlreadyComplete");
             return;
         }
         IReadOnlyList<ExternalHint> hints;
@@ -91,7 +89,7 @@ public partial class ParentChainDialog : Window
         }
         catch (EngineException ex)
         {
-            StatusText.Text = $"No se puede usar ese fichero: {ex.Message}";
+            StatusText.Text = Loc.F("Dlg_Parent_Unusable", ex.Message);
             return;
         }
         _parents.Add(full);
@@ -99,7 +97,8 @@ public partial class ParentChainDialog : Window
         var label = $"{_parents.Count}. {full}";
         if (_lastIsDifferencing)
         {
-            label += $"  (también diferencial; su padre: {hints.FirstOrDefault(h => h.Key is "parent_name" or "relative_path")?.Value ?? "ver indicaciones"})";
+            label += Loc.F("Dlg_Parent_AlsoDifferencing",
+                hints.FirstOrDefault(h => h.Key is "parent_name" or "relative_path")?.Value ?? Loc.T("Dlg_Parent_SeeHints"));
         }
         ChainList.Items.Add(label);
         ParentPathBox.Clear();
@@ -136,15 +135,15 @@ public partial class ParentChainDialog : Window
         var complete = _parents.Count > 0 && !_lastIsDifferencing;
         if (_parents.Count == 0)
         {
-            StatusText.Text = "Añada el fichero padre inmediato.";
+            StatusText.Text = Loc.T("Dlg_Parent_AddImmediate");
         }
         else if (!complete)
         {
-            StatusText.Text = "El último padre también es diferencial: añada su padre (la cadena está incompleta).";
+            StatusText.Text = Loc.T("Dlg_Parent_Incomplete");
         }
         else
         {
-            StatusText.Text = $"Cadena completa: {_parents.Count} {(_parents.Count == 1 ? "padre" : "padres")}; el último es un disco base.";
+            StatusText.Text = Loc.F(_parents.Count == 1 ? "Dlg_Parent_CompleteOne" : "Dlg_Parent_CompleteMany", _parents.Count);
         }
         OpenButton.IsEnabled = complete && ConfirmCheck.IsChecked == true;
     }
