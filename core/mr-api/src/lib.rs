@@ -43,6 +43,9 @@
 //! - [`recover`] / [`start_recover_task`] (#26): recuperación de ficheros y directorios del árbol
 //!   virtual a un destino seguro (`mr_recover`), con [`create_output`] por fichero, diario JSON
 //!   Lines, progreso, cancelación y peticiones de conflicto.
+//! - [`raw_library`], [`raw_scan`] / [`start_raw_scan_task`] y [`raw_export`] /
+//!   [`start_raw_export_task`] (#84): búsqueda RAW por firmas (`mr_raw`) como tarea con progreso y
+//!   cancelación, y exportación de lo encontrado a una carpeta validada con [`create_output`].
 //! - [`scan`] / [`start_scan_task`], [`scan_summary`] y [`scan_recompute`] (#83): escaneo completo
 //!   (`mr_scan`) con base de escaneo persistente, pausa, cancelación y continuación, y candidatos de
 //!   volumen con indicadores y confianza.
@@ -60,6 +63,7 @@
 mod changes;
 mod ntfs;
 mod raid;
+mod raw;
 mod recover;
 mod report;
 mod scan;
@@ -97,6 +101,7 @@ pub use mr_part;
 pub use mr_part::search::{SearchOptions, SearchResult};
 pub use mr_part::{Partition, PartitionTable};
 pub use mr_raid;
+pub use mr_raw;
 pub use mr_recover;
 pub use mr_report;
 pub use mr_scan;
@@ -109,6 +114,10 @@ pub use raid::{
     raid_export_range, raid_load_config, raid_open, raid_open_file, raid_save_config,
     raid_verify_parity, start_raid_export_task, start_raid_verify_task, OpenedRaid,
     RaidOpenOptions, RangeExport,
+};
+pub use raw::{
+    raw_export, raw_library, raw_scan, start_raw_export_task, start_raw_scan_task,
+    RawExportOptions, RawExportStatus, RawExportSummary, RawExported,
 };
 pub use recover::{
     recover, recover_source_info, start_recover_task, ApiSink, RecoverRequest, RecoverTask,
