@@ -35,15 +35,17 @@ VOLÚMENES EXT2/3/4 (ext-info, ext-ls, ext-extract):
   ext-ls: entradas vivas (y borradas con --deleted) con tipo, permisos, tamaño, fecha de
   modificación, inodo y, en los borrados, estado del inodo (deleted: conserva el borrado,
   reused: reutilizado, erased: mapa borrado) y recuperabilidad (full, partial, none,
-  unknown). Código 3 si algún bloque de directorio es ilegible.
+  unknown). «unavailable» = inodo ilegible (sin tamaño ni datos). Código 3 si algún inodo o
+  directorio no se pudo leer o no cuadra con su suma, o si el listado está truncado.
   ext-extract: copia los ficheros de las RUTAS («/» por defecto) con su estructura a DIR, que se
   crea si no existe y nunca puede ser el origen ni estar dentro de él. Cada fichero se escribe
   con un temporal que se publica completo; nunca se sustituye uno existente. Los bytes no
   fiables (ilegibles, sin mapa, fuera del origen y posiblemente sobrescritos) llevan el patrón
   BAD! salvo --include-reallocated-bytes para los posiblemente sobrescritos; los huecos y los
   tramos no escritos son ceros. Los enlaces simbólicos y los ficheros especiales no se copian.
-  Código 0 si todo es íntegro, 3 si algún fichero no lo es o es un borrado, 1 si alguno no se
-  pudo escribir.
+  Las entradas cuyo inodo no se pudo leer no se copian (NO LEÍDO). Código 0 si todo es íntegro,
+  3 si algún fichero no lo es o es un borrado, o si pudo quedar algo sin leer (inodos,
+  directorios, recorrido truncado), 1 si alguno no se pudo escribir.
 ";
 
 /// Opciones propias de Ext separadas de los argumentos.
@@ -316,7 +318,7 @@ fn status_code(s: &EntryStatus) -> &'static str {
 }
 
 fn recoverability(vol: &ExtVolume, e: &DirEntry) -> Option<&'static str> {
-    if !e.is_deleted() || e.is_dir() {
+    if !e.is_deleted() || e.is_dir() || e.is_unreadable() {
         return None;
     }
     vol.entry_layout(e)
@@ -325,11 +327,17 @@ fn recoverability(vol: &ExtVolume, e: &DirEntry) -> Option<&'static str> {
         .map(|r| r.code())
 }
 
+fn bad_checksum(e: &DirEntry) -> bool {
+    e.info
+        .as_ref()
+        .is_some_and(|i| i.checksum_ok == Some(false))
+}
+
 fn entry_json(vol: &ExtVolume, path: &str, e: &DirEntry) -> String {
     let i = e.info.as_ref();
     let time = |t: Option<String>| t.map_or("null".into(), |s| json_str(&s));
     format!(
-        "{{\"path\":{},\"name\":{},\"name_hex\":\"{}\",\"inode\":{},\"type\":\"{}\",\"directory\":{},\"deleted\":{},\"in_deleted_dir\":{},\"status\":\"{}\",\"mode\":{},\"size\":{},\"links\":{},\"modified\":{},\"changed\":{},\"created\":{},\"deleted_time\":{},\"recoverability\":{}}}",
+        "{{\"path\":{},\"name\":{},\"name_hex\":\"{}\",\"inode\":{},\"type\":\"{}\",\"directory\":{},\"deleted\":{},\"in_deleted_dir\":{},\"status\":\"{}\",\"mode\":{},\"size\":{},\"links\":{},\"modified\":{},\"changed\":{},\"created\":{},\"deleted_time\":{},\"inode_checksum_ok\":{},\"recoverability\":{}}}",
         json_str(path),
         json_str(&e.display_name()),
         hex(&e.name),
@@ -340,12 +348,14 @@ fn entry_json(vol: &ExtVolume, path: &str, e: &DirEntry) -> String {
         e.in_deleted_dir,
         status_code(&e.status),
         i.map_or("null".into(), |i| json_str(&i.mode_string())),
-        e.size(),
+        i.map_or("null".into(), |i| i.size.to_string()),
         i.map_or("null".into(), |i| i.links_count.to_string()),
         time(i.map(|i| i.mtime.to_string())),
         time(i.map(|i| i.ctime.to_string())),
         time(i.and_then(|i| i.crtime.map(|t| t.to_string()))),
         i.map_or("null".into(), |i| i.dtime.to_string()),
+        i.and_then(|i| i.checksum_ok)
+            .map_or("null".into(), |ok| ok.to_string()),
         recoverability(vol, e).map_or("null".into(), |r| format!("\"{r}\""))
     )
 }
@@ -359,8 +369,11 @@ fn entry_line(vol: &ExtVolume, path: &str, e: &DirEntry) -> String {
         "vivo"
     };
     let mut extra = Vec::new();
-    if e.is_deleted() {
+    if e.is_deleted() || e.is_unreadable() {
         extra.push(status_code(&e.status).to_string());
+    }
+    if bad_checksum(e) {
+        extra.push("inode_checksum".into());
     }
     if let Some(r) = recoverability(vol, e) {
         extra.push(r.to_string());
@@ -376,7 +389,7 @@ fn entry_line(vol: &ExtVolume, path: &str, e: &DirEntry) -> String {
         if e.is_dir() {
             "<DIR>".to_string()
         } else {
-            e.size().to_string()
+            i.map_or("?".into(), |i| i.size.to_string())
         },
         i.map_or("-".into(), |i| i.mtime.to_string()),
         e.inode,
@@ -400,7 +413,12 @@ fn ls(
     let mut lines = Vec::new();
     let mut unreadable = 0usize;
     let mut problems = Vec::new();
+    let mut incomplete = false;
+    let bad_entries = std::cell::Cell::new(0usize);
     let line = |p: &str, e: &DirEntry| {
+        if e.is_unreadable() || bad_checksum(e) {
+            bad_entries.set(bad_entries.get() + 1);
+        }
         if json {
             entry_json(vol, p, e)
         } else {
@@ -420,6 +438,7 @@ fn ls(
                     .walk_from(r.ino, start_deleted, &base, deleted, &mut visit)
                     .map_err(|e| (1u8, e.to_string()))?
                     .ok_or((1u8, "cancelado".to_string()))?;
+                incomplete |= s.is_incomplete();
                 for p in s.problems {
                     for i in &p.issues {
                         if i.is_unreadable() {
@@ -435,7 +454,9 @@ fn ls(
                     ));
                 }
                 if s.truncated {
-                    problems.push("recorrido truncado por el límite de entradas".into());
+                    problems.push(
+                        "recorrido truncado por el límite de entradas o de profundidad".into(),
+                    );
                 }
             } else {
                 let l = vol
@@ -445,6 +466,7 @@ fn ls(
                     let p = format!("{base}/{}", e.display_name());
                     lines.push(line(&p, e));
                 }
+                incomplete |= l.is_incomplete();
                 for i in &l.issues {
                     if i.is_unreadable() {
                         unreadable += 1;
@@ -454,10 +476,12 @@ fn ls(
             }
         }
     }
+    let bad_entries = bad_entries.get();
+    incomplete |= bad_entries > 0;
     if json {
         let pj: Vec<String> = problems.iter().map(|p| json_str(p)).collect();
         println!(
-            "{{\"entries\":[{}],\"problems\":[{}],\"unreadable_blocks\":{unreadable}}}",
+            "{{\"entries\":[{}],\"problems\":[{}],\"unreadable_blocks\":{unreadable},\"unreliable_entries\":{bad_entries},\"incomplete\":{incomplete}}}",
             lines.join(","),
             pj.join(",")
         );
@@ -469,10 +493,13 @@ fn ls(
             eprintln!("PROBLEMA: {p}");
         }
     }
-    if unreadable > 0 {
+    if incomplete {
         return Err((
             3,
-            format!("{unreadable} bloques de directorio ilegibles (no interpretados)"),
+            format!(
+                "listado incompleto o no fiable: {unreadable} bloques de directorio ilegibles, {bad_entries} entradas con el inodo ilegible o dañado, {} problemas",
+                problems.len()
+            ),
         ));
     }
     Ok(())
@@ -531,10 +558,10 @@ fn orphans(vol: &ExtVolume, json: bool) -> Result<(), (u8, String)> {
             s.uninit_groups
         );
     }
-    if s.unreadable_inodes > 0 || !s.unusable_groups.is_empty() {
+    if s.is_incomplete() {
         return Err((
             3,
-            "algunas tablas de inodos no se pudieron leer (no interpretadas)".into(),
+            "lista incompleta: tablas de inodos que no se pudieron leer o límite de inodos".into(),
         ));
     }
     Ok(())
@@ -567,6 +594,9 @@ fn extract(
                 flags.push(format!("{n} B {}", st.label()));
             }
         }
+        if !f.layout_complete {
+            flags.push(format!("NO ÍNTEGRO: {}", f.issues.join(", ")));
+        }
         println!(
             "{} -> {} ({} B){}",
             f.source,
@@ -591,14 +621,38 @@ fn extract(
     for (p, e) in &s.directory_problems {
         eprintln!("PROBLEMA: {p}: {e}");
     }
+    for (p, e) in &s.unreadable {
+        eprintln!("NO LEÍDO: {p}: {e}");
+    }
+    if s.cycles > 0 {
+        eprintln!(
+            "PROBLEMA: {} directorios repetidos (ciclos) no seguidos",
+            s.cycles
+        );
+    }
+    if s.truncated {
+        eprintln!("PROBLEMA: recorrido truncado por el límite de entradas o de profundidad");
+    }
+    if s.orphans_truncated {
+        eprintln!("PROBLEMA: búsqueda de inodos borrados truncada por su límite");
+    }
+    if s.unreadable_inodes > 0 || !s.unusable_groups.is_empty() {
+        eprintln!(
+            "PROBLEMA: búsqueda de inodos borrados incompleta: {} inodos ilegibles y {} grupos inutilizables",
+            s.unreadable_inodes,
+            s.unusable_groups.len()
+        );
+    }
     for (p, e) in &s.failed {
         eprintln!("NO ESCRITO: {p}: {e}");
     }
     eprintln!(
-        "{} ficheros ({} no íntegros) y {} directorios en {}",
+        "{} ficheros ({} no íntegros), {} entradas ilegibles y {} directorios ({} incompletos) en {}",
         s.files.len(),
         s.incomplete_files(),
+        s.unreadable.len(),
         s.directories,
+        s.incomplete_directories,
         mr_api::mr_recover::dest::display_path(&s.root)
     );
     if !s.failed.is_empty() {
@@ -617,6 +671,13 @@ fn extract(
         return Err((
             3,
             format!("{unverified} ficheros no son íntegros o son borrados"),
+        ));
+    }
+    if s.is_incomplete() {
+        return Err((
+            3,
+            "extracción incompleta: hay entradas, directorios o inodos que no se pudieron leer"
+                .into(),
         ));
     }
     Ok(())

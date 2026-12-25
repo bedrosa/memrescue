@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use mr_fs_ext::testvol::{content, Builder, Options};
+use mr_fs_ext::testvol::{content, inode_offset, put32, Builder, Options};
 
 fn run(args: &[&str]) -> (i32, String, String) {
     let o = Command::new(env!("CARGO_BIN_EXE_memrescue-cli"))
@@ -125,4 +125,172 @@ fn not_ext_and_help() {
     let (code, out, _) = run(&["help", "ext"]);
     assert_eq!(code, 0);
     assert!(out.contains("ext-extract"));
+}
+
+fn small_groups() -> Options {
+    Options {
+        inodes_per_group: 16,
+        ..Options::ext2()
+    }
+}
+
+/// Deja inutilizable el descriptor del grupo 1 (tabla de inodos en el bloque 0).
+fn break_group_1(img: &mut [u8]) {
+    put32(img, 2048 + 32 + 8, 0);
+}
+
+/// Escribe la imagen, extrae con `extra` y devuelve código, errores y carpeta.
+fn extract(dir: &Path, img: &[u8], extra: &[&str]) -> (i32, String, PathBuf) {
+    let p = dir.join("v.img");
+    std::fs::write(&p, img).unwrap();
+    let to = dir.join("salida");
+    let mut args = vec![
+        "ext-extract",
+        p.to_str().unwrap(),
+        "--to",
+        to.to_str().unwrap(),
+    ];
+    args.extend_from_slice(extra);
+    let (code, out, err) = run(&args);
+    (code, out + &err, to)
+}
+
+/// Ficheros y directorios vivos cuyo inodo no se puede leer: código 3 y nada con su nombre.
+#[test]
+fn live_entries_with_unavailable_inodes_exit_3() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut b = Builder::new(small_groups());
+    let root = b.root();
+    for k in 0..7 {
+        b.file(root, &format!("f{k}"), &content(k, 1000));
+    }
+    let mut img = b.finish();
+    break_group_1(&mut img);
+    let (code, out, to) = extract(tmp.path(), &img, &[]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("NO LEÍDO: /f6"), "{out}");
+    assert!(to.join("f5").exists() && !to.join("f6").exists());
+    let v = tmp.path().join("v.img");
+    let (code, out, _) = run(&["ext-ls", v.to_str().unwrap()]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("unavailable"), "{out}");
+    let (code, out, _) = run(&["ext-ls", v.to_str().unwrap(), "--json"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("\"incomplete\":true"), "{out}");
+
+    // Lo mismo con un directorio: se pierde todo su contenido.
+    let sub = tmp.path().join("dir");
+    std::fs::create_dir(&sub).unwrap();
+    let mut b = Builder::new(small_groups());
+    let root = b.root();
+    for k in 0..6 {
+        b.file(root, &format!("f{k}"), &content(k, 1000));
+    }
+    let d = b.mkdir(root, "d");
+    b.file(d, "dentro", &content(9, 10));
+    let mut img = b.finish();
+    break_group_1(&mut img);
+    let (code, out, _) = extract(&sub, &img, &[]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("NO LEÍDO: /d"), "{out}");
+    let (code, out, _) = extract(&sub, &img, &["/d"]);
+    assert_eq!(code, 3, "{out}");
+}
+
+/// Entrada viva con el inodo a cero: no es un «fichero especial» omitido sin más.
+#[test]
+fn live_entry_with_a_zeroed_inode_exits_3() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut b = Builder::new(Options::ext2());
+    let root = b.root();
+    let ino = b.file(root, "f", &content(1, 1000));
+    let mut img = b.finish();
+    let at = inode_offset(&img, ino);
+    img[at..at + 128].fill(0);
+    let (code, out, to) = extract(tmp.path(), &img, &[]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("NO LEÍDO: /f"), "{out}");
+    assert!(!to.join("f").exists());
+}
+
+/// Bloque de directorio sin mapa: faltan entradas y tanto `ext-extract` como `ext-ls` lo dicen.
+#[test]
+fn unmapped_directory_blocks_exit_3() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut b = Builder::new(Options::ext2());
+    let root = b.root();
+    let d = b.mkdir(root, "d");
+    b.file(d, "dentro", &content(1, 1000));
+    let mut img = b.finish();
+    let at = inode_offset(&img, d);
+    put32(&mut img, at + 0x28, 0xFFFF_FFF0);
+    let (code, out, _) = extract(tmp.path(), &img, &[]);
+    assert_eq!(code, 3, "{out}");
+    let v = tmp.path().join("v.img");
+    let (code, out, _) = run(&["ext-ls", v.to_str().unwrap(), "-r"]);
+    assert_eq!(code, 3, "{out}");
+}
+
+/// Árbol más profundo que el límite: la extracción y el listado parciales no parecen completos.
+#[test]
+fn truncated_walks_exit_3() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut b = Builder::new(Options {
+        inodes_per_group: 512,
+        ..Options::ext2()
+    });
+    let mut d = b.root();
+    for _ in 0..260 {
+        d = b.mkdir(d, "d");
+    }
+    let img = b.finish();
+    let (code, out, _) = extract(tmp.path(), &img, &[]);
+    assert_eq!(code, 3, "{out}");
+    let v = tmp.path().join("v.img");
+    let (code, _, err) = run(&["ext-ls", v.to_str().unwrap(), "-r"]);
+    assert_eq!(code, 3, "{err}");
+}
+
+/// Búsqueda de huérfanos con un grupo inutilizable: puede faltar alguno.
+#[test]
+fn incomplete_orphan_scan_exits_3() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut b = Builder::new(small_groups());
+    let root = b.root();
+    b.file(root, "f", &content(1, 1000));
+    let mut img = b.finish();
+    break_group_1(&mut img);
+    let (code, out, _) = extract(tmp.path(), &img, &[]);
+    assert_eq!(code, 0, "{out}");
+    let (code, out, _) = extract(tmp.path(), &img, &["--orphans"]);
+    assert_eq!(code, 3, "{out}");
+}
+
+/// Suma incorrecta de un nodo de extents o del inodo: los bytes se copian, pero con código 3.
+#[test]
+fn wrong_checksums_exit_3() {
+    for leaf in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut b = Builder::new(Options::ext4());
+        let root = b.root();
+        let ino = b.fragmented_file(root, "f", &content(7, 13 * 4096));
+        let mut img = b.finish();
+        let at = inode_offset(&img, ino);
+        if leaf {
+            let l = u32::from_le_bytes(img[at + 0x38..at + 0x3C].try_into().unwrap());
+            img[l as usize * 4096 + 12 + 12 + 8] ^= 1;
+        } else {
+            img[at + 0x10] ^= 1;
+        }
+        let (code, out, to) = extract(tmp.path(), &img, &[]);
+        assert_eq!(code, 3, "{out}");
+        assert!(out.contains("1 no íntegros"), "{out}");
+        assert_eq!(std::fs::metadata(to.join("f")).unwrap().len(), 13 * 4096);
+        if !leaf {
+            let v = tmp.path().join("v.img");
+            let (code, out, _) = run(&["ext-ls", v.to_str().unwrap(), "--json"]);
+            assert_eq!(code, 3, "{out}");
+            assert!(out.contains("\"inode_checksum_ok\":false"), "{out}");
+        }
+    }
 }
