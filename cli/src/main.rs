@@ -2,10 +2,14 @@
 //!
 //! Todas las operaciones son de solo lectura y solo aceptan ficheros de imagen.
 
+mod changes;
 mod ntfs_deleted;
 mod ntfs_files;
 mod partition_backup;
+mod raid;
 mod recover;
+mod report;
+mod scan;
 mod vfs;
 
 use mr_api::mr_fs_ntfs::{
@@ -55,11 +59,22 @@ USO:
                         [--conflict rename|skip|skip-identical|overwrite [--confirm-overwrite]]
                         [--include-overwritten] [--include-reallocated-bytes] [--journal F]
                         [ORIGEN]
+  memrescue-cli changes ORDEN <imagen> --changes F [--allow-changes] [ORIGEN] (ver CAMBIOS)
+  memrescue-cli scan <imagen> --db F [--resume N] [--mode jump|linear] [--chunk-kib N]
+                     [--pause-after N] [--max-links N] [ORIGEN] [--json]
+  memrescue-cli scan-results <trabajo.mrdb> [--job N] [--json]
+                        [--report-dir DIR [--overwrite]] [ORIGEN]
+  memrescue-cli report <diario.jsonl> --format FORMATO -o SALIDA
+                       [--overwrite] [--no-bom] [--no-formula-guard] [--allow-incomplete]
+                       [--generated-at FECHA]
+  memrescue-cli report <diario.jsonl> --report-dir DIR [--overwrite] [...]
+  memrescue-cli report <diario.jsonl> --lookup LBA[+N] [--allow-incomplete] [--json]
   memrescue-cli sectors <imagen> --lba N [--count M] [--retries N] [--jump N] [--read-back]
                         [--bad-fill PATRÓN] [--skip-fill PATRÓN] [ORIGEN]
   memrescue-cli verify <imagen> [--retries N] [--jump N] [--read-back]
                        [--skip-codes 23,1117] [--ignore-errors] [ORIGEN] [--json]
   memrescue-cli hash <imagen> [--algo crc32,md5,sha1,sha256] [ORIGEN] [--db trabajo.mrdb] [--json]
+  memrescue-cli raid create|info|partitions|export|verify ...  (ver memrescue-cli raid help)
   memrescue-cli db-init <trabajo.mrdb>
   memrescue-cli jobs <trabajo.mrdb>
 
@@ -249,8 +264,68 @@ RECUPERACIÓN (recover):
   modificación y acceso del registro y solo lectura al final. Flujos alternativos como flujos (destino NTFS) o como
   ficheros hermanos «nombre%3Aflujo». Hashes CRC-32, MD5, SHA-1 y SHA-256 de lo escrito con su
   ámbito: «contenido» solo sin tramos no fiables, «escrito_con_relleno» si los hay.
+  --report-dir DIR   al terminar (también si se cancela), genera en DIR todos los informes del
+                     diario (ver INFORMES); --overwrite sustituye los que ya existan
   Código de salida 0 si todo es íntegro; 3 si algún fichero no lo es (parcial, sobrescrito,
   borrado sin procedencia verificable u omitido por su estado); 1 si hubo errores.
+
+CAMBIOS DIFERIDOS (changes; docs/formatos/cambios.md):
+  La imagen nunca se escribe: los cambios viven en el fichero F (se crea con el primer write).
+  Órdenes que solo leen: show [--json], read --lba N [--count M], diff [--json]
+  [--from-step A --to-step B]. Órdenes que modifican F o escriben un fichero (necesitan
+  --allow-changes, que desactiva el modo de solo lectura solo para esa orden; sin ella, código
+  2): write (--offset N | --lba N) (--hex BYTES | --data FICHERO) [--label T], undo y redo
+  [--steps N], point --name P, restore --name P, flatten [--label T], discard y
+  export -o SALIDA (imagen nueva: nunca sustituye un fichero ni escribe en el origen).
+  --spill-dir DIR    carpeta de trabajo si los cambios superan la memoria (64 MiB)
+  read y export: código 3 si algún sector no es fiable (relleno, también en sectores escritos
+  en parte sobre un sector ilegible).
+ESCANEO COMPLETO (scan, scan-results):
+  Recorre el origen entero (o --range/--partition) en tramos y busca sectores de arranque NTFS,
+  registros FILE e índices INDX en cualquier posición; agrupa lo encontrado en candidatos de
+  volumen por geometría (inicio, clúster, tamaño de registro) con enlaces comprobados. Todo se
+  guarda en la base de trabajo F (se crea si no existe), lote a lote: un escaneo pausado o
+  interrumpido (cierre, corte) continúa con --resume N sin repetir lo confirmado. Detalle en
+  docs/formatos/escaneo.md.
+  --db F             base de trabajo (registro del escaneo)
+  --resume N         continuar el escaneo N (pausado o interrumpido) con sus opciones guardadas
+  --mode M           jump (por defecto: orden a saltos, resultados antes) o linear (discos
+                     mecánicos)
+  --chunk-kib N      tamaño de tramo en KiB (por defecto 1024)
+  --pause-after N    pausar tras N tramos (se continúa con --resume)
+  --max-links N      enlaces de padre e índice comprobados por candidato (por defecto 4096)
+  scan-results muestra lo guardado sin leer el origen (--job N; por defecto, el último).
+  Confianza: válido (al menos 64 enlaces, coherencia >= 95 % y arranque con copia o dos
+  referencias independientes) o sospechoso con sus motivos. Indicadores: P arranque principal,
+  C copia, M MFT, m $MFTMirr, R raíz, G geometría deducida sin arranque. Los sectores ilegibles
+  se registran como tales y nunca generan hallazgos (código de salida 3 si los hay).
+INFORMES (report):
+  Se derivan del diario JSON Lines de una recuperación sin volver a leer el origen
+  (docs/formatos/informes.md). El diario se valida entero antes de escribir nada: cabecera,
+  versión, campos, número de líneas y SHA-256 de la línea «fin»; un diario truncado, editado o de
+  otra versión es un error y no deja ningún fichero. Una recuperación cancelada o fallida da sus
+  informes marcados como tales.
+  --format F         txt (informe legible), list (lista de texto de ancho fijo), csv (lista RFC
+                     4180, una fila por flujo), html (informe autónomo, sin scripts ni recursos
+                     externos), sectors (lista de sectores: extensiones en disco de cada fichero
+                     con sus bytes no fiables), ranges (tramos no fiables con su LBA), lba-index
+                     (las extensiones ordenadas por LBA del origen: qué fichero ocupa cada sector)
+                     o mapfile (mapa de dominio de ddrescue con los sectores de los ficheros
+                     recuperados marcados «+», para clonar solo esos)
+  -o SALIDA          fichero de salida: nunca el diario ni el origen; escritura atómica; con
+                     --overwrite sustituye uno existente (sin ella: código 2)
+  --report-dir DIR   todos los formatos en DIR con nombres derivados del diario
+  --lookup LBA[+N]   ficheros que ocupan los sectores LBA..LBA+N-1 del origen (y si esos sectores
+                     son de un tramo no fiable)
+  --no-bom           TXT y CSV sin marca BOM (por defecto la llevan, para Excel)
+  --no-formula-guard no anteponer un apóstrofo a los textos del CSV que empiezan por = + - @
+  --allow-incomplete aceptar un diario sin línea «fin» (ejecución interrumpida): informe marcado
+                     como INCOMPLETO
+  --generated-at F   fecha de generación fija (informes idénticos byte a byte)
+  Hashes: siempre con su ámbito; «escrito_con_relleno» identifica lo escrito con el patrón de
+  relleno y NUNCA es el hash del fichero original (columnas y etiquetas separadas).
+  Código de salida 0 correcto; 3 si la recuperación no terminó completa o el diario no se pudo
+  verificar entero; 1 si el diario no es válido.
 
 Formatos: RAW, VHD (fijo/dinámico), VHDX (fijo/dinámico), VMDK monolithicSparse,
 streamOptimized y con descriptor separado (--extent), e imágenes divididas.
@@ -324,6 +399,14 @@ struct Args {
     include_reallocated_bytes: bool,
     /// Diario de `recover`.
     journal: Option<PathBuf>,
+    /// Informes (`report`, `recover --report-dir`).
+    format: Option<String>,
+    report_dir: Option<PathBuf>,
+    lookup: Option<String>,
+    no_bom: bool,
+    no_formula_guard: bool,
+    allow_incomplete: bool,
+    generated_at: Option<String>,
 }
 
 /// Analiza `--skip-codes`: códigos positivos separados por comas (decimal o `0x…`), sin
@@ -407,6 +490,13 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         include_overwritten: false,
         include_reallocated_bytes: false,
         journal: None,
+        format: None,
+        report_dir: None,
+        lookup: None,
+        no_bom: false,
+        no_formula_guard: false,
+        allow_incomplete: false,
+        generated_at: None,
     };
     while let Some(s) = it.next() {
         match s.as_str() {
@@ -517,6 +607,19 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--include-overwritten" => a.include_overwritten = true,
             "--include-reallocated-bytes" => a.include_reallocated_bytes = true,
             "--journal" => a.journal = Some(it.next().ok_or("falta el valor de --journal")?.into()),
+            "--format" => a.format = Some(it.next().ok_or("falta el valor de --format")?),
+            "--report-dir" => {
+                a.report_dir = Some(it.next().ok_or("falta el valor de --report-dir")?.into());
+            }
+            "--lookup" => a.lookup = Some(it.next().ok_or("falta el valor de --lookup")?),
+            "--no-bom" => a.no_bom = true,
+            "--no-formula-guard" => a.no_formula_guard = true,
+            "--allow-incomplete" => a.allow_incomplete = true,
+            "--generated-at" => {
+                let v = it.next().ok_or("falta el valor de --generated-at")?;
+                report::check_generated_at(&v)?;
+                a.generated_at = Some(v);
+            }
             "-o" | "--output" => {
                 a.output = Some(it.next().ok_or("falta el valor de -o")?.into());
             }
@@ -1075,7 +1178,18 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
     let usage = |m: &str| (2u8, format!("{m}\n\n{USAGE}"));
     let mut it = args.into_iter();
     let cmd = it.next().ok_or_else(|| usage("falta el comando"))?;
-    let a = parse(it).map_err(|e| usage(&e))?;
+    if cmd == "changes" {
+        return changes::run(it.collect());
+    }
+    if cmd == "raid" {
+        return raid::run(it.collect());
+    }
+    let (rest, scan_args) = if cmd == "scan" || cmd == "scan-results" {
+        scan::take_args(&cmd, it.collect()).map_err(|e| usage(&e))?
+    } else {
+        (it.collect(), scan::ScanArgs::default())
+    };
+    let a = parse(rest.into_iter()).map_err(|e| usage(&e))?;
     let one = |a: &Args| -> Result<String, (u8, String)> {
         match a.positional.as_slice() {
             [p] => Ok(p.clone()),
@@ -1115,19 +1229,49 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
         ));
     }
     let output_cmd = cmd == "ntfs-cat" || cmd == "ntfs-recover";
-    if !output_cmd && (a.stream.is_some() || a.output.is_some()) {
+    if !output_cmd && a.stream.is_some() {
+        return Err(usage("--stream solo se aplica a ntfs-cat y ntfs-recover"));
+    }
+    if !output_cmd && cmd != "report" && a.output.is_some() {
+        return Err(usage("-o solo se aplica a ntfs-cat, ntfs-recover y report"));
+    }
+    if cmd != "report" && (a.format.is_some() || a.lookup.is_some()) {
+        return Err(usage("--format y --lookup solo se aplican a report"));
+    }
+    if cmd != "report"
+        && cmd != "recover"
+        && (a.report_dir.is_some()
+            || a.no_bom
+            || a.no_formula_guard
+            || a.allow_incomplete
+            || a.generated_at.is_some())
+    {
         return Err(usage(
-            "--stream y -o solo se aplican a ntfs-cat y ntfs-recover",
+            "--report-dir, --no-bom, --no-formula-guard, --allow-incomplete y --generated-at \
+             solo se aplican a report y recover",
         ));
+    }
+    if cmd == "recover"
+        && a.report_dir.is_none()
+        && (a.no_bom || a.no_formula_guard || a.generated_at.is_some() || a.overwrite)
+    {
+        return Err(usage(
+            "en recover, --no-bom, --no-formula-guard, --generated-at y --overwrite requieren \
+             --report-dir",
+        ));
+    }
+    if cmd == "recover" && a.allow_incomplete {
+        return Err(usage("--allow-incomplete solo se aplica a report"));
     }
     if a.save_backup.is_some() && cmd != "partitions" && cmd != "find-partitions" {
         return Err(usage(
             "--save-backup solo se aplica a partitions y find-partitions",
         ));
     }
-    if a.overwrite && a.output.is_none() && a.save_backup.is_none() {
+    if a.overwrite && a.output.is_none() && a.save_backup.is_none() && a.report_dir.is_none() {
         return Err(usage(
-            "--overwrite solo se aplica a ntfs-cat o ntfs-recover con -o y a --save-backup",
+            "--overwrite solo se aplica a ntfs-cat, ntfs-recover y report con -o, a \
+             --save-backup y a --report-dir",
         ));
     }
     if cmd == "ntfs-recover" && a.output.is_none() {
@@ -1527,8 +1671,24 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
                     include_overwritten: a.include_overwritten,
                     include_reallocated_bytes: a.include_reallocated_bytes,
                     journal: a.journal.clone(),
+                    report_dir: a.report_dir.clone(),
+                    report_overwrite: a.overwrite,
+                    report_options: report_options(&a),
                 },
             )?;
+        }
+        "report" => {
+            let journal = PathBuf::from(one(&a)?);
+            report::run(&report::ReportArgs {
+                journal,
+                format: a.format.as_deref(),
+                output: a.output.clone(),
+                report_dir: a.report_dir.clone(),
+                lookup: a.lookup.as_deref(),
+                overwrite: a.overwrite,
+                json: a.json,
+                options: report_options(&a),
+            })?;
         }
         "ntfs-stat" | "ntfs-cat" => {
             let (p, path) = match (a.positional.as_slice(), a.record) {
@@ -1633,6 +1793,16 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
                     start.elapsed().as_secs_f64()
                 );
             }
+        }
+        "scan" => {
+            let p = one(&a)?;
+            let db = a.db.clone().ok_or_else(|| usage("scan necesita --db F"))?;
+            let src = open_src(&a, &p).map_err(|e| op(&e))?;
+            scan::run(&src, db, &scan_args, a.json)?;
+        }
+        "scan-results" => {
+            let p = one(&a)?;
+            scan::results(std::path::Path::new(&p), &scan_args, a.json)?;
         }
         "db-init" => {
             let p = one(&a)?;
@@ -2185,6 +2355,17 @@ fn print_search(r: &SearchResult, json: bool) {
          A alineación (+ sí, x no, ? no verificable, o fuera de la imagen, - no aplica)."
     );
     println!("Para abrir un volumen: --found N (y --apply-shift si depende del desplazamiento).");
+}
+
+/// Opciones de los informes de la línea de órdenes.
+fn report_options(a: &Args) -> mr_api::mr_report::ReportOptions {
+    mr_api::mr_report::ReportOptions {
+        bom: !a.no_bom,
+        formula_guard: !a.no_formula_guard,
+        allow_incomplete: a.allow_incomplete,
+        generated_at: a.generated_at.clone(),
+        ..mr_api::mr_report::ReportOptions::default()
+    }
 }
 
 fn main() -> ExitCode {
