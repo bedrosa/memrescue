@@ -136,8 +136,13 @@ public partial class App : Application
         SelfTest = ParseSelfTest(e.Args);
         ParseSessionOverrides(e.Args);
         Settings = SettingsStore.ForCurrentUser().Load(out var settingsWarning);
-        SettingsWarning = settingsWarning;
         ApplyLanguage(Settings.Language);
+        if (settingsWarning is not null)
+        {
+            // El aviso se redactó antes de conocer el idioma: se vuelve a leer con el ya aplicado.
+            SettingsStore.ForCurrentUser().Load(out settingsWarning);
+        }
+        SettingsWarning = settingsWarning;
         ApplyTheme(Settings.Theme);
         OpenOnStartup? open = null;
         if (SelfTest is null)
